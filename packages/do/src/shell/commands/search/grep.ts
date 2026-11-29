@@ -2,6 +2,7 @@
 // searched, BRE unless `-E`. See docs/archive/plans/shell.md §5.1 for the six ways
 // this differs from `rg`, which shares the engine below it.
 
+import { empty } from "../../exec/bytes.js";
 import { type Command, fail } from "../../exec/context.js";
 import { resolve } from "../../exec/execute.js";
 import { count, parseFlags, UsageError } from "../flags.js";
@@ -235,6 +236,7 @@ export const grep: Command = (context) => {
       recursive,
       include,
       exclude,
+      globs: "fnmatch",
       skipHidden: false,
       withFilename: named,
       walkedBinaries: "report",
@@ -253,12 +255,12 @@ export const grep: Command = (context) => {
 
     // `-` reads stdin in its place among the files, labelled "(standard input)".
     if (operands.includes("-")) {
-      const stdin = context.stdin;
-      if (stdin === null) return fail(context, "-: no input; pipe something in", 2);
+      // With nothing piped in, `-` is an empty input, as /dev/null would be.
+      const stdin = context.stdin ?? empty();
       const named = withFilename ?? operands.length > 1;
       const sequence = sequenceSearches(
-        operandRuns(operands).map((run) => (): SearchSegment => {
-          if (run[0] === "-") {
+        operandRuns(operands).map(([start, end]) => (): SearchSegment => {
+          if (operands[start] === "-") {
             const piped = searchStream(
               stdin,
               { ...shared, pattern: compiled, withFilename: named, name: null },
@@ -266,8 +268,7 @@ export const grep: Command = (context) => {
             );
             return { stream: piped.stdout, status: piped.status, matched: piped.matched };
           }
-          const searched = roots.filter((root) => run.includes(root.operand));
-          return search(context.fs, fileSearch(searched, named));
+          return search(context.fs, fileSearch(roots.slice(start, end), named));
         }),
       );
       if (quiet) return quietly(sequence.stream, sequence.status, sequence.matched);

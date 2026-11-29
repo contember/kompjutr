@@ -16,6 +16,7 @@
 import { encode } from "../../exec/bytes.js";
 import { type Command, fail } from "../../exec/context.js";
 import { resolve } from "../../exec/execute.js";
+import { compileIncludeGlob, GlobError } from "../../exec/glob.js";
 import { count, parseFlags, UsageError } from "../flags.js";
 import { compilePatternSet, literalNeedle, PatternError } from "./regex.js";
 import { type SearchRequest, search } from "./search.js";
@@ -212,8 +213,10 @@ export const rg: Command = (context) => {
         case "--glob": {
           const value = flag.value ?? "";
           // rg's `!` prefix is an exclusion.
-          if (value.startsWith("!")) exclude.push(value.slice(1));
-          else include.push(value);
+          const glob = value.startsWith("!") ? value.slice(1) : value;
+          // Compiled here only so that a glob rg refuses fails before any search.
+          compileIncludeGlob(glob, "rg");
+          (glob === value ? include : exclude).push(glob);
           break;
         }
         case "-t":
@@ -320,6 +323,7 @@ export const rg: Command = (context) => {
       recursive: true,
       include,
       exclude,
+      globs: "rg",
       skipHidden,
       withFilename,
       // rg drops a binary file a walk turned up; a named one it searches.
@@ -341,7 +345,11 @@ export const rg: Command = (context) => {
     if (quiet) return quietly(outcome.stream, outcome.status, outcome.matched);
     return { stdout: outcome.stream, status: outcome.status, truncated: () => false };
   } catch (error) {
-    if (error instanceof UsageError || error instanceof PatternError) {
+    if (
+      error instanceof UsageError ||
+      error instanceof PatternError ||
+      error instanceof GlobError
+    ) {
       return fail(context, error.message, 2);
     }
     throw error;

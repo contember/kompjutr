@@ -16,7 +16,7 @@ import {
   type Parameters,
   resolveParts,
 } from "./expansion/segments.js";
-import { compileGlob, sqlGlobFor } from "./glob.js";
+import { compileGlob, escapeGlob, literalPrefix, sqlGlobFor } from "./glob.js";
 import { utf8Bytes } from "./utf8.js";
 
 const ARGUMENT_COUNT_MAX = 10_000;
@@ -171,11 +171,13 @@ function* words(
  */
 function* expandGlob(pattern: string, fs: BoundedFs, cwd: string): Generator<string> {
   const isAbsolute = pattern.startsWith("/");
-  const absolute = isAbsolute ? normalize(pattern) : join(cwd, pattern);
-  const fixed = absolute.slice(0, Math.max(0, absolute.search(/[*?[]/)));
-  const root = fixed.includes("/") ? fixed.slice(0, fixed.lastIndexOf("/")) || "/" : "/";
+  // The working directory is a literal; only the pattern may hold metacharacters.
+  const absolute = isAbsolute ? normalize(pattern) : join(escapeGlob(cwd), pattern);
+  const literal = literalPrefix(pattern);
+  const directory = literal.includes("/") ? literal.slice(0, literal.lastIndexOf("/")) : "";
+  const root = isAbsolute ? normalize(directory || "/") : join(cwd, directory);
   const matcher = compileGlob(absolute);
-  const displayRoot = isAbsolute ? null : relativeGlobRoot(pattern);
+  const displayRoot = isAbsolute ? null : directory;
 
   const sql = sqlGlobFor(absolute);
   if (sql !== null) {
@@ -207,13 +209,6 @@ function* expandGlob(pattern: string, fs: BoundedFs, cwd: string): Generator<str
     after = page[page.length - 1]?.path;
     if (after === undefined) return;
   }
-}
-
-function relativeGlobRoot(pattern: string): string {
-  const metacharacter = pattern.search(/[*?[]/);
-  const fixed = pattern.slice(0, Math.max(0, metacharacter));
-  const slash = fixed.lastIndexOf("/");
-  return slash === -1 ? "" : fixed.slice(0, slash);
 }
 
 function projectGlobMatch(path: string, root: string, displayRoot: string | null): string {

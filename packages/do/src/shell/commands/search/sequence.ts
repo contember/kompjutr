@@ -41,13 +41,19 @@ export function sequenceSearches(segments: ReadonlyArray<() => SearchSegment>): 
   };
 }
 
-/** Operands split into runs: `-` alone, or consecutive file operands. */
-export function operandRuns(operands: readonly string[]): string[][] {
-  const runs: string[][] = [];
-  for (const operand of operands) {
+/**
+ * Operands split into runs, as `[start, end)` index ranges: `-` alone, or
+ * consecutive file operands. Indices, because a file may be named twice.
+ */
+export function operandRuns(operands: readonly string[]): Array<readonly [number, number]> {
+  const runs: Array<readonly [number, number]> = [];
+  for (let index = 0; index < operands.length; index++) {
     const last = runs.at(-1);
-    if (operand === "-" || last === undefined || last[0] === "-") runs.push([operand]);
-    else last.push(operand);
+    if (operands[index] === "-" || last === undefined || operands[last[0]] === "-") {
+      runs.push([index, index + 1]);
+    } else {
+      runs[runs.length - 1] = [last[0], index + 1];
+    }
   }
   return runs;
 }

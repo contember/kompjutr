@@ -8,7 +8,7 @@ import { type ByteStream, owned } from "../exec/bytes.js";
 import { type Command, fail } from "../exec/context.js";
 import { displayUnder } from "../exec/display.js";
 import { resolve } from "../exec/execute.js";
-import { sqlGlobFor } from "../exec/glob.js";
+import { escapeGlob, sqlGlobFor } from "../exec/glob.js";
 import { Deleter } from "./find/delete.js";
 import { type Candidate, type Evaluation, evaluate } from "./find/evaluate.js";
 import { ExecRunner } from "./find/exec.js";
@@ -203,7 +203,7 @@ function globNarrowing(command: FindCommand, start: string): string | null {
     }
   }
   if (tail === null) return null;
-  return sqlGlobFor(`${start === "/" ? "" : start}/*${tail}`);
+  return sqlGlobFor(`${start === "/" ? "" : escapeGlob(start)}/*${tail}`);
 }
 
 /** The longest trailing run with no fnmatch metacharacter. */

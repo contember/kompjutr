@@ -19,7 +19,7 @@ import type { RealPath, RegularFileHandle } from "../../../fs/types.js";
 import { type ByteStream, encode, firstNul, lines } from "../../exec/bytes.js";
 import type { BoundedFs } from "../../exec/context.js";
 import { displayUnder } from "../../exec/display.js";
-import { compileIncludeGlob, GLOB_PATTERN_MAX_BYTES } from "../../exec/glob.js";
+import { compileIncludeGlob, GLOB_PATTERN_MAX_BYTES, type GlobDialect } from "../../exec/glob.js";
 import { matchesAnywhere, testLine } from "./search-matches.js";
 import { type LineLabel, type OnlyMatching, renderSelected } from "./search-output.js";
 import { emitRecords, type JsonStats, jsonSummary, newJsonStats } from "./search-records.js";
@@ -34,6 +34,8 @@ export interface SearchRequest {
   readonly recursive: boolean;
   readonly include: readonly string[];
   readonly exclude: readonly string[];
+  /** grep's `--include` follows fnmatch; rg's `-g` has rules of its own. */
+  readonly globs: GlobDialect;
   /** Skip dotfiles and dot-directories. rg's default, grep's never. */
   readonly skipHidden: boolean;
   readonly invert: boolean;
@@ -106,8 +108,8 @@ export function search(fs: BoundedFs, request: SearchRequest): SearchOutcome {
     const stats = newJsonStats();
     const started = performance.now();
     if (request.maxCount === 0) return;
-    const includeMatchers = request.include.map(compileIncludeGlob);
-    const excludeMatchers = request.exclude.map(compileIncludeGlob);
+    const includeMatchers = request.include.map((glob) => compileIncludeGlob(glob, request.globs));
+    const excludeMatchers = request.exclude.map((glob) => compileIncludeGlob(glob, request.globs));
     // Whether a name is printed follows what is *searched*, not what was
     // asked for: one explicit file gets no prefix even from rg, which is
     // recursive by default and would otherwise label every single-file run.

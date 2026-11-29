@@ -51,6 +51,17 @@ describe.skipIf(!REAL_BASH)("suite gaps match the real tools", () => {
   });
 
   it.each([
+    "mkdir 'q\\r' && touch 'q\\r/f' && cd 'q\\r' && echo *",
+    "mkdir 'q\\r' && touch 'q\\r/f' && echo 'q\\r'/*",
+    "mkdir 'q\\r' && touch 'q\\r/f' && find 'q\\r' -name f",
+    "mkdir 'q[1]' q1 && touch 'q[1]/f' q1/g && cd 'q[1]' && echo * && echo ../q*/*",
+    "mkdir 'q[1]' q1 && touch 'q[1]/f' q1/g && echo \"q[1]\"/* && find 'q[1]' -name f",
+    "mkdir 'q*' && touch 'q*/f' && cd 'q*' && echo * && echo ../'q*'/*",
+  ])("keeps metacharacters in a directory name literal: %j", async (source) => {
+    await compare(source);
+  });
+
+  it.each([
     "grep \"$(printf 'x\\ny')\" a1.txt b.txt",
     "grep -e 'x\n' a1.txt n.txt",
     "printf 'q\\ny\\n' | grep -c y - b.txt",
@@ -59,6 +70,9 @@ describe.skipIf(!REAL_BASH)("suite gaps match the real tools", () => {
     "printf 'y\\n' | grep -cH y",
     "printf 'y\\n' | grep -q y - nofile; echo $?",
     "printf 'y\\n' | grep y - nofile; echo $?",
+    "printf 'y\\n' | grep y b.txt - b.txt",
+    "printf 'y\\n' | grep -c y b.txt - b.txt b.txt",
+    "grep y - b.txt; echo $?",
   ])("reads grep patterns and stdin like GNU grep: %j", async (source) => {
     await compare(source);
   });
