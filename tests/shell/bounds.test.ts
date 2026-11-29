@@ -356,7 +356,7 @@ describe("retained-memory bounds", () => {
       },
     });
     expect(await headBounded.run("head -1 probe")).toMatchObject({ stdout: "xxxx", exitCode: 0 });
-    expect(await tailBounded.run("tail -1 probe")).toMatchObject({ stdout: "xxxx\n", exitCode: 0 });
+    expect(await tailBounded.run("tail -1 probe")).toMatchObject({ stdout: "xxxx", exitCode: 0 });
     fs.writeFile("/repo/probe", ENCODER.encode("xxxxx"));
     expect((await headBounded.run("head -1 probe")).exitCode).toBe(2);
     expect((await tailBounded.run("tail -1 probe")).exitCode).toBe(2);
