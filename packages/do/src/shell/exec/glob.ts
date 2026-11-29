@@ -133,10 +133,22 @@ function buildRegExp(
         index = bracket.end;
         continue;
       }
+      if (dialect === "rg") {
+        throw new GlobError(
+          `error parsing glob '${pattern}': unclosed character class; missing ']'`,
+        );
+      }
     }
     if (char === "\\" && index + 1 < pattern.length) {
-      source += escapeLiteral(pattern.charAt(index + 1));
+      const quoted = pattern.charAt(index + 1);
       index += 2;
+      // A quoted separator still separates components.
+      if (quoted === "/") {
+        source += "/";
+        componentStart = true;
+        continue;
+      }
+      source += escapeLiteral(quoted);
       continue;
     }
     source += escapeLiteral(char);
@@ -278,6 +290,16 @@ export function sqlGlobFor(absolutePattern: string): string | null {
 /** `value` quoted so every character of it matches only itself. */
 export function escapeGlob(value: string): string {
   return value.replace(/[*?[\\]/g, (match) => `\\${match}`);
+}
+
+/** Whether `pattern` has a `*`, `?` or `[` that no backslash quotes. */
+export function hasGlobMetacharacter(pattern: string): boolean {
+  for (let index = 0; index < pattern.length; index++) {
+    const char = pattern.charAt(index);
+    if (char === "\\") index++;
+    else if (char === "*" || char === "?" || char === "[") return true;
+  }
+  return false;
 }
 
 /** The unquoted text before the first unquoted metacharacter of `pattern`. */

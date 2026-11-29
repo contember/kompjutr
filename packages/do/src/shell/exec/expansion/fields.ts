@@ -1,7 +1,7 @@
 // Field splitting over resolved segments, with the fixed default IFS: space,
 // tab, and newline. A script cannot change IFS (the planner refuses it).
 
-import { escapeGlob } from "../glob.js";
+import { escapeGlob, hasGlobMetacharacter } from "../glob.js";
 import type { Segment } from "./segments.js";
 
 export interface FieldPart {
@@ -60,8 +60,9 @@ export function fieldPattern(field: Field): string {
   return pattern;
 }
 
+/** Bash leaves a word alone when every metacharacter in it is quoted. */
 export function fieldHasGlob(field: Field): boolean {
-  return field.some((part) => part.globActive && /[*?[]/.test(part.value));
+  return field.some((part) => part.globActive) && hasGlobMetacharacter(fieldPattern(field));
 }
 
 function isIfsWhitespace(value: string): boolean {

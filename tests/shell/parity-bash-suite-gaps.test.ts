@@ -67,6 +67,19 @@ describe.skipIf(!REAL_BASH)("suite gaps match the real tools", () => {
   });
 
   it.each([
+    ["\\*", "rm $x; ls"],
+    ["\\?", "echo $x"],
+    ["\\[a]", "echo $x"],
+    ["\\*x", "echo $x"],
+    ["\\**", "echo $x"],
+    ["a\\1*", "echo $x"],
+    ["d\\/*", "echo $x"],
+  ])("leaves $x=%j alone unless a metacharacter is unquoted: %j", async (x, source) => {
+    const tree = { ...TREE, "*": "", "?": "", "[a]": "", "*x": "", a1x: "", "d/.h": "" };
+    agreeWithBash(await compareWithBash(source, { tree, env: { x } }));
+  });
+
+  it.each([
     "grep \"$(printf 'x\\ny')\" a1.txt b.txt",
     "grep -e 'x\n' a1.txt n.txt",
     "printf 'q\\ny\\n' | grep -c y - b.txt",
@@ -148,6 +161,7 @@ describe.skipIf(!REAL_BASH)("suite gaps match the real tools", () => {
     "sed '1a a\\d0656' b.txt",
     "sed '1a a\\cbz\\cB' b.txt",
     "sed '1a a\\c\\\\x' b.txt",
+    "sed '1a .\\c\\d' b.txt; echo $?",
   ])("converts escapes in a, i, and c text: %j", async (source) => {
     await compare(source);
   });

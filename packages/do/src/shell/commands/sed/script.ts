@@ -297,7 +297,14 @@ class ScriptParser {
     if (letter === "c") {
       const target = this.source.charAt(this.#at);
       if (target === "" || target === "\n") this.#fail("`\\c' at the end of text is not supported");
-      this.#at += target === "\\" && this.source.charAt(this.#at + 1) === "\\" ? 2 : 1;
+      if (target === "\\") {
+        const after = this.source.charAt(this.#at + 1);
+        if (after === "" || after === "\n") {
+          this.#fail("`\\c\\' at the end of text is not supported");
+        }
+        if (after !== "\\") this.#fail("recursive escaping after \\c not allowed", this.#at + 2);
+      }
+      this.#at += target === "\\" ? 2 : 1;
       code = (target.toUpperCase().codePointAt(0) ?? 0) ^ 0x40;
     } else {
       const digits = NUMERIC_ESCAPES.get(letter);
