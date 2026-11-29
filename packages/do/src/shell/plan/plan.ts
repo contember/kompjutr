@@ -30,6 +30,7 @@ import type {
 import {
   argumentPart,
   assignmentArgument,
+  caseArgument,
   hereText,
   isAssignmentShaped,
   toArgument,
@@ -113,6 +114,18 @@ function planCompound(command: CompoundCommand): PlannedCompound {
         name: command.name,
         words: command.words.map((word) => toArgument(word, planScript)),
         body: planList(command.body),
+        redirections,
+        line,
+      };
+    case "Case":
+      return {
+        kind: "case",
+        word: caseArgument(command.word, planScript),
+        items: command.items.map((item) => ({
+          patterns: item.patterns.map((pattern) => caseArgument(pattern, planScript)),
+          body: planList(item.body),
+          terminator: item.terminator,
+        })),
         redirections,
         line,
       };

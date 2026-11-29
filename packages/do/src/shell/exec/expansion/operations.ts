@@ -83,6 +83,12 @@ function compile(
   return new RegExp(`${prefix}(?:${fnmatchSource(pattern, lazy)})${suffix}`, `su${flags}`);
 }
 
+/** Whether all of `value` matches `pattern`, as `case` matches. */
+export function matchesPattern(value: string, pattern: string, utf8: boolean): boolean {
+  const units = Units.of(value, utf8);
+  return compile(units.encode(pattern), false, "^", "$").test(units.text);
+}
+
 /** `${NAME#pattern}` and its siblings; `pattern` is in unit form. */
 export function trim(units: Units, pattern: string, operator: TrimOperator): string {
   const text = units.text;

@@ -3,12 +3,12 @@
 // 614 real agent command lines were parsed through a full bash grammar and
 // the node kinds it emitted were counted: of ~80 kinds, 11 covered 613 of
 // them. Those 11 are below, plus here-documents, which agents use to write
-// files, word expansions (tilde, braces, command substitution, the `${…}`
-// default operators), and the compound commands whose execution is bounded:
-// subshells, groups, `if`, and `for … in` (ADR-0027).
-// Everything else — arithmetic, `case`, `while`, process substitution,
-// functions, `[[ ]]` — is rejected by name rather than half-implemented,
-// because a construct that
+// files, word expansions (tilde, braces, command substitution, `$(( … ))`,
+// `$'…'`, the `${…}` operators), and the compound commands whose execution is
+// bounded: subshells, groups, `if`, `for … in`, and `case` (ADR-0027).
+// Everything else — `((…))`, `while`, process substitution, functions,
+// `[[ ]]` — is rejected by name rather than half-implemented, because a
+// construct that
 // parses and then means something slightly different is worse than one that
 // does not parse at all. See docs/archive/plans/shell.md §1.2.
 
@@ -186,7 +186,23 @@ export interface ForCommand extends CompoundBase {
   readonly body: readonly Statement[];
 }
 
-export type CompoundCommand = Subshell | Group | IfCommand | ForCommand;
+/** What follows a `case` item: stop, run the next body, or test the next patterns. */
+export type CaseTerminator = ";;" | ";&" | ";;&";
+
+export interface CaseItem {
+  readonly patterns: readonly Word[];
+  readonly body: readonly Statement[];
+  readonly terminator: CaseTerminator;
+}
+
+/** `case WORD in PATTERN) …;; esac`. */
+export interface CaseCommand extends CompoundBase {
+  readonly kind: "Case";
+  readonly word: Word;
+  readonly items: readonly CaseItem[];
+}
+
+export type CompoundCommand = Subshell | Group | IfCommand | ForCommand | CaseCommand;
 
 export type Command = SimpleCommand | CompoundCommand;
 

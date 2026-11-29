@@ -162,13 +162,18 @@ function isFileTarget(word: Word): boolean {
   return wordText(word) !== "-" && !hasExpansion(word);
 }
 
+const REDIRECTION_OPERATORS: ReadonlySet<Operator> = new Set([
+  ">",
+  ">>",
+  "<",
+  ">&",
+  "&>",
+  "&>>",
+  "<<",
+  "<<-",
+  "<<<",
+]);
+
 function isRedirectionOperator(value: Operator): boolean {
-  return (
-    value !== "|" &&
-    value !== "||" &&
-    value !== "&&" &&
-    value !== ";" &&
-    value !== "(" &&
-    value !== ")"
-  );
+  return REDIRECTION_OPERATORS.has(value);
 }

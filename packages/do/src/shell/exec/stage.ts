@@ -70,7 +70,7 @@ export interface StartedStage {
   readonly settlement: StageSettlement;
 }
 
-const OPENING_WORDS = { subshell: "(", group: "{", if: "if", for: "for" } as const;
+const OPENING_WORDS = { subshell: "(", group: "{", if: "if", for: "for", case: "case" } as const;
 
 const NO_ARGUMENTS: ExpandedArguments = { argv: [], release: () => {} };
 

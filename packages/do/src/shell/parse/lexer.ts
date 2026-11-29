@@ -16,7 +16,7 @@
 // Indexing goes through `charAt`, which returns "" past the end, so the
 // scanners need no bounds cast and no non-null assertion.
 
-import { isExpansion, ShellSyntaxError, type Word } from "./ast.js";
+import { isExpansion, ShellSyntaxError, type Word, type WordPart } from "./ast.js";
 import {
   type PendingHereDocument,
   readHereDocumentBodies,
@@ -80,6 +80,8 @@ function scan(
   const tokens: Token[] = [];
   const pending: PendingHereDocument[] = [];
   let parentheses = 0;
+  // Open `case` commands: inside one, a `)` closes a pattern, not the substitution.
+  let cases = 0;
   let index = start;
 
   while (index < source.length) {
@@ -118,7 +120,7 @@ function scan(
     if (operator !== null) {
       if (operator.value === "&") reject("background execution", index);
       if (operator.value === "(") parentheses++;
-      if (operator.value === ")") {
+      if (operator.value === ")" && !(cases > 0 && parentheses === 0)) {
         if (substitution && parentheses === 0) {
           const unterminated = pending[0];
           if (unterminated !== undefined) {
@@ -158,6 +160,9 @@ function scan(
     if (word.parts.length === 0) {
       throw new ShellSyntaxError("word", "empty word", index);
     }
+    const keyword = reservedWord(word.parts, tokens[tokens.length - 1]);
+    if (keyword === "case") cases++;
+    if (keyword === "esac" && cases > 0) cases--;
     tokens.push({
       type: "word",
       word: { kind: "Word", parts: word.parts },
@@ -177,6 +182,28 @@ function scan(
   const unterminated = pending[0];
   if (unterminated !== undefined) throw unterminatedHereDocument(unterminated);
   return { tokens, end: index };
+}
+
+/** Words after which the next word is in command position. */
+const COMMAND_STARTERS = new Set(["then", "do", "else", "elif", "{", "!", "if", "while", "until"]);
+
+/**
+ * `case` in command position or `esac` where an item ends, as an unquoted
+ * literal, for the substitution scanner's `case` count; null otherwise.
+ * `in` precedes `esac` in an empty `case`.
+ */
+function reservedWord(parts: readonly WordPart[], previous: Token | undefined): string | null {
+  const [only, ...rest] = parts;
+  if (only?.kind !== "Literal" || rest.length > 0) return null;
+  if (only.value !== "case" && only.value !== "esac") return null;
+  if (previous === undefined || previous.type === "newline" || previous.type === "op") {
+    return only.value;
+  }
+  if (previous.type !== "word") return null;
+  const [word, ...more] = previous.word.parts;
+  if (more.length > 0 || word?.kind !== "Literal") return null;
+  const starts = COMMAND_STARTERS.has(word.value) || (only.value === "esac" && word.value === "in");
+  return starts ? only.value : null;
 }
 
 /**

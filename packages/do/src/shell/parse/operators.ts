@@ -6,6 +6,9 @@ export type Operator =
   | "||"
   | "&&"
   | ";"
+  | ";;"
+  | ";&"
+  | ";;&"
   | ">"
   | ">>"
   | "<"
@@ -20,6 +23,7 @@ export type Operator =
 
 /** Longest first, so `>>` wins over `>` and `||` over `|`. */
 const OPERATORS: ReadonlyArray<Operator | "&"> = [
+  ";;&",
   "<<<",
   "<<-",
   "&>>",
@@ -30,6 +34,8 @@ const OPERATORS: ReadonlyArray<Operator | "&"> = [
   "&&",
   "||",
   "|",
+  ";;",
+  ";&",
   ";",
   ">",
   "<",

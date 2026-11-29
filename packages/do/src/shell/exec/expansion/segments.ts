@@ -216,7 +216,7 @@ async function rewrite(
 }
 
 /** Quoted text matches itself; unquoted text and unquoted expansions are pattern. */
-function patternText(segments: readonly Segment[]): string {
+export function patternText(segments: readonly Segment[]): string {
   let pattern = "";
   for (const segment of segments) {
     pattern +=
@@ -288,7 +288,7 @@ function evaluate(text: string, parameters: Parameters, prefix: string): bigint 
   }
 }
 
-function utf8Locale(parameters: Parameters): boolean {
+export function utf8Locale(parameters: Parameters): boolean {
   const locale = [
     parameters.value("LC_ALL"),
     parameters.value("LC_CTYPE"),

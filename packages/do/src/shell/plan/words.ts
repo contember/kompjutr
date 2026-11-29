@@ -107,6 +107,13 @@ export function toArgument(word: Word, plan: ListPlanner, declaration = false): 
   return { kind, parts };
 }
 
+/** A `case` subject or pattern: tilde at the start only, no brace expansion. */
+export function caseArgument(word: Word, plan: ListPlanner): Argument {
+  const parts = flat(word.parts, plan);
+  refuseNamedTildes(parts, "word");
+  return { kind: "word", parts };
+}
+
 /** An assignment's whole word: no brace expansion, tilde after `=` and each `:`. */
 export function assignmentArgument(word: Word, plan: ListPlanner): Argument {
   const parts = word.parts.map((part) => argumentPart(part, plan));

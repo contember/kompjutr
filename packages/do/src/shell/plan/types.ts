@@ -8,6 +8,7 @@
 
 import type {
   CaseOperator,
+  CaseTerminator,
   Connector,
   ParameterOperator,
   ReplaceOperator,
@@ -234,7 +235,18 @@ export interface PlannedFor extends PlannedCompoundBase {
   readonly body: Plan;
 }
 
-export type PlannedCompound = PlannedSubshell | PlannedGroup | PlannedIf | PlannedFor;
+/** The subject and patterns expand without splitting, braces, or pathnames. */
+export interface PlannedCase extends PlannedCompoundBase {
+  readonly kind: "case";
+  readonly word: Argument;
+  readonly items: readonly {
+    readonly patterns: readonly Argument[];
+    readonly body: Plan;
+    readonly terminator: CaseTerminator;
+  }[];
+}
+
+export type PlannedCompound = PlannedSubshell | PlannedGroup | PlannedIf | PlannedFor | PlannedCase;
 
 export type PlannedStage = PlannedCommand | PlannedCompound;
 
