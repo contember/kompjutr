@@ -195,7 +195,7 @@ export const stat: Command = (context) => {
       const text = attached ?? argv[++index];
       if (text === undefined) return fail(context, `option '${name}' requires a value`, 1);
       format = {
-        text: name === "--printf" ? printfEscapes(text) : text,
+        text: name === "--printf" ? printfEscapes(text, context.warn) : text,
         newline: name !== "--printf",
       };
     } else if (arg.startsWith("-c") && arg.length > 2) {
@@ -298,11 +298,28 @@ function modified(mtime: number): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 19)}.${millis}000000 +0000`;
 }
 
-/** `--printf` takes `\n`-style escapes, as uutils does. */
-function printfEscapes(text: string): string {
-  const escapes: Record<string, string> = { n: "\n", t: "\t", "\\": "\\", '"': '"' };
-  return text.replace(/\\(.)/gs, (whole, char: string) => escapes[char] ?? whole);
+/** `--printf` takes uutils' escapes: `\NNN`, `\xHH`, and the C letters it knows. */
+function printfEscapes(text: string, warn: (message: string) => void): string {
+  return text.replace(/\\([0-7]{1,3}|x[0-9A-Fa-f]{1,2}|.)/gs, (_, code: string) => {
+    if (/^[0-7]/.test(code)) return String.fromCharCode(Number.parseInt(code, 8));
+    if (code.length > 1) return String.fromCharCode(Number.parseInt(code.slice(1), 16));
+    const known = PRINTF_ESCAPES.get(code);
+    if (known !== undefined) return known;
+    warn(`warning: unrecognized escape '\\${code}'`);
+    return code;
+  });
 }
+
+const PRINTF_ESCAPES: ReadonlyMap<string, string> = new Map([
+  ["a", "\x07"],
+  ["b", "\b"],
+  ["f", "\f"],
+  ["n", "\n"],
+  ["r", "\r"],
+  ["t", "\t"],
+  ["\\", "\\"],
+  ['"', '"'],
+]);
 
 export const listCommands: ReadonlyMap<string, Command> = new Map([
   ["ls", ls],

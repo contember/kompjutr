@@ -71,10 +71,12 @@ export const command: Command = async (context) => {
   const [first, ...args] = parsed.names;
   if (mode === "run") {
     if (first === undefined) return result((function* (): ByteStream {})());
-    const produced = await context.invoke(first, args, { stdin: context.stdin });
+    // `exit` ends the shell that runs it, which an invoked command cannot.
+    const produced =
+      first === "exit" ? null : await context.invoke(first, args, { stdin: context.stdin });
     if (produced !== null) return produced;
     // Keywords and the executor's own builtins are not in the registry.
-    if (resolveName(first, false) !== null) {
+    if (first === "exit" || resolveName(first, false) !== null) {
       throw new UsageError(
         `running ${first} through command is not supported; run ${first} directly`,
       );

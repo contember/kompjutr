@@ -33,6 +33,7 @@ export const cmp: Command = async (context) => {
       else if (name === "bytes") {
         const value = attached ?? argv[++index];
         const parsed = byteCount(value);
+        if (parsed === "suffix") return refuse(context, "a --bytes multiplier suffix");
         if (parsed === null) return usage(context, `invalid --bytes value '${value ?? ""}'`);
         limit = parsed;
       } else if (name === "verbose" || name === "ignore-initial") {
@@ -49,6 +50,7 @@ export const cmp: Command = async (context) => {
       else if (letter === "n") {
         const value = at + 1 < arg.length ? arg.slice(at + 1) : argv[++index];
         const parsed = byteCount(value);
+        if (parsed === "suffix") return refuse(context, "a --bytes multiplier suffix");
         if (parsed === null) return usage(context, `invalid --bytes value '${value ?? ""}'`);
         limit = parsed;
         break;
@@ -62,6 +64,11 @@ export const cmp: Command = async (context) => {
   if (operands.length === 0) return usage(context, "missing operand after 'cmp'");
   if (operands.length > 2) return refuse(context, "a skip operand");
   const names: [string, string] = [operands[0] ?? "-", operands[1] ?? "-"];
+  // One input named twice is equal to itself, as GNU cmp decides before reading.
+  const [first, second] = names.map((name) => (name === "-" ? "-" : resolve(context.cwd, name)));
+  if (first === second && (first === "-" || context.fs.statTarget(first ?? "") !== null)) {
+    return finished(0);
+  }
 
   const streams: ByteStream[] = [];
   for (const name of names) {
@@ -142,8 +149,10 @@ function openInput(context: CommandContext, name: string): ByteStream | string {
 }
 
 /** GNU's `--bytes` takes a decimal count with an optional multiplier suffix; only plain counts here. */
-function byteCount(value: string | undefined): number | null {
-  return value !== undefined && /^[0-9]+$/.test(value) ? Number(value) : null;
+function byteCount(value: string | undefined): number | "suffix" | null {
+  if (value === undefined) return null;
+  if (/^[0-9]+$/.test(value)) return Number(value);
+  return /^[0-9]+[A-Za-z]+$/.test(value) ? "suffix" : null;
 }
 
 function octal(byte: number): string {

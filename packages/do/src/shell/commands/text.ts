@@ -1,7 +1,7 @@
 // `pwd`, `cd`, `true`, `:`, `false`, `which`, `type`, `command`, `sort`, `uniq`.
 
 import { normalize } from "../../fs/path.js";
-import { type ByteStream, decode, drainBounded, encode, lines } from "../exec/bytes.js";
+import { type ByteStream, concat, drainBounded, encode, lines } from "../exec/bytes.js";
 import { type Command, type CommandResult, fail, result } from "../exec/context.js";
 import { strerror } from "../exec/errno.js";
 import { resolve } from "../exec/execute.js";
@@ -13,6 +13,34 @@ import { sort } from "./sort/sort.js";
 
 export { registerKnownCommands } from "./lookup/known.js";
 export { sort };
+
+const NEWLINE_BYTES = Uint8Array.of(0x0a);
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/** One char per byte, so string offsets are byte offsets. */
+function byteString(bytes: Uint8Array): string {
+  let text = "";
+  for (let start = 0; start < bytes.length; start += 8192) {
+    text += String.fromCharCode(...bytes.subarray(start, start + 8192));
+  }
+  return text;
+}
+
+/** The first `count` UTF-8 characters of a byte string; all of it when it is not UTF-8. */
+function firstCharacters(text: string, count: number): string {
+  const bytes = Uint8Array.from(text, (char) => char.charCodeAt(0));
+  try {
+    STRICT_UTF8.decode(bytes);
+  } catch {
+    return text;
+  }
+  let seen = 0;
+  for (let index = 0; index < text.length; index++) {
+    // A byte that is not a continuation byte starts a character.
+    if ((text.charCodeAt(index) & 0xc0) !== 0x80 && seen++ === count) return text.slice(0, index);
+  }
+  return text;
+}
 
 function* nothing(): ByteStream {
   // Nothing.
@@ -94,21 +122,33 @@ export const uniq: Command = (context) => {
     return result(nothing(), 1);
   }
   const [input, output = "-"] = parsed.operands;
-  // The part of a line uniq compares: `-f` fields (blanks, then non-blanks)
-  // and `-s` characters skipped, at most `-w` characters kept.
-  const keyOf = (line: string): string => {
-    let rest = line;
+  // The part of a line uniq compares, as uutils 0.2.2 cuts it: `-f` fields
+  // (blanks, then non-blanks) and `-s` bytes skipped, then at most `-w` UTF-8
+  // characters kept (all of an invalid line). `-i` folds ASCII only.
+  const keyOf = (line: Uint8Array): string => {
+    let rest = byteString(line);
     for (let field = 0; field < skipFields; field++) rest = rest.replace(/^[ \t]*[^ \t]*/, "");
     rest = rest.slice(skipChars);
-    if (checkChars !== null) rest = rest.slice(0, checkChars);
-    return ignoreCase ? rest.toLowerCase() : rest;
+    if (checkChars !== null) rest = firstCharacters(rest, checkChars);
+    return ignoreCase ? rest.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : rest;
   };
 
+  if (input !== undefined && input !== "-") {
+    const path = resolve(context.cwd, input);
+    if (context.fs.statTarget(path) === null) {
+      return fail(context, `Could not open ${input}: No such file or directory`);
+    }
+    // uutils truncates OUTPUT before reading INPUT, so naming one file twice
+    // empties it; that loss is refused rather than reproduced.
+    if (output !== "-" && resolve(context.cwd, output) === path) {
+      return fail(context, `OUTPUT '${output}' is the INPUT; refusing to empty it`);
+    }
+  }
   const source = sourceFor(context, input === undefined ? [] : [input]);
   if (source === null) return result(nothing());
 
   const stream = (async function* (): ByteStream {
-    let previous: string | null = null;
+    let previous: Uint8Array | null = null;
     let previousKey: string | null = null;
     let releasePrevious: (() => void) | null = null;
     let run = 0;
@@ -116,12 +156,13 @@ export const uniq: Command = (context) => {
       if (previous === null) return;
       if (onlyRepeated && run < 2) return;
       if (onlyUnique && run > 1) return;
-      yield encode(withCount ? `${String(run).padStart(7)} ${previous}\n` : `${previous}\n`);
+      if (withCount) yield encode(`${String(run).padStart(7)} `);
+      yield concat([previous, NEWLINE_BYTES]);
     };
     try {
       for await (const text of lines(source, context.fs.retained)) {
-        const release = context.fs.retained.retain(text.length * 4, "uniq line");
-        const value = decode(text);
+        const release = context.fs.retained.retain(text.length * 3, "uniq line");
+        const value = text.slice();
         const key = keyOf(value);
         if (key === previousKey) {
           release();

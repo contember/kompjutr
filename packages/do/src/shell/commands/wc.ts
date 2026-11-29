@@ -158,10 +158,16 @@ async function count(source: ByteStream | null): Promise<Counts> {
 }
 
 const ZERO_WIDTH = /^[\p{Cc}\p{Mn}\p{Me}\p{Cf}\uFFFD]$/u;
+/**
+ * Emoji shown as emoji by default, which wcwidth draws two columns wide; a
+ * regional indicator is one column, so a flag pair is two.
+ */
+const EMOJI = /^(?!\p{Regional_Indicator})\p{Emoji_Presentation}$/u;
 
 /** wcwidth for the code points agents meet: CJK and emoji are wide, marks and controls zero. */
 function displayWidth(character: string): number {
   if (ZERO_WIDTH.test(character)) return 0;
+  if (EMOJI.test(character)) return 2;
   const code = character.codePointAt(0) ?? 0;
   const wide =
     (code >= 0x1100 && code <= 0x115f) ||
