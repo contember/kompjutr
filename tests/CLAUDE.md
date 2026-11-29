@@ -120,6 +120,9 @@ never copy, vendor, or adapt their files into the repository.
   a broken host cannot pass by making everything ineligible. A change that
   makes more cases pass rewrites the file with `--write-baseline` (or commits
   the CI artifact for that suite); `--allow-drop` accepts a drop deliberately.
+- The baseline is measured in the CI image (ubuntu:25.10, an unprivileged
+  user, no UTF-8 locale). Another host may disagree on a few cases; take the
+  numbers from the job's artifact, not from a local run.
 - Fix a failing case the differential way: ask the real binary, not the
   suite's expected text.
 

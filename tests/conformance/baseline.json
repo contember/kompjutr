@@ -1,6 +1,6 @@
 {
   "busybox-applets": {
-    "eligible": 501,
+    "eligible": 484,
     "passed": [
       "awk.1",
       "awk.10",
@@ -298,7 +298,7 @@
     ]
   },
   "busybox-ash": {
-    "eligible": 287,
+    "eligible": 285,
     "passed": [
       "ash-glob/glob1.tests",
       "ash-glob/glob3.tests",
@@ -364,7 +364,6 @@
       "ash-vars/empty.tests",
       "ash-vars/glob_and_vars.tests",
       "ash-vars/var-do-not-expand-tilde-in-parameter-expansion-in-quotes.tests",
-      "ash-vars/var-utf8-length.tests",
       "ash-vars/var1.tests",
       "ash-vars/var2.tests",
       "ash-vars/var_expand_on_ifs.tests",
@@ -373,7 +372,7 @@
     ]
   },
   "oils": {
-    "eligible": 2409,
+    "eligible": 2410,
     "passed": [
       "alias.test.sh#11",
       "append.test.sh#1",
@@ -506,6 +505,7 @@
       "builtin-meta.test.sh#5",
       "builtin-printf.test.sh#37",
       "builtin-printf.test.sh#48",
+      "builtin-printf.test.sh#49",
       "builtin-printf.test.sh#51",
       "builtin-set.test.sh#1",
       "builtin-set.test.sh#10",
@@ -711,6 +711,7 @@
       "sh-options.test.sh#22",
       "sh-usage.test.sh#19",
       "sh-usage.test.sh#20",
+      "shell-bugs.test.sh#1",
       "shell-grammar.test.sh#1",
       "shell-grammar.test.sh#10",
       "shell-grammar.test.sh#11",
@@ -842,6 +843,7 @@
       "ysh-for.test.sh#16",
       "ysh-json.test.sh#13",
       "ysh-json.test.sh#19",
+      "ysh-json.test.sh#26",
       "ysh-json.test.sh#46",
       "ysh-json.test.sh#50",
       "ysh-json.test.sh#57",
