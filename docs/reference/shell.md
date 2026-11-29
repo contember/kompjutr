@@ -114,10 +114,15 @@ substitution, field splitting, and pathname expansion.
   `${NAME:?word}`, `${NAME?word}` expand in arguments, command names,
   redirection targets, assignment values, `for` lists, and here-text, with
   Bash's `set -u` rules. `${#NAME}` counts characters under a UTF-8
-  `LC_ALL`/`LC_CTYPE`/`LANG` and bytes otherwise.
+  `LC_ALL`/`LC_CTYPE`/`LANG` and bytes otherwise. Variables Bash computes on
+  every read (`RANDOM`, `SRANDOM`, `LINENO`, `PPID`, `BASHPID`, `SECONDS`,
+  `EPOCHSECONDS`, `EPOCHREALTIME`) are refused rather than expanded empty.
 - **Splitting.** Double-quoted expansion is one field. Unquoted expansion
   splits on the fixed default IFS (space, tab, newline) and then
-  pathname-expands. A command name that expands to no field leaves only
+  pathname-expands. Bracket expressions take `!` or `^` negation, ranges, a
+  leading `]`, backslash quoting, and C-locale `[:class:]` names; a reversed
+  range such as `[z-a]` matches nothing, and a pattern that matches nothing
+  stays literal. A command name that expands to no field leaves only
   assignments and redirections. An unquoted redirection target that expands to
   no field or several is Bash's `ambiguous redirect`, status 1.
 - **Command substitution.** `$( … )` and backquotes (with Bash's backslash
@@ -187,7 +192,7 @@ jq 1.8.1. A row names the reference where it differs from that list.
 | `ls` | `-l`, `-a`, `-A`, `-1`, `-R`, `-d`, `-h`. Output is one entry per line. Missing operands are reported, then files, then directories, each group in name order. `-l` prints its own stable fields, not GNU's owner and date columns; `-h` prints its size as uutils does (powers of 1024, rounded up, one decimal below 10). `-R` groups follow path byte order. |
 | `find` | Several starting points (default `.`); `-name`, `-iname`, `-path`, `-ipath`, `-type f\|d\|l` with comma lists, `-maxdepth`, `-mindepth`, `-depth`/`-d`, `-prune`, `-size [+-]N[cwbkMG]`, `-empty`, `-newer FILE`, `-mmin [+-]N`, `-mtime [+-]N`, `-print`, `-print0`, `-delete`, `-exec CMD … \;`, `-exec CMD … {} +`, `-true`, `-false`; `!`/`-not`, `-a`/`-and`, `-o`/`-or`, and parentheses. Without an action the expression prints. See [find actions](#find-actions). Malformed expressions exit 1 with GNU's diagnostics; `-execdir`, `-ok`, `-okdir`, `-regex`, access- and change-time tests (`-atime`, `-amin`, `-ctime`, `-cmin`, `-anewer`, `-cnewer`, `-newerXY`, `-used`, `-daystart`), and other predicates are refused with status 2: the filesystem keeps only mtime. Results follow path byte order, where GNU follows readdir. |
 | `stat` | One or more paths; stable text fields for file, size, type, mode, and mtime. |
-| `cp` | Files and `-r`/`-R`/`--recursive` trees. Metadata and content identity are preserved. |
+| `cp` | Files and `-r`/`-R`/`--recursive` trees. Metadata and content identity are preserved. A source that cannot be copied (missing, or a directory without `-r`) is reported by its operand and skipped; the rest are copied and the status is 1. |
 | `mv` | One or more sources and one destination; no options. |
 | `rm` | `-r`/`-R`/`--recursive`, `-f`/`--force`. |
 | `mkdir` | `-p`/`--parents`. |
@@ -204,8 +209,8 @@ jq 1.8.1. A row names the reference where it differs from that list.
 | `command` | `-v` prints a builtin's or keyword's name, or `/usr/bin/NAME`; `-V` prints `type`'s description. `-p` and running `command NAME ARGS` are refused. |
 | `set`, `break`, `continue`, `export`, `unset` | Executor builtins; see [Status and options](#status-and-options) and [Words and expansion](#words-and-expansion). |
 | `sort` | `-k KEYDEF` (repeatable; `F[.C][OPTS][,F[.C][OPTS]]` with per-key `b d f h n r V`), `-t SEP`, `-o FILE` (read fully, then published atomically, so it may name an input), `-s`, `-u`, `-r`, `-n`, `-h`, `-V`, `-f`, `-d`, `-b`, `-c`/`--check[=silent\|quiet\|diagnose-first]`, `-C`, `-z`, and their long spellings. Byte order in the C locale; numbers compare as exact decimals. Holds its input against `maxRetainedBytes`; `-c` streams. Argument and KEYDEF errors match uutils 0.2.2; `-g`, `-M`, `-R`, `-i`, `-m`, `--sort`, `-S`, `-T`, `--parallel`, `--debug`, and `--files0-from` are refused. |
-| `uniq` | `-c`/`--count`, `-d`, `-u`. |
-| `sed` | Scripts from the operand or repeated `-e`, commands separated by `;` or newlines: `s` with `g`, `p`, `i`/`I`, and a numeric occurrence, `\1`–`\9` and `&` in the replacement; `p`, `d`, `q [status]`, `=`, one-line `a`, `i`, `c`, and `{ }` blocks. Addresses are line numbers, `$`, `/re/[I]`, `addr,addr`, `addr,+N`, `0,/re/`, and `!`. `-n`, `-E`/`-r`, and `-i` (in place, published once per file). Hold space, branches, labels, and file commands are refused by name. Script errors use GNU's `-e expression #N, char M:` diagnostics. |
+| `uniq` | `-c`/`--count`, `-d`, `-u`; `-` reads stdin. |
+| `sed` | Scripts from the operand or repeated `-e`, commands separated by `;` or newlines: `s` with `g`, `p`, `i`/`I`, and a numeric occurrence, `\1`–`\9` and `&` in the replacement; `p`, `d`, `q [status]`, `=`, one-line `a`, `i`, `c` (GNU's text rules: `\t`-style escapes, `\` before a newline continues the text), and `{ }` blocks. Addresses are line numbers, `$`, `/re/[I]`, `addr,addr`, `addr,+N`, `0,/re/`, and `!`; a range whose start line an earlier `d` skipped starts on the next line past it, as in GNU sed. `-` reads stdin. `-n`, `-E`/`-r`, and `-i` (in place, published once per file). Hold space, branches, labels, and file commands are refused by name. Script errors use GNU's `-e expression #N, char M:` diagnostics. |
 | `xargs` | `-n`/`--max-args`, `-I`/`--replace`, `-d`/`--delimiter`, `-0`/`--null`, `-r`/`--no-run-if-empty`. |
 | `cut` | `-b`, `-c` (bytes, as uutils in the C locale), `-f` with LIST (`N`, `N-M`, `N-`, `-M`, comma or space lists); `-d DELIM`, `-w`, `-s`, `--complement`, `--output-delimiter`, `-z`; files or stdin. |
 | `tr` | SET1 [SET2] from stdin only; `-d`, `-s`, `-c`/`-C`, `-t`; ranges, backslash and octal `\NNN` escapes, all twelve `[:class:]` names, `[=c=]`, `[c*]`, and `[c*n]`. Byte-oriented; holds no input. |
@@ -252,8 +257,11 @@ them, for example after fuzz.
 `grep` uses GNU grep defaults: non-recursive, dotfiles included, and BRE unless
 `-E` is present. It supports `-r`/`-R`/`--recursive`, `-i`, `-n`, `-l`, `-L`,
 `-v`, `-E`, `-F`, `-c`, `-w`, `-x`, `-h`, `-H`, `-s`, `-o`, `-q`, `-A`, `-B`,
-`-C`, repeated `-e`/`--regexp`, and `--include`/`--exclude`. `-m` is rejected
-with an explicit instruction to use `head`.
+`-C`, repeated `-e`/`--regexp`, and `--include`/`--exclude`. Each line of a
+pattern is a pattern of its own, so a trailing newline adds the empty pattern.
+`-` reads stdin in its place among the files, named `(standard input)`. BRE
+`^` and `$` anchor at the edge of a `\(…\)` group or `\|` branch, as in GNU.
+`-m` is rejected with an explicit instruction to use `head`.
 
 Both searches exit 2 when a path fails, even if another path matched; `-q`
 exits 0 on a match despite such a failure. `-q` stops at the first selected
@@ -467,7 +475,8 @@ after the workspace is reopened.
 
 ## Deliberate boundaries
 
-Positional and special parameters other than `$?`; `${…}` operators other than
+Positional and special parameters other than `$?`; the variables Bash computes
+on every read; `${…}` operators other than
 the default, alternative, assign, and error forms and `${#NAME}`; `$'…'`,
 `$"…"`, and `$(< file)`; arrays; `readonly`, `local`, `declare`, and `typeset`;
 prefix assignments before `export` or `unset`; the listing forms of `export`
