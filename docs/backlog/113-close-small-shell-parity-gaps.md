@@ -10,8 +10,6 @@ sprint left alone. Tier S for the silent ones, otherwise B.
 
 ## Problem
 
-- `printf -- 'x\n'` prints `--` and drops the format (Bash treats `--` as the
-  end of options). Silent.
 - `find . -name sub | xargs rg -l foo` misses `./sub/z.ts` (the fused search
   treats `-name` as a file filter); `find sub | xargs grep -l foo` exits 0 where
   Bash exits 123 with `Is a directory`. Silent.
@@ -34,7 +32,7 @@ explicitly.
 
 ## Touch points
 
-`commands/printf.ts`, `plan/fusions.ts`, `exec/redirections.ts`,
+`plan/fusions.ts`, `exec/redirections.ts`,
 `commands/read.ts`, `parse/simple.ts`, `commands/text.ts`.
 
 <!-- Origin: sprint-2026-09-28-shell-surface-expansion run log. -->

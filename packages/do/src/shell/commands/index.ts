@@ -20,7 +20,7 @@ import { linkCommands } from "./links/index.js";
 import { listCommands } from "./list.js";
 import { basename, dirname } from "./names.js";
 import { patchCommands } from "./patch/index.js";
-import { printf } from "./printf.js";
+import { printf } from "./printf/printf.js";
 import { readCommands } from "./read.js";
 import { egrep, fgrep, grep } from "./search/grep.js";
 import { rg } from "./search/rg.js";

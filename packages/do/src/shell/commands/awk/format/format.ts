@@ -3,14 +3,14 @@
 // outputs mawk shows for values at or past the 64-bit integer bounds and for
 // infinities and NaN (printed as `+inf`, `-inf`, `-nan`, ignoring the spec).
 
-import type { Value } from "../values.js";
 import {
   type ConversionFlags,
   type FloatConversion,
   formatFloat,
   formatInteger,
   NO_FLAGS,
-} from "./cformat.js";
+} from "../../cformat.js";
+import type { Value } from "../values.js";
 
 export interface Converter {
   number(value: Value): number;
