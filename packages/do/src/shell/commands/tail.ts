@@ -1,7 +1,7 @@
 // `tail`. A file is read from the end in widening range probes; `-n +N`
 // streams from line N without buffering lines.
 
-import { type ByteStream, empty, lines, NEWLINE, one, terminated } from "../exec/bytes.js";
+import { type ByteStream, empty, encode, lines, NEWLINE, one, terminated } from "../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../exec/context.js";
 import { resolve } from "../exec/execute.js";
 import { count, UsageError } from "./flags.js";
@@ -62,48 +62,69 @@ export const tail: Command = (context) => {
         setBytes(arg.slice("--bytes=".length));
         continue;
       }
-      if (arg.startsWith("-")) throw new UsageError(`invalid option -- '${arg}'`);
+      if (arg !== "-" && arg.startsWith("-")) throw new UsageError(`invalid option -- '${arg}'`);
       operands.push(arg);
     }
 
-    const only = operands.length === 1 ? (operands[0] ?? "") : null;
-    const onlyPath = only === null ? null : resolve(context.cwd, only);
-    const onlyStat = onlyPath === null ? null : context.fs.stat(onlyPath);
-    if (only !== null && onlyStat === null) {
-      return fail(context, `cannot open '${only}' for reading: No such file or directory`);
-    }
-
     const byteSelection = bytes.selection;
-    if (byteSelection !== null) {
-      if (onlyPath !== null && onlyStat !== null && !byteSelection.from) {
-        const length = Math.min(onlyStat.size, byteSelection.count);
-        return result(byteRange(context, onlyPath, onlyStat.size - length, length));
+    const lineStart = fromLine;
+    /** One operand's tail, or null when it does not exist; `-` is standard input. */
+    const select = (operand: string): ByteStream | null => {
+      if (operand === "-") {
+        const source = context.stdin ?? empty();
+        if (byteSelection !== null) {
+          return byteSelection.from
+            ? skipBytes(source, Math.max(0, byteSelection.count - 1))
+            : lastBytes(source, byteSelection.count, context.fs.retained);
+        }
+        if (lineStart !== null) return skipLines(source, Math.max(0, lineStart - 1));
+        return lastLines(source, wanted, context.fs.retained);
       }
-      const source = operands.length === 0 ? context.stdin : fileStream(context, operands);
-      if (source === null) return result(empty());
-      return result(
-        byteSelection.from
-          ? skipBytes(source, Math.max(0, byteSelection.count - 1))
-          : lastBytes(source, byteSelection.count, context.fs.retained),
-      );
+      const path = resolve(context.cwd, operand);
+      const stat = context.fs.stat(path);
+      if (stat === null) return null;
+      if (byteSelection !== null) {
+        if (byteSelection.from) {
+          return skipBytes(fileStream(context, [operand]), Math.max(0, byteSelection.count - 1));
+        }
+        const length = Math.min(stat.size, byteSelection.count);
+        return byteRange(context, path, stat.size - length, length);
+      }
+      if (lineStart !== null) {
+        return skipLines(fileStream(context, [operand]), Math.max(0, lineStart - 1));
+      }
+      // A file is read from the end: probe backwards until enough newlines are
+      // in hand. Reading the whole file to keep its last twenty lines is the
+      // thing this shell exists not to do.
+      return tailOfFile(context, path, stat.size, wanted);
+    };
+    const missing = (operand: string): string =>
+      `cannot open '${operand}' for reading: No such file or directory`;
+
+    if (operands.length <= 1) {
+      const only = operands[0] ?? "-";
+      const selected = select(only);
+      return selected === null ? fail(context, missing(only)) : result(selected);
     }
 
-    if (fromLine !== null) {
-      const source = operands.length === 0 ? context.stdin : fileStream(context, operands);
-      if (source === null) return result(empty());
-      return result(skipLines(source, Math.max(0, fromLine - 1)));
-    }
-
-    // A file is read from the end: probe backwards until enough newlines are
-    // in hand. Reading the whole file to keep its last twenty lines is the
-    // thing this shell exists not to do.
-    if (onlyPath !== null && onlyStat !== null) {
-      return result(tailOfFile(context, onlyPath, onlyStat.size, wanted));
-    }
-
-    const source = operands.length === 0 ? context.stdin : fileStream(context, operands);
-    if (source === null) return result(empty());
-    return result(lastLines(source, wanted, context.fs.retained));
+    // Several operands each get their own tail under a `==> name <==` heading.
+    let status = 0;
+    const stdout = (async function* (): ByteStream {
+      let emitted = false;
+      for (const operand of operands) {
+        const selected = select(operand);
+        if (selected === null) {
+          context.warn(missing(operand));
+          status = 1;
+          continue;
+        }
+        const name = operand === "-" ? "standard input" : operand;
+        yield encode(`${emitted ? "\n" : ""}==> ${name} <==\n`);
+        emitted = true;
+        yield* selected;
+      }
+    })();
+    return { stdout, status: () => status, truncated: () => false };
   } catch (error) {
     if (error instanceof UsageError) return fail(context, error.message, 2);
     throw error;

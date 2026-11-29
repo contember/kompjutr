@@ -1,9 +1,11 @@
 // `pwd`, `cd`, `true`, `:`, `false`, `which`, `type`, `command`, `sort`, `uniq`.
 
 import { normalize } from "../../fs/path.js";
-import { type ByteStream, decode, encode, lines } from "../exec/bytes.js";
-import { type Command, fail, result } from "../exec/context.js";
+import { type ByteStream, decode, drainBounded, encode, lines } from "../exec/bytes.js";
+import { type Command, type CommandResult, fail, result } from "../exec/context.js";
+import { strerror } from "../exec/errno.js";
 import { resolve } from "../exec/execute.js";
+import { isFilesystemError } from "../exec/redirections.js";
 import { count, parseFlags } from "./flags.js";
 import { isKnown } from "./lookup/known.js";
 import { command, type } from "./lookup/type.js";
@@ -83,9 +85,15 @@ export const uniq: Command = (context) => {
       skipChars = count(flag.value ?? "", "-s");
     else checkChars = count(flag.value ?? "", "-w");
   }
-  if (parsed.operands.length > 1) {
-    return fail(context, "an OUTPUT operand is not supported; redirect stdout instead", 2);
+  if (parsed.operands.length > 2) {
+    context.diagnostic(
+      encode(
+        `error: unexpected value '${parsed.operands[2] ?? ""}' for '[files]...' found; no more were expected\n\nUsage: uniq [OPTION]... [INPUT [OUTPUT]]\n\nFor more information, try '--help'.\n`,
+      ),
+    );
+    return result(nothing(), 1);
   }
+  const [input, output = "-"] = parsed.operands;
   // The part of a line uniq compares: `-f` fields (blanks, then non-blanks)
   // and `-s` characters skipped, at most `-w` characters kept.
   const keyOf = (line: string): string => {
@@ -96,7 +104,7 @@ export const uniq: Command = (context) => {
     return ignoreCase ? rest.toLowerCase() : rest;
   };
 
-  const source = sourceFor(context, parsed.operands);
+  const source = sourceFor(context, input === undefined ? [] : [input]);
   if (source === null) return result(nothing());
 
   const stream = (async function* (): ByteStream {
@@ -132,8 +140,26 @@ export const uniq: Command = (context) => {
       releasePrevious?.();
     }
   })();
-  return result(stream);
+  return output === "-" ? result(stream) : publishTo(context, output, stream);
 };
+
+/** uniq's OUTPUT operand: the whole output, written once the input ends. */
+async function publishTo(
+  context: Parameters<Command>[0],
+  output: string,
+  stream: ByteStream,
+): Promise<CommandResult> {
+  const held = await drainBounded(stream, context.fs.retained, "uniq output");
+  try {
+    context.fs.writeFileStream(resolve(context.cwd, output), [held.bytes]);
+    return result(nothing());
+  } catch (error) {
+    if (!isFilesystemError(error)) throw error;
+    return fail(context, `Could not open ${output}: ${strerror(error)}`);
+  } finally {
+    held.release();
+  }
+}
 
 function sourceFor(
   context: Parameters<Command>[0],

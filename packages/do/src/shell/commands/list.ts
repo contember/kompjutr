@@ -4,7 +4,7 @@
 import { basename, comparePaths, normalize } from "../../fs/path.js";
 import type { ListCursor, Stat } from "../../fs/types.js";
 import { type ByteStream, encode } from "../exec/bytes.js";
-import { type Command, type CommandContext, fail } from "../exec/context.js";
+import { type Command, type CommandContext, DEV_NULL, fail } from "../exec/context.js";
 import { displayUnder } from "../exec/display.js";
 import { resolve } from "../exec/execute.js";
 import { parseFlags, UsageError } from "./flags.js";
@@ -184,15 +184,50 @@ function permissions(mode: number): string {
 }
 
 export const stat: Command = (context) => {
-  if (context.argv.length === 0) return fail(context, "missing operand", 2);
+  let format: { text: string; newline: boolean } | null = null;
+  let dereference = false;
+  const operands: string[] = [];
+  const argv = context.argv;
+  for (let index = 0; index < argv.length; index++) {
+    const arg = argv[index] ?? "";
+    const [name, attached] = arg.startsWith("--") ? arg.split(/=(.*)/s, 2) : [arg, undefined];
+    if (name === "-c" || name === "--format" || name === "--printf") {
+      const text = attached ?? argv[++index];
+      if (text === undefined) return fail(context, `option '${name}' requires a value`, 1);
+      format = {
+        text: name === "--printf" ? printfEscapes(text) : text,
+        newline: name !== "--printf",
+      };
+    } else if (arg.startsWith("-c") && arg.length > 2) {
+      format = { text: arg.slice(2), newline: true };
+    } else if (arg === "-L" || arg === "--dereference") {
+      dereference = true;
+    } else if (arg !== "-" && arg.startsWith("-")) {
+      return fail(context, `option '${arg}' is not supported`, 2);
+    } else {
+      operands.push(arg);
+    }
+  }
+  if (operands.length === 0) {
+    return fail(context, "missing operand\nTry 'stat --help' for more information.", 1);
+  }
+  const unsupported = format === null ? null : unsupportedDirective(format.text);
+  if (unsupported !== null)
+    return fail(context, `the %${unsupported} directive is not supported`, 2);
   let status = 0;
   const stream = (function* (): ByteStream {
-    for (const operand of context.argv) {
+    for (const operand of operands) {
       const path = resolve(context.cwd, operand);
-      const found = context.fs.stat(path);
+      const found = dereference ? context.fs.statTarget(path) : context.fs.stat(path);
       if (found === null) {
-        context.warn(`cannot stat '${operand}': No such file or directory`);
+        context.warn(`cannot stat '${operand}': No such file or directory (os error 2)`);
         status = 1;
+        continue;
+      }
+      if (format !== null) {
+        const target = found.type === "symlink" && !dereference ? context.fs.readlink(path) : null;
+        const shown = render(format.text, operand, found, path === DEV_NULL, target);
+        yield encode(format.newline ? `${shown}\n` : shown);
         continue;
       }
       yield encode(
@@ -204,6 +239,70 @@ export const stat: Command = (context) => {
   })();
   return { stdout: stream, status: () => status, truncated: () => false };
 };
+
+// `stat -c` directives the filesystem can answer; times other than the
+// modification time, owners, and block counts it does not keep.
+const DIRECTIVES = new Set(["n", "N", "s", "F", "a", "A", "h", "i", "Y", "y", "%"]);
+
+function unsupportedDirective(format: string): string | null {
+  for (const match of format.matchAll(/%(.)/gs)) {
+    const directive = match[1] ?? "";
+    if (!DIRECTIVES.has(directive)) return directive;
+  }
+  return null;
+}
+
+/** One `stat -c` line, as uutils renders it in UTC. */
+function render(
+  format: string,
+  operand: string,
+  found: Stat,
+  device: boolean,
+  target: string | null,
+): string {
+  const kind = device ? "c" : found.type === "dir" ? "d" : found.type === "symlink" ? "l" : "-";
+  return format.replace(/%(.)/gs, (_, directive: string) => {
+    switch (directive) {
+      case "n":
+        return operand;
+      case "N":
+        return target === null ? `"${operand}"` : `"${operand}" -> "${target}"`;
+      case "s":
+        return String(found.size);
+      case "F":
+        if (device) return "character special file";
+        if (found.type === "dir") return "directory";
+        if (found.type === "symlink") return "symbolic link";
+        return found.size === 0 ? "regular empty file" : "regular file";
+      case "a":
+        return (found.mode & 0o7777).toString(8);
+      case "A":
+        return `${kind}${permissions(found.mode)}`;
+      case "h":
+        return String(found.nlink);
+      case "i":
+        return String(found.ino);
+      case "Y":
+        return String(Math.floor(found.mtime / 1000));
+      case "y":
+        return modified(found.mtime);
+      default:
+        return "%";
+    }
+  });
+}
+
+function modified(mtime: number): string {
+  const iso = new Date(mtime).toISOString();
+  const millis = iso.slice(20, 23);
+  return `${iso.slice(0, 10)} ${iso.slice(11, 19)}.${millis}000000 +0000`;
+}
+
+/** `--printf` takes `\n`-style escapes, as uutils does. */
+function printfEscapes(text: string): string {
+  const escapes: Record<string, string> = { n: "\n", t: "\t", "\\": "\\", '"': '"' };
+  return text.replace(/\\(.)/gs, (whole, char: string) => escapes[char] ?? whole);
+}
 
 export const listCommands: ReadonlyMap<string, Command> = new Map([
   ["ls", ls],
