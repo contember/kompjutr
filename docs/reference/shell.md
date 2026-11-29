@@ -12,19 +12,21 @@ stops pulling, an upstream scan, search, or listing stops issuing pages.
 `ByteStream` is the public union of synchronous and asynchronous byte iterators;
 consumers await each pull and close.
 
-The grammar supports simple commands, quotes and escapes, parameters and
-command substitution in words, unquoted path globs, tilde and brace expansion,
-pipelines, `!` negation, `&&`/`||`/`;` lists, and the compound commands
-`( list )`, `{ list; }`, `if … then … [elif … then …] [else …] fi`, and
-`for NAME in WORDS; do … done`. A newline separates statements as `;` does, and
+The grammar supports simple commands, quotes and escapes, parameters,
+arithmetic, and command substitution in words, unquoted path globs, tilde and
+brace expansion, pipelines, `!` negation, `&&`/`||`/`;` lists, and the compound
+commands `( list )`, `{ list; }`, `if … then … [elif … then …] [else …] fi`,
+`for NAME in WORDS; do … done`, and `case WORD in [(]PATTERN[|PATTERN]…) list
+;; … esac`. A newline separates statements as `;` does, and
 a statement continues across newlines after `&&`, `||`, or `|`. `#` at the start
 of a word comments to the end of the line. Backslash-newline outside single
 quotes joins lines. Reserved words are recognized only in command position (and
-`in` after `for NAME`); elsewhere they are ordinary words.
+`in` after `for NAME` or `case WORD`, `esac` where a pattern may start);
+elsewhere they are ordinary words.
 
 A compound command takes redirections after its closing word and can be any
 pipeline stage. `( … )` runs on a copy of the cwd, variables, and options;
-`{ …; }`, `if`, and `for` share the current shell. As in Bash, every stage of a
+`{ …; }`, `if`, `for`, and `case` share the current shell. As in Bash, every stage of a
 multi-stage pipeline runs on its own copy, so `cd x | cat` changes nothing and
 `exit` there ends only that stage. A compound stage runs lazily inside its
 stdout, so `{ …; } | head -1` stops the body. Commands in a compound body share
@@ -123,9 +125,30 @@ substitution, field splitting, and pathname expansion.
   `$NAME`, `${NAME}`, `$?`, `${#NAME}`, and `${NAME:-word}`, `${NAME-word}`,
   `${NAME:+word}`, `${NAME+word}`, `${NAME:=word}`, `${NAME=word}`,
   `${NAME:?word}`, `${NAME?word}` expand in arguments, command names,
-  redirection targets, assignment values, `for` lists, and here-text, with
-  Bash's `set -u` rules. `${#NAME}` counts characters under a UTF-8
-  `LC_ALL`/`LC_CTYPE`/`LANG` and bytes otherwise. Variables Bash computes on
+  redirection targets, assignment values, `for` lists, `case` words, and
+  here-text, with Bash's `set -u` rules. `${#NAME}` counts characters under a
+  UTF-8 `LC_ALL`/`LC_CTYPE`/`LANG` and bytes otherwise.
+- **Parameter operators.** `${NAME#pattern}`, `${NAME##pattern}`,
+  `${NAME%pattern}`, `${NAME%%pattern}`, `${NAME/pattern/string}` with `//`,
+  `/#`, and `/%`, `${NAME:offset}` and `${NAME:offset:length}`, and
+  `${NAME^pattern}`, `${NAME^^pattern}`, `${NAME,pattern}`, `${NAME,,pattern}`
+  follow Bash 5.2. A pattern or replacement is read as unquoted text even
+  inside double quotes; quoted parts of it match only themselves, and an
+  unquoted `&` in a replacement stands for the match. Offsets and lengths are
+  arithmetic; a negative length that ends before the offset fails with
+  `substring expression < 0`, status 1. Under a UTF-8 locale the operators
+  count and match characters, otherwise bytes, as Bash does; a byte result
+  that would split a UTF-8 character is refused.
+- **Arithmetic.** `$(( … ))` expands its text as in double quotes, then
+  evaluates Bash's 64-bit wrapping integer arithmetic: C precedence, `**`,
+  assignment operators, `++`/`--`, `,`, `?:`, `0`/`0x`/`BASE#` constants, and
+  variables whose values are themselves expressions. An error reports Bash's
+  diagnostic and ends the shell with status 1 (only the subshell or pipeline
+  stage it ran in). `$((` whose parentheses do not close as `))` is a command
+  substitution of a subshell, as in Bash.
+- **ANSI-C quoting.** `$'…'` decodes `\a \b \e \E \f \n \r \t \v \\ \' \" \?`,
+  octal, `\x`, `\u`, `\U`, and `\c` escapes up to `\x7f`; the text ends at a
+  NUL, as in Bash. Variables Bash computes on
   every read (`RANDOM`, `SRANDOM`, `LINENO`, `PPID`, `BASHPID`, `SECONDS`,
   `EPOCHSECONDS`, `EPOCHREALTIME`, `HISTCMD`, `BASH_COMMAND`,
   `BASH_SUBSHELL`) are refused rather than expanded empty.
@@ -155,7 +178,10 @@ substitution, field splitting, and pathname expansion.
   invocations.
 
 The [word](../../tests/shell/parity-bash-words.test.ts),
-[named-expansion](../../tests/shell/parity-bash-expansion.test.ts), and
+[named-expansion](../../tests/shell/parity-bash-expansion.test.ts),
+[parameter-operator](../../tests/shell/parity-bash-parameter-operators.test.ts),
+[arithmetic](../../tests/shell/parity-bash-arithmetic.test.ts),
+[case](../../tests/shell/parity-bash-case.test.ts), and
 [substitution](../../tests/shell/parity-bash-substitution.test.ts) Bash parity
 suites pin these forms and their refusals.
 
@@ -163,7 +189,11 @@ suites pin these forms and their refusals.
 
 `$?` and `${?}` expand to the most recent pipeline's status. A pipeline's status
 is its last stage's; with `set -o pipefail`, the rightmost non-zero stage's. An
-`if` with no branch taken and a `for` with no iterations return 0. A missing
+`if` with no branch taken, a `for` with no iterations, and a `case` with no
+matching item or an empty body return 0. In `case`, patterns expand in order
+only until one matches, without splitting or pathname expansion; `;;` ends
+the command, `;&` runs the next body without testing it, and `;;&` tests the
+next item. A missing
 command fails its own stage with status 127 and `bash: line N: NAME: command not
 found`, routed through the stage's stderr bindings; the rest of the pipeline
 still runs. A redirection target the filesystem refuses reports
@@ -172,8 +202,8 @@ still runs. A redirection target the filesystem refuses reports
 `set` is an executor builtin accepting `-e`/`+e`, `-u`/`+u`, and
 `-o`/`+o errexit|nounset|pipefail`, combined as in `set -euo pipefail`.
 `set -e` follows Bash's exceptions: not in `if`/`elif` conditions, not before
-`&&`/`||`, not under `!`, and not for a group, `if`, or `for` that fails only
-through an ignored command; a failed redirection on a compound still exits.
+`&&`/`||`, not under `!`, and not for a group, `if`, `for`, or `case` that
+fails only through an ignored command; a failed redirection on a compound still exits.
 Subshells and pipeline stages exit and their parent then sees the status.
 `set -u` reports `bash: line N: X: unbound variable` and ends the shell with
 Bash's status (127 at top level and in a simple pipeline stage, 1 in a
@@ -494,15 +524,16 @@ after the workspace is reopened.
 ## Deliberate boundaries
 
 Positional and special parameters other than `$?`; the variables Bash computes
-on every read; `${…}` operators other than
-the default, alternative, assign, and error forms and `${#NAME}`; `$'…'`,
-`$"…"`, and `$(< file)`; arrays; `readonly`, `local`, `declare`, and `typeset`;
-prefix assignments before `export` or `unset`; the listing forms of `export`
-and `unset`; and any change to `IFS` are rejected. So is a command substitution
-or unquoted expansion in a redirection target after a stderr redirection other
-than `2>/dev/null`. Arithmetic (`$((…))`, `((…))`, `for ((…))`), process
-substitution, `while`, `until`, `case`, `select`, functions, `[[ ]]`, `time`,
-`coproc`, `for NAME` without `in`, and background jobs remain rejected. A
+on every read; indirect, transformation, and toggle-case `${…}` operators
+(`${!NAME}`, `${NAME@…}`, `${NAME~}`) and `${NAME:}`; `$'…'` escapes above
+`\x7f`; `$"…"` and `$(< file)`; arrays, including `name[…]` in arithmetic;
+`readonly`, `local`, `declare`, and `typeset`; prefix assignments before
+`export` or `unset`; the listing forms of `export` and `unset`; and any change
+to `IFS` are rejected. So is a command substitution or unquoted expansion in a
+redirection target after a stderr redirection other than `2>/dev/null`. The
+arithmetic command `((…))`, `for ((…))`, process substitution, `while`,
+`until`, `select`, functions, `[[ ]]`, `time`, `coproc`, `for NAME` without
+`in`, and background jobs remain rejected. A
 malformed command is refused before anything runs, where Bash would first run
 the lines before the syntax error. There is no external-process fallback.
 

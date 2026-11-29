@@ -34,10 +34,22 @@ ADR-0018's bounded execution:
   `{}`, `{`, or `}` that is not a group delimiter is an ordinary word. Brace
   expansion (`{a,b}`, `{1..3}`) generates fields under the argv ceiling.
   `&>` and `&>>` bind stdout and stderr to one file.
+- Pure expansion syntax, which runs no loop: `$(( … ))` with Bash's 64-bit
+  integer arithmetic; the `${…}` pattern operators (`#`, `##`, `%`, `%%`, `/`,
+  `//`, `/#`, `/%`), substrings (`${NAME:offset:length}`), and case changes
+  (`^`, `^^`, `,`, `,,`); and `$'…'`. Their cost is bounded by the expression
+  and the value: a pattern operator runs one regex search per match, and a
+  variable that names itself in arithmetic stops after 128 levels with Bash's
+  recursion error. Arrays stay out, so `name[…]` in arithmetic is refused
+  rather than read as 0. So are escapes above `\x7f` in `$'…'`: Bash writes a
+  raw byte, which a JavaScript string cannot hold, or decodes by a locale the
+  parser cannot see.
 - Compound commands: `( … )` runs with its own cwd and environment copy;
-  `{ …; }` groups with shared redirections; `if/elif/else/fi`; and
-  `for NAME in WORDS; do … done`. `while`, `until`, `case`, and functions stay
-  rejected: only `for … in` has a structural bound, the expanded word list.
+  `{ …; }` groups with shared redirections; `if/elif/else/fi`;
+  `for NAME in WORDS; do … done`; and `case … esac` with `;;`, `;&`, and
+  `;;&`, which visits each item at most once. `while`, `until`, `((…))`,
+  `for ((…))`, and functions stay rejected: of the loops, only `for … in` has
+  a structural bound, the expanded word list.
   Nested loops multiply that bound, so all iterations of one run share a
   budget equal to the argv ceiling (10,000), and nesting stops at 64 levels,
   the depth that keeps the recursive executor off the JavaScript stack limit.
@@ -76,7 +88,8 @@ ADR-0018's bounded execution:
   count or a deadline; [backlog 111](../backlog/111-bound-interpreter-cpu-and-regex-backtracking.md)
   holds the open decision.
 - Evidence: the parity suites under `tests/shell/` named `parity-bash-words`,
-  `parity-bash-compound`, `parity-bash-substitution`, `parity-columns-*`,
+  `parity-bash-compound`, `parity-bash-substitution`, `parity-bash-arithmetic`,
+  `parity-bash-parameter-operators`, `parity-bash-case`, `parity-columns-*`,
   `parity-options-*`, `parity-links`, `parity-tree`, `parity-system`,
   `parity-find`, `parity-bash-diff-recursive`, `parity-patch`, `parity-jq*`,
   and `parity-awk*`, with their local companions for refusals and cost.
