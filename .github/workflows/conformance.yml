@@ -1,0 +1,55 @@
+name: Conformance
+
+# BusyBox (GPLv2) and Oils (Apache-2.0) suites, fetched at the commits pinned in
+# tests/conformance/sources.ts and never committed. Fails when a case listed in
+# tests/conformance/baseline.json no longer passes.
+
+on:
+  schedule:
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "packages/do/src/shell/**"
+      - "tests/conformance/**"
+      - ".github/workflows/conformance.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    name: conformance (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    # The same host oracles as the parity suites in ci.yml.
+    container: ubuntu:25.10
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [busybox-applets, busybox-ash, oils]
+    steps:
+      - name: Install host oracles
+        run: |
+          apt-get update
+          apt-get install --yes ca-certificates git busybox gcc libc6-dev mawk diffutils findutils grep sed patch tree jq util-linux coreutils-from-uutils
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # The rewritten baseline is kept so a PR that raises the counts can commit it.
+      - run: >-
+          node --experimental-transform-types --import ./bench/register.mjs tests/conformance/run.ts
+          --suite ${{ matrix.suite }} --baseline-out conformance-${{ matrix.suite }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance-${{ matrix.suite }}
+          path: conformance-${{ matrix.suite }}.json
+          if-no-files-found: ignore

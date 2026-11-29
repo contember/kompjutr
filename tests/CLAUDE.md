@@ -20,6 +20,7 @@ helpers/differential/ random op sequences: generator, two-sided world, shrinker
 differential/        the bounded seed set and the shrunk regression scenarios
 fs/conformance/      the dofs suite, ported; MIT, keep the file headers
 shell/               parse, plan, bounds, cost, parity, session
+conformance/         nightly BusyBox and Oils suites, fetched; not in `npm test`
 ```
 
 ## Correctness is differential, not asserted
@@ -101,6 +102,24 @@ smallest sequence that still diverges the same way, and printed as a scenario.
   `KOMPJUTR_DIFF_SEEDS=2000 KOMPJUTR_DIFF_STEPS=80 npx vitest run tests/differential/random.test.ts`;
   `KOMPJUTR_DIFF_FIRST_SEED` moves the window, `KOMPJUTR_DIFF_REPORT=<file>`
   collects one JSON line per diverging seed.
+
+## Conformance — third-party suites, ratcheted
+
+`tests/conformance/run.ts` fetches BusyBox (GPLv2) and Oils (Apache-2.0) at the
+commits pinned in `sources.ts` into a scratch directory and runs them against
+the shell; `.github/workflows/conformance.yml` runs it nightly and on shell
+PRs. Nothing from either suite is committed, and the harness is our own code:
+never copy, vendor, or adapt their files into the repository.
+
+- A case counts only where the host oracles agree: BusyBox applet cases that
+  both host BusyBox and host GNU/uutils pass, `ash_test` scripts that both
+  BusyBox ash and bash pass, and Oils bodies where bash exits 0. kompjutr must
+  then match stdout (and, for Oils, exit 0; for `ash_test`, merged stderr).
+- `baseline.json` lists the case ids that pass. A run fails when one of them
+  fails now. A change that makes more cases pass rewrites the file with
+  `--write-baseline` (or commits the CI artifact for that suite).
+- Fix a failing case the differential way: ask the real binary, not the
+  suite's expected text.
 
 ## Rules
 
