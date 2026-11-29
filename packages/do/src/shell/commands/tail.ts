@@ -7,18 +7,30 @@ import { resolve } from "../exec/execute.js";
 import { count, UsageError } from "./flags.js";
 import { fileStream, LINE_PROBE } from "./read.js";
 
+interface ByteSelection {
+  readonly from: boolean;
+  readonly count: number;
+}
+
 export const tail: Command = (context) => {
   try {
     let wanted = 10;
     // `-n +N` starts at line N instead of keeping the last N.
     let fromLine: number | null = null;
+    /** `-c N` keeps the last N bytes, `-c +N` starts at byte N. */
+    const bytes: { selection: ByteSelection | null } = { selection: null };
     const setLines = (value: string): void => {
+      bytes.selection = null;
       if (value.startsWith("+")) {
         fromLine = count(value.slice(1), "-n");
         return;
       }
       wanted = count(value, "-n");
       fromLine = null;
+    };
+    const setBytes = (value: string): void => {
+      const from = value.startsWith("+");
+      bytes.selection = { from, count: count(from ? value.slice(1) : value, "-c") };
     };
     const operands: string[] = [];
     for (let index = 0; index < context.argv.length; index++) {
@@ -37,6 +49,19 @@ export const tail: Command = (context) => {
         setLines(arg.slice(2));
         continue;
       }
+      if (arg === "-c" || arg === "--bytes") {
+        setBytes(context.argv[index + 1] ?? "");
+        index++;
+        continue;
+      }
+      if (/^-c\+?[0-9]+$/.test(arg)) {
+        setBytes(arg.slice(2));
+        continue;
+      }
+      if (arg.startsWith("--bytes=")) {
+        setBytes(arg.slice("--bytes=".length));
+        continue;
+      }
       if (arg.startsWith("-")) throw new UsageError(`invalid option -- '${arg}'`);
       operands.push(arg);
     }
@@ -46,6 +71,21 @@ export const tail: Command = (context) => {
     const onlyStat = onlyPath === null ? null : context.fs.stat(onlyPath);
     if (only !== null && onlyStat === null) {
       return fail(context, `cannot open '${only}' for reading: No such file or directory`);
+    }
+
+    const byteSelection = bytes.selection;
+    if (byteSelection !== null) {
+      if (onlyPath !== null && onlyStat !== null && !byteSelection.from) {
+        const length = Math.min(onlyStat.size, byteSelection.count);
+        return result(byteRange(context, onlyPath, onlyStat.size - length, length));
+      }
+      const source = operands.length === 0 ? context.stdin : fileStream(context, operands);
+      if (source === null) return result(empty());
+      return result(
+        byteSelection.from
+          ? skipBytes(source, Math.max(0, byteSelection.count - 1))
+          : lastBytes(source, byteSelection.count, context.fs.retained),
+      );
     }
 
     if (fromLine !== null) {
@@ -88,6 +128,58 @@ async function* skipLines(source: ByteStream, skipped: number): ByteStream {
   }
 }
 
+/** A file's byte range, read in statement-sized pieces. */
+function* byteRange(
+  context: CommandContext,
+  path: string,
+  offset: number,
+  length: number,
+): ByteStream {
+  const end = offset + length;
+  for (let at = offset; at < end; at += context.fs.readBudget) {
+    const piece = Math.min(context.fs.readBudget, end - at);
+    const release = context.fs.retained.retain(piece, "tail byte range");
+    try {
+      yield context.fs.readRange(path, at, piece);
+    } finally {
+      release();
+    }
+  }
+}
+
+async function* skipBytes(source: ByteStream, skipped: number): ByteStream {
+  let left = skipped;
+  for await (const chunk of source) {
+    if (left >= chunk.length) {
+      left -= chunk.length;
+      continue;
+    }
+    yield left === 0 ? chunk : chunk.subarray(left);
+    left = 0;
+  }
+}
+
+async function* lastBytes(
+  source: ByteStream,
+  wanted: number,
+  retained: CommandContext["fs"]["retained"],
+): ByteStream {
+  if (wanted === 0) return;
+  const release = retained.retain(wanted, "tail byte buffer");
+  try {
+    let held = new Uint8Array(0);
+    for await (const chunk of source) {
+      const joined = new Uint8Array(held.length + chunk.length);
+      joined.set(held);
+      joined.set(chunk, held.length);
+      held = joined.length > wanted ? joined.slice(joined.length - wanted) : joined;
+    }
+    if (held.length > 0) yield held;
+  } finally {
+    release();
+  }
+}
+
 /** A bounded ring buffer: memory is O(N), not O(input). */
 async function* lastLines(
   source: ByteStream,
@@ -96,13 +188,27 @@ async function* lastLines(
 ): ByteStream {
   if (wanted === 0) return;
   const held: Array<{ bytes: Uint8Array; release(): void }> = [];
+  // A last line without a newline is written without one, as tail does.
+  let lastByte: number | undefined;
+  const observed = (async function* (): ByteStream {
+    for await (const chunk of source) {
+      if (chunk.length > 0) lastByte = chunk[chunk.length - 1];
+      yield chunk;
+    }
+  })();
   try {
-    for await (const text of lines(source, retained)) {
+    for await (const text of lines(observed, retained)) {
       const release = retained.retain(text.length, "tail line buffer");
       held.push({ bytes: text.slice(), release });
       if (held.length > wanted) held.shift()?.release();
     }
+    const last = held.pop();
     for await (const chunk of terminated(held.map((entry) => entry.bytes))) yield chunk;
+    if (last !== undefined) {
+      held.push(last);
+      if (lastByte === NEWLINE) yield* terminated([last.bytes]);
+      else yield last.bytes;
+    }
   } finally {
     for (const entry of held) entry.release();
   }
