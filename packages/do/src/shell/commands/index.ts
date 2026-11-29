@@ -10,6 +10,7 @@ import { type Command, type CommandResult, fail } from "../exec/context.js";
 import { awkCommands } from "./awk/index.js";
 import { columnCommands } from "./columns/index.js";
 import { exit } from "./control.js";
+import { cmp } from "./diff/cmp.js";
 import { diff } from "./diff/diff.js";
 import { echo } from "./echo.js";
 import { fileCommands } from "./files.js";
@@ -43,6 +44,7 @@ export function builtinCommands(): Map<string, Command> {
     ["printf", printf],
     ["exit", exit],
     ["echo", echo],
+    ["cmp", cmp],
     ["diff", diff],
     ["find", find],
     ["xargs", xargs],
