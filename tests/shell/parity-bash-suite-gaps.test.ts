@@ -61,6 +61,11 @@ describe.skipIf(!REAL_BASH)("suite gaps match the real tools", () => {
     await compare(source);
   });
 
+  it.each(["\\.h*", "d/\\.*"])("counts a quoted leading dot in $x=%j as explicit", async (x) => {
+    const tree = { ...TREE, ".hid": "", "d/.e": "" };
+    agreeWithBash(await compareWithBash("echo $x", { tree, env: { x } }));
+  });
+
   it.each([
     "grep \"$(printf 'x\\ny')\" a1.txt b.txt",
     "grep -e 'x\n' a1.txt n.txt",
@@ -105,6 +110,16 @@ describe.skipIf(!REAL_BASH)("suite gaps match the real tools", () => {
   });
 
   it.each([
+    "sed -n '3d;2,3p' n.txt",
+    "sed -n '3d;/[24]/,3p' n.txt",
+    "sed -n '3d;/[2456]/,3p' n.txt",
+    "sed -n '3,4d;/[25]/,3p' n.txt",
+    "sed -n '3d;2,+1p' n.txt",
+  ])("ends a range past a deleted end line: %j", async (source) => {
+    await compare(source);
+  });
+
+  it.each([
     "sed 's,\\(^/\\|\\)[^/][^/]*,>\\0<,g' p.txt",
     "sed 's/x\\|^\\//X/' p.txt",
     "sed 's/b\\($\\)/X/' p.txt",
@@ -125,21 +140,49 @@ describe.skipIf(!REAL_BASH)("suite gaps match the real tools", () => {
     "sed '1a\\\\  lead' b.txt",
     "sed '1a\\\none\\\ntwo' b.txt",
     "sed '1i\\\n' b.txt",
+    "sed '1a a\\x41b' b.txt",
+    "sed '1a a\\x4g\\x7e' b.txt",
+    "sed '1a a\\xzz' b.txt",
+    "sed '1a a\\o101b\\o7' b.txt",
+    "sed '1a a\\d65b\\d6x' b.txt",
+    "sed '1a a\\d0656' b.txt",
+    "sed '1a a\\cbz\\cB' b.txt",
+    "sed '1a a\\c\\\\x' b.txt",
   ])("converts escapes in a, i, and c text: %j", async (source) => {
     await compare(source);
   });
 });
 
 describe("variables bash computes", () => {
-  it.each(["echo $RANDOM", `echo "\${LINENO}"`, `echo \${#PPID}`, `echo \${SECONDS:-x}`])(
-    "refuses %j instead of expanding it empty",
+  it.each([
+    "echo $RANDOM",
+    `echo "\${LINENO}"`,
+    `echo \${#PPID}`,
+    `echo \${SECONDS:-x}`,
+    "echo $HISTCMD",
+    "echo $BASH_SUBSHELL",
+    "echo $BASH_COMMAND",
+  ])("refuses %j instead of expanding it empty", async (source) => {
+    const fs = createFilesystem(new TestDatabase(), { now: () => 0 });
+    const shell = createShell({ fs, cwd: "/" });
+    const run = await shell.run(source);
+    expect(run.exitCode).toBe(2);
+    expect(run.stdout).toBe("");
+    expect(run.stderr).toMatch(/is not supported: bash computes it\n$/);
+  });
+});
+
+describe("sed text escapes past ASCII", () => {
+  it.each(["sed '1a a\\d200' /f", "sed '1a a\\xff' /f", "sed '1a a\\c' /f"])(
+    "refuses %j instead of writing a byte UTF-8 cannot hold",
     async (source) => {
       const fs = createFilesystem(new TestDatabase(), { now: () => 0 });
+      fs.writeFile("/f", new TextEncoder().encode("b\n"));
       const shell = createShell({ fs, cwd: "/" });
       const run = await shell.run(source);
-      expect(run.exitCode).toBe(2);
+      expect(run.exitCode).toBe(1);
       expect(run.stdout).toBe("");
-      expect(run.stderr).toMatch(/is not supported: bash computes it\n$/);
+      expect(run.stderr).toMatch(/is not supported\n$/);
     },
   );
 });

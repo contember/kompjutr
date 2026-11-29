@@ -325,6 +325,9 @@ const COMPUTED = new Set([
   "SECONDS",
   "EPOCHSECONDS",
   "EPOCHREALTIME",
+  "HISTCMD",
+  "BASH_COMMAND",
+  "BASH_SUBSHELL",
 ]);
 
 function refuseComputed(name: string, start: number): void {

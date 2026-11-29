@@ -219,6 +219,12 @@ class Run {
       this.#ranges.set(command, range);
     }
     if (range.active) {
+      // A numeric end an earlier `d` skipped closes the range on the first
+      // line past it, and that line is not selected, whatever the start says.
+      if (to.kind === "line" && cycle.number > to.line) {
+        this.#close(range, from);
+        return false;
+      }
       const closes = range.endLine !== null ? cycle.number >= range.endLine : matches(to, cycle);
       if (closes) this.#close(range, from);
       return true;

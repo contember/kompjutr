@@ -15,6 +15,13 @@ const TEXT_ESCAPES = new Map([
   ["v", "\v"],
 ]);
 
+/** `\d`, `\o`, `\x` in `a`, `i`, `c` text: the digits each takes. */
+const NUMERIC_ESCAPES = new Map([
+  ["d", { pattern: /^[0-9]{1,3}/, radix: 10 }],
+  ["o", { pattern: /^[0-7]{1,3}/, radix: 8 }],
+  ["x", { pattern: /^[0-9a-fA-F]{1,2}/, radix: 16 }],
+]);
+
 export type Address =
   | { readonly kind: "line"; readonly line: number }
   /** `+N` as a range end: the N lines after the start. */
@@ -254,8 +261,8 @@ class ScriptParser {
   /**
    * `a`, `i`, `c` text, GNU's way: leading blanks and one `\` (with a newline
    * after it) are skipped; then up to an unescaped newline, where `\` before a
-   * newline continues the text, `\t`-style escapes are converted, and any other
-   * `\x` is `x`.
+   * newline continues the text, `\t`-style and numeric escapes are converted,
+   * and any other `\x` is `x`.
    */
   #text(): string | null {
     this.#skip(" \t");
@@ -275,9 +282,33 @@ class ScriptParser {
       }
       const next = this.source.charAt(this.#at);
       this.#at++;
-      text += TEXT_ESCAPES.get(next) ?? next;
+      text += TEXT_ESCAPES.get(next) ?? this.#numericEscape(next) ?? next;
     }
     return text;
+  }
+
+  /**
+   * GNU's `\dNNN`, `\oNNN`, `\xHH` (up to that many digits, modulo 256) and
+   * `\cX`, after `\` and `letter` were read; null when `letter` starts none.
+   * Text is UTF-8 here, so a byte above 0x7f cannot stand alone and is refused.
+   */
+  #numericEscape(letter: string): string | null {
+    let code: number;
+    if (letter === "c") {
+      const target = this.source.charAt(this.#at);
+      if (target === "" || target === "\n") this.#fail("`\\c' at the end of text is not supported");
+      this.#at += target === "\\" && this.source.charAt(this.#at + 1) === "\\" ? 2 : 1;
+      code = (target.toUpperCase().codePointAt(0) ?? 0) ^ 0x40;
+    } else {
+      const digits = NUMERIC_ESCAPES.get(letter);
+      if (digits === undefined) return null;
+      const run = digits.pattern.exec(this.source.slice(this.#at))?.[0] ?? "";
+      if (run === "") return null;
+      this.#at += run.length;
+      code = Number.parseInt(run, digits.radix) % 256;
+    }
+    if (code > 0x7f) this.#fail(`\\${letter} escape above 0x7f is not supported`);
+    return String.fromCharCode(code);
   }
 
   /** Text up to an unescaped delimiter; `\<delimiter>` stands for the delimiter. */

@@ -98,7 +98,9 @@ function buildRegExp(
       componentStart = true;
       continue;
     }
-    if (componentStart && protectLeadingDots && char !== ".") source += "(?!\\.)";
+    // A leading dot must be matched explicitly; a quoted one counts.
+    const explicitDot = char === "." || (char === "\\" && pattern.charAt(index + 1) === ".");
+    if (componentStart && protectLeadingDots && !explicitDot) source += "(?!\\.)";
     componentStart = false;
     if (char === "*") {
       if (recursiveStars && pattern.charAt(index + 1) === "*") {
