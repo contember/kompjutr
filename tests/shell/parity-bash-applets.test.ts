@@ -114,6 +114,9 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "tail -n -2 n.txt",
     "tail -c -2 n.txt",
     "tail -n-1 n.txt",
+    "tail -qv a1.txt b.txt",
+    "tail -vn1 n.txt",
+    "tail -qc 2 a1.txt b.txt",
   ])("head and tail counts: %j", async (source) => {
     await compare(source);
   });
@@ -225,6 +228,7 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "stat -c %n nope a1.txt; echo $?",
     "stat -c %n; echo $?",
     "stat --printf='\\101|\\x41|\\e|\\q\\n' a1.txt",
+    "stat --printf='\\351|\\777|\\xe9|%n\\n' a1.txt | base64",
   ])("stat formats: %j", async (source) => {
     await compare(source);
   });
@@ -237,6 +241,9 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "tac -b -s , <<< 'a,b,c'",
     "tac - < n.txt",
     "tac nope; echo $?",
+    "printf 'xaaayaaz' | tac -s aa",
+    "printf 'xaaayaaz' | tac -b -s aa",
+    "seq 30000 | tac | md5sum",
   ])("tac: %j", async (source) => {
     await compare(source);
   });

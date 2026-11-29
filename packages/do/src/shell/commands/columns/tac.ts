@@ -2,7 +2,7 @@
 // record ending at its separator (or starting at it under `-b`). An input is
 // held whole under the retained budget, since its last record comes first.
 
-import { type ByteStream, concat, drainBounded, encode } from "../../exec/bytes.js";
+import { type ByteStream, drainBounded, encode } from "../../exec/bytes.js";
 import type { Command } from "../../exec/context.js";
 import {
   type ClapCommand,
@@ -74,37 +74,37 @@ export const tac: Command = (context) => {
 
 const CHUNK_BYTES = 64 * 1024;
 
-/** The records of `bytes` in reverse order, each keeping its separator, in chunks of about 64 KiB. */
+/**
+ * The records of `bytes` in reverse order, each keeping its separator, copied
+ * into chunks of about 64 KiB. Separators are matched from the end, as uutils
+ * does (`tac -s aa` on `xaaay` splits `xa|aay`), so the scan keeps no
+ * per-record state.
+ */
 function* reverseRecords(
   bytes: Uint8Array,
   separator: Uint8Array,
   before: boolean,
 ): Generator<Uint8Array, void, undefined> {
-  const bounds: number[] = [0];
-  for (let index = indexOf(bytes, separator, 0); index !== -1; ) {
-    const cut = before ? index : index + separator.length;
-    if (cut > 0 && cut < bytes.length) bounds.push(cut);
-    index = indexOf(bytes, separator, index + separator.length);
-  }
-  bounds.push(bytes.length);
-  let batch: Uint8Array[] = [];
-  let size = 0;
-  for (let index = bounds.length - 1; index > 0; index--) {
-    const record = bytes.subarray(bounds[index - 1] ?? 0, bounds[index] ?? 0);
-    batch.push(record);
-    size += record.length;
-    if (size >= CHUNK_BYTES) {
-      yield concat(batch);
-      batch = [];
-      size = 0;
+  const out = new ChunkWriter();
+  let end = bytes.length;
+  for (let match = lastMatch(bytes, separator, bytes.length - separator.length); match !== -1; ) {
+    const cut = before ? match : match + separator.length;
+    if (cut > 0 && cut < end) {
+      yield* out.write(bytes.subarray(cut, end));
+      end = cut;
     }
+    match = lastMatch(bytes, separator, match - separator.length);
   }
-  if (size > 0) yield concat(batch);
+  if (end > 0) yield* out.write(bytes.subarray(0, end));
+  yield* out.flush();
 }
 
-function indexOf(bytes: Uint8Array, needle: Uint8Array, from: number): number {
-  if (needle.length === 1) return bytes.indexOf(needle[0] ?? 0, from);
-  for (let index = from; index + needle.length <= bytes.length; index++) {
+/** The last index at or below `maxStart` where `needle` occurs, or -1. */
+function lastMatch(bytes: Uint8Array, needle: Uint8Array, maxStart: number): number {
+  // A negative start would make lastIndexOf search from the far end.
+  if (maxStart < 0) return -1;
+  if (needle.length === 1) return bytes.lastIndexOf(needle[0] ?? 0, maxStart);
+  for (let index = maxStart; index >= 0; index--) {
     let found = true;
     for (let offset = 0; offset < needle.length && found; offset++) {
       found = bytes[index + offset] === needle[offset];
@@ -112,4 +112,27 @@ function indexOf(bytes: Uint8Array, needle: Uint8Array, from: number): number {
     if (found) return index;
   }
   return -1;
+}
+
+/** Copies records into one reused 64 KiB buffer; a larger record leaves as itself. */
+class ChunkWriter {
+  #buffer = new Uint8Array(CHUNK_BYTES);
+  #size = 0;
+
+  *write(record: Uint8Array): Generator<Uint8Array, void, undefined> {
+    if (this.#size + record.length > CHUNK_BYTES) yield* this.flush();
+    if (record.length >= CHUNK_BYTES) {
+      yield record;
+      return;
+    }
+    this.#buffer.set(record, this.#size);
+    this.#size += record.length;
+  }
+
+  *flush(): Generator<Uint8Array, void, undefined> {
+    if (this.#size === 0) return;
+    // The consumer may keep the chunk, so it gets a copy and the buffer is reused.
+    yield this.#buffer.slice(0, this.#size);
+    this.#size = 0;
+  }
 }

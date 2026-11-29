@@ -3,7 +3,7 @@
 
 import { basename, comparePaths, normalize } from "../../fs/path.js";
 import type { ListCursor, Stat } from "../../fs/types.js";
-import { type ByteStream, encode } from "../exec/bytes.js";
+import { type ByteStream, concat, encode } from "../exec/bytes.js";
 import { type Command, type CommandContext, DEV_NULL, fail } from "../exec/context.js";
 import { displayUnder } from "../exec/display.js";
 import { resolve } from "../exec/execute.js";
@@ -184,7 +184,8 @@ function permissions(mode: number): string {
 }
 
 export const stat: Command = (context) => {
-  let format: { text: string; newline: boolean } | null = null;
+  /** Format text, with `--printf` byte escapes as numbers so a byte above 0x7f stays one byte. */
+  let format: { parts: ReadonlyArray<string | number>; newline: boolean } | null = null;
   let dereference = false;
   const operands: string[] = [];
   const argv = context.argv;
@@ -195,11 +196,11 @@ export const stat: Command = (context) => {
       const text = attached ?? argv[++index];
       if (text === undefined) return fail(context, `option '${name}' requires a value`, 1);
       format = {
-        text: name === "--printf" ? printfEscapes(text, context.warn) : text,
+        parts: name === "--printf" ? printfEscapes(text, context.warn) : [text],
         newline: name !== "--printf",
       };
     } else if (arg.startsWith("-c") && arg.length > 2) {
-      format = { text: arg.slice(2), newline: true };
+      format = { parts: [arg.slice(2)], newline: true };
     } else if (arg === "-L" || arg === "--dereference") {
       dereference = true;
     } else if (arg !== "-" && arg.startsWith("-")) {
@@ -211,7 +212,7 @@ export const stat: Command = (context) => {
   if (operands.length === 0) {
     return fail(context, "missing operand\nTry 'stat --help' for more information.", 1);
   }
-  const unsupported = format === null ? null : unsupportedDirective(format.text);
+  const unsupported = format === null ? null : unsupportedDirective(format.parts);
   if (unsupported !== null)
     return fail(context, `the %${unsupported} directive is not supported`, 2);
   let status = 0;
@@ -226,8 +227,13 @@ export const stat: Command = (context) => {
       }
       if (format !== null) {
         const target = found.type === "symlink" && !dereference ? context.fs.readlink(path) : null;
-        const shown = render(format.text, operand, found, path === DEV_NULL, target);
-        yield encode(format.newline ? `${shown}\n` : shown);
+        const shown = format.parts.map((part) =>
+          typeof part === "number"
+            ? Uint8Array.of(part)
+            : encode(render(part, operand, found, path === DEV_NULL, target)),
+        );
+        if (format.newline) shown.push(encode("\n"));
+        yield concat(shown);
         continue;
       }
       yield encode(
@@ -244,7 +250,8 @@ export const stat: Command = (context) => {
 // modification time, owners, and block counts it does not keep.
 const DIRECTIVES = new Set(["n", "N", "s", "F", "a", "A", "h", "i", "Y", "y", "%"]);
 
-function unsupportedDirective(format: string): string | null {
+function unsupportedDirective(parts: ReadonlyArray<string | number>): string | null {
+  const format = parts.filter((part) => typeof part === "string").join("");
   for (const match of format.matchAll(/%(.)/gs)) {
     const directive = match[1] ?? "";
     if (!DIRECTIVES.has(directive)) return directive;
@@ -298,16 +305,27 @@ function modified(mtime: number): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 19)}.${millis}000000 +0000`;
 }
 
-/** `--printf` takes uutils' escapes: `\NNN`, `\xHH`, and the C letters it knows. */
-function printfEscapes(text: string, warn: (message: string) => void): string {
-  return text.replace(/\\([0-7]{1,3}|x[0-9A-Fa-f]{1,2}|.)/gs, (_, code: string) => {
-    if (/^[0-7]/.test(code)) return String.fromCharCode(Number.parseInt(code, 8));
-    if (code.length > 1) return String.fromCharCode(Number.parseInt(code.slice(1), 16));
-    const known = PRINTF_ESCAPES.get(code);
-    if (known !== undefined) return known;
-    warn(`warning: unrecognized escape '\\${code}'`);
-    return code;
-  });
+/**
+ * `--printf` takes uutils' escapes: `\NNN` and `\xHH` are bytes (octal wraps
+ * at 0xff), and the C letters it knows are characters.
+ */
+function printfEscapes(text: string, warn: (message: string) => void): Array<string | number> {
+  const parts: Array<string | number> = [];
+  let last = 0;
+  for (const match of text.matchAll(/\\([0-7]{1,3}|x[0-9A-Fa-f]{1,2}|.)/gs)) {
+    const code = match[1] ?? "";
+    parts.push(text.slice(last, match.index));
+    last = match.index + match[0].length;
+    if (/^[0-7]/.test(code)) parts.push(Number.parseInt(code, 8) & 0xff);
+    else if (code.length > 1) parts.push(Number.parseInt(code.slice(1), 16));
+    else {
+      const known = PRINTF_ESCAPES.get(code);
+      if (known === undefined) warn(`warning: unrecognized escape '\\${code}'`);
+      parts.push(known ?? code);
+    }
+  }
+  parts.push(text.slice(last));
+  return parts;
 }
 
 const PRINTF_ESCAPES: ReadonlyMap<string, string> = new Map([

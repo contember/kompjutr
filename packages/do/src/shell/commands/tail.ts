@@ -73,6 +73,17 @@ export const tail: Command = (context) => {
         setBytes(arg.slice("--bytes=".length));
         continue;
       }
+      // Grouped short flags: `-qv`, `-vn1`, `-qc 2`.
+      const grouped = /^-([qv]+)([nc]?)(.*)$/s.exec(arg);
+      if (grouped !== null && (grouped[2] !== "" || grouped[3] === "")) {
+        for (const letter of grouped[1] ?? "") headings = letter === "q" ? "never" : "always";
+        if (grouped[2] !== "") {
+          const value = grouped[3] !== "" ? (grouped[3] ?? "") : (context.argv[++index] ?? "");
+          if (grouped[2] === "n") setLines(value);
+          else setBytes(value);
+        }
+        continue;
+      }
       if (arg !== "-" && arg.startsWith("-")) throw new UsageError(`invalid option -- '${arg}'`);
       operands.push(arg);
     }
