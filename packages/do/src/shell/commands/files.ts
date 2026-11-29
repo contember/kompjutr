@@ -37,10 +37,16 @@ export const cp: Command = (context) => {
       return fail(context, `target '${operands[paths.length] ?? ""}' is not a directory`, 2);
     }
 
+    // As GNU cp: a source that cannot be copied is reported and skipped, the
+    // rest are copied, and the exit status is 1.
+    let status = 0;
     for (const [index, source] of paths.entries()) {
+      const operand = operands[index] ?? "";
       const stat = context.fs.stat(source);
       if (stat === null) {
-        return fail(context, `cannot stat '${operands[index] ?? ""}': No such file or directory`);
+        context.warn(`cannot stat '${operand}': No such file or directory`);
+        status = 1;
+        continue;
       }
       const target = intoDirectory ? join(destination, basename(source)) : destination;
 
@@ -49,12 +55,16 @@ export const cp: Command = (context) => {
         continue;
       }
 
-      if (!recursive) return fail(context, `-r not specified; omitting directory '${source}'`);
+      if (!recursive) {
+        context.warn(`-r not specified; omitting directory '${operand}'`);
+        status = 1;
+        continue;
+      }
       copyEntries(context, [{ source, destination: target }]);
       copySubtree(context, source, target);
     }
 
-    return result(nothing());
+    return result(nothing(), status);
   } catch (error) {
     if (error instanceof UsageError) return fail(context, error.message, 2);
     throw error;
