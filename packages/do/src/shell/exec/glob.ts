@@ -297,13 +297,17 @@ export function escapeGlob(value: string, quoted = true): string {
   return value.replace(quoted ? /[*?[\]\\]/g : /[*?[\\]/g, (match) => `\\${match}`);
 }
 
-/** Whether `pattern` has a `*`, `?`, or closed `[…]` that no backslash quotes. */
+/**
+ * Whether `pattern` has a `*`, `?`, or `[` with a `]` somewhere after it, none
+ * quoted by a backslash: Bash's `glob_pattern_p`.
+ */
 export function hasGlobMetacharacter(pattern: string): boolean {
+  let open = false;
   for (let index = 0; index < pattern.length; index++) {
     const char = pattern.charAt(index);
     if (char === "\\") index++;
-    else if (char === "*" || char === "?") return true;
-    else if (char === "[" && translateBracket(pattern, index, "/", "fnmatch") !== null) return true;
+    else if (char === "*" || char === "?" || (open && char === "]")) return true;
+    else if (char === "[") open = true;
   }
   return false;
 }

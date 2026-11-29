@@ -68,9 +68,8 @@ export function fieldPattern(field: Field): string {
       continue;
     }
     // An unpaired trailing backslash quotes unquoted text after it; before
-    // quoted text or at the end of the word Bash keeps it as a backslash.
-    const next = field[index + 1];
-    afterLiteralBackslash = (next === undefined || next.quoted) && endsUnpaired(part.value);
+    // quoted text Bash keeps it as a backslash.
+    afterLiteralBackslash = field[index + 1]?.quoted === true && endsUnpaired(part.value);
     pattern += afterLiteralBackslash ? `${part.value}\\` : part.value;
   }
   return pattern;
@@ -81,8 +80,13 @@ function endsUnpaired(value: string): boolean {
   return run % 2 === 1;
 }
 
-/** Bash leaves a word alone when every metacharacter in it is quoted. */
+/**
+ * Bash leaves a word alone when every metacharacter in it is quoted, and when
+ * it ends in an unpaired backslash, a pattern no file can match.
+ */
 export function fieldHasGlob(field: Field): boolean {
+  const final = field[field.length - 1];
+  if (final === undefined || (final.globActive && endsUnpaired(final.value))) return false;
   return field.some((part) => part.globActive) && hasGlobMetacharacter(fieldPattern(field));
 }
 

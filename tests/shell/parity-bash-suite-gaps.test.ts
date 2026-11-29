@@ -87,6 +87,10 @@ describe.skipIf(!REAL_BASH)("suite gaps match the real tools", () => {
     ["[a", "touch '[a]' '[a]q' aq && echo $x\"]\"*"],
     ["[a\\]q", "touch '[a]q' && echo $x"],
     ["[b", "echo $x"],
+    ["\\", "touch 'z\\' zq && rm z*$x; ls"],
+    ["*\\", "touch 'a\\' && echo $x"],
+    ["*\\ z", "touch 'a\\' && echo $x"],
+    ["[]\\a", "touch '[]a' && echo $x"],
   ])("keeps quoted text quoted next to $x=%j: %j", async (x, source) => {
     agreeWithBash(await compareWithBash(source, { tree: TREE, env: { x } }));
   });
