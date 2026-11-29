@@ -102,8 +102,12 @@ export interface PipelineOutcome extends Outcome {
   readonly compoundRan: boolean;
 }
 
-/** Bash exits a shell that fails fatally, such as on `set -u`, with this status. */
-export function fatalStatus(frame: Frame): number {
+/**
+ * Bash exits a shell that fails fatally, such as on `set -u`, with this
+ * status; an arithmetic failure carries its own.
+ */
+export function fatalStatus(frame: Frame, error: ExpansionFailure): number {
+  if (error.status !== null) return error.status;
   return frame.shell.options.errexit || frame.shell.forked ? 1 : 127;
 }
 

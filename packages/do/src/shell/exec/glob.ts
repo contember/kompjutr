@@ -47,6 +47,16 @@ export function compileIncludeGlob(pattern: string, dialect: GlobDialect): Match
  * match, and a backslash quotes the next character.
  */
 export function compileFnmatch(pattern: string, ignoreCase: boolean): Matcher {
+  const regexp = new RegExp(`^${fnmatchSource(pattern, false)}$`, ignoreCase ? "isu" : "su");
+  return { test: (value: string) => regexp.test(value) };
+}
+
+/**
+ * The regular-expression source of an fnmatch pattern, unanchored. With
+ * `lazy` a `*` matches as little as it can, so the first match a search finds
+ * is the shortest one at its start; without it, the longest.
+ */
+export function fnmatchSource(pattern: string, lazy: boolean): string {
   let source = "";
   let index = 0;
   while (index < pattern.length) {
@@ -57,7 +67,7 @@ export function compileFnmatch(pattern: string, ignoreCase: boolean): Matcher {
       continue;
     }
     if (char === "*") {
-      source += ".*";
+      source += lazy ? ".*?" : ".*";
       index++;
       continue;
     }
@@ -77,8 +87,7 @@ export function compileFnmatch(pattern: string, ignoreCase: boolean): Matcher {
     source += escapeLiteral(char);
     index++;
   }
-  const regexp = new RegExp(`^${source}$`, ignoreCase ? "isu" : "su");
-  return { test: (value: string) => regexp.test(value) };
+  return source;
 }
 
 function buildRegExp(

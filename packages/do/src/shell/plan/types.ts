@@ -6,7 +6,13 @@
 // filesystem — expanding a glob, resolving a path — is *marked* here and
 // performed by the executor.
 
-import type { Connector, ParameterOperator } from "../parse/ast.js";
+import type {
+  CaseOperator,
+  Connector,
+  ParameterOperator,
+  ReplaceOperator,
+  TrimOperator,
+} from "../parse/ast.js";
 
 export type ArgumentPart =
   | { readonly kind: "literal"; readonly value: string; readonly quoted: boolean }
@@ -21,6 +27,41 @@ export type ArgumentPart =
       readonly word: readonly FlatPart[];
       readonly quoted: boolean;
     }
+  /** `${NAME#pattern}` and its siblings. */
+  | {
+      readonly kind: "trim";
+      readonly name: string;
+      readonly operator: TrimOperator;
+      readonly pattern: readonly FlatPart[];
+      readonly quoted: boolean;
+    }
+  /** `${NAME/pattern/string}` and its siblings; a null replacement deletes the match. */
+  | {
+      readonly kind: "replace";
+      readonly name: string;
+      readonly operator: ReplaceOperator;
+      readonly pattern: readonly FlatPart[];
+      readonly replacement: readonly FlatPart[] | null;
+      readonly quoted: boolean;
+    }
+  /** `${NAME:offset:length}`; both are arithmetic text. */
+  | {
+      readonly kind: "substring";
+      readonly name: string;
+      readonly offset: readonly FlatPart[];
+      readonly length: readonly FlatPart[] | null;
+      readonly quoted: boolean;
+    }
+  /** `${NAME^pattern}` and its siblings. */
+  | {
+      readonly kind: "case";
+      readonly name: string;
+      readonly operator: CaseOperator;
+      readonly pattern: readonly FlatPart[];
+      readonly quoted: boolean;
+    }
+  /** `$(( … ))`: the text expands, then evaluates as an integer expression. */
+  | { readonly kind: "arithmetic"; readonly parts: readonly FlatPart[]; readonly quoted: boolean }
   /** `$( … )` or backquotes: the planned list, run by the executor in a subshell. */
   | { readonly kind: "substitution"; readonly body: Plan; readonly quoted: boolean }
   | { readonly kind: "glob"; readonly value: string }
@@ -47,12 +88,29 @@ export function partSpelling(part: ArgumentPart): string {
     case "length":
       return `\${#${part.name}}`;
     case "conditional":
-      return `\${${part.name}${part.operator}${part.word.map(partSpelling).join("")}}`;
+      return `\${${part.name}${part.operator}${spell(part.word)}}`;
+    case "trim":
+    case "case":
+      return `\${${part.name}${part.operator}${spell(part.pattern)}}`;
+    case "replace": {
+      const replacement = part.replacement === null ? "" : `/${spell(part.replacement)}`;
+      return `\${${part.name}${part.operator}${spell(part.pattern)}${replacement}}`;
+    }
+    case "substring": {
+      const length = part.length === null ? "" : `:${spell(part.length)}`;
+      return `\${${part.name}:${spell(part.offset)}${length}}`;
+    }
+    case "arithmetic":
+      return `$((${spell(part.parts)}))`;
     case "substitution":
       return "$(…)";
     default:
       return part.value;
   }
+}
+
+function spell(parts: readonly ArgumentPart[]): string {
+  return parts.map(partSpelling).join("");
 }
 
 /**

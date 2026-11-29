@@ -8,7 +8,14 @@
 // bounds what it can see, and `checkNesting` walks the finished script with an
 // explicit stack to bound the combination.
 
-import { type Command, type Script, ShellSyntaxError, type Word, type WordPart } from "./ast.js";
+import {
+  type Command,
+  innerWords,
+  type Script,
+  ShellSyntaxError,
+  type Word,
+  type WordPart,
+} from "./ast.js";
 
 export const NESTING_MAX = 64;
 
@@ -67,8 +74,10 @@ export function checkNesting(script: Script): void {
       for (const part of node.parts) {
         if (part.kind === "CommandSubstitution") {
           push({ kind: "script", script: part.body }, true, offset ?? part.offset);
-        } else if (part.kind === "ParameterOperation") {
-          push({ kind: "parts", parts: part.word }, true, offset ?? part.offset);
+        } else if (part.kind === "ParameterOperation" || part.kind === "Arithmetic") {
+          for (const word of innerWords(part)) {
+            push({ kind: "parts", parts: word }, true, offset ?? part.offset);
+          }
         }
       }
       continue;

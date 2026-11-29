@@ -14,7 +14,7 @@ import type {
   Word,
   WordPart,
 } from "../parse/ast.js";
-import { hasExpansion, ShellSyntaxError } from "../parse/ast.js";
+import { hasExpansion, innerWords, isExpansion, ShellSyntaxError } from "../parse/ast.js";
 import { markBraces } from "./braces.js";
 import { fuseFindIntoSearch, liftTrailingLimit } from "./fusions.js";
 import type {
@@ -270,18 +270,12 @@ function planRedirections(redirections: readonly Redirection[]): PlannedRedirect
 
 /** An unquoted expansion may yield no field or several. */
 function mayBeAmbiguous(part: WordPart): boolean {
-  return (
-    (part.kind === "Parameter" ||
-      part.kind === "ParameterLength" ||
-      part.kind === "ParameterOperation" ||
-      part.kind === "CommandSubstitution") &&
-    !part.quoted
-  );
+  return isExpansion(part) && !part.quoted;
 }
 
 function isSubstitution(part: WordPart): boolean {
   if (part.kind === "CommandSubstitution") return true;
-  return part.kind === "ParameterOperation" && part.word.some(isSubstitution);
+  return innerWords(part).some((word) => word.some(isSubstitution));
 }
 
 function isDevNull(path: Argument): boolean {
@@ -348,12 +342,7 @@ function startsWithTilde(word: Word): boolean {
 function literalText(word: Word): string {
   let text = "";
   for (const part of word.parts) {
-    if (
-      part.kind === "Parameter" ||
-      part.kind === "ParameterLength" ||
-      part.kind === "ParameterOperation" ||
-      part.kind === "CommandSubstitution"
-    ) {
+    if (isExpansion(part)) {
       throw new ShellSyntaxError("parameter expansion", "parameter is not literal text", 0);
     }
     text += part.value;

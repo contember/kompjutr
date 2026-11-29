@@ -113,7 +113,7 @@ async function* runFor(stage: PlannedFor, frame: Frame, runtime: Runtime): Segme
   } catch (error) {
     if (!(error instanceof ExpansionFailure)) throw error;
     reportUnbound(frame, stage.line, error);
-    return { status: fatalStatus(frame), flow: EXIT };
+    return { status: fatalStatus(frame, error), flow: EXIT };
   }
 
   try {

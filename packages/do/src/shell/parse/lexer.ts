@@ -3,7 +3,7 @@
 // not a pipeline, and getting that wrong silently truncates the pattern.
 //
 // This is also where an unsupported construct is caught. It is caught here
-// rather than in the parser because the giveaway is lexical — `$((`, `<(`,
+// rather than in the parser because the giveaway is lexical — `((`, `<(`,
 // `[[` — and a lexer that swallowed them would hand the parser a word that
 // looks ordinary.
 //
@@ -16,7 +16,7 @@
 // Indexing goes through `charAt`, which returns "" past the end, so the
 // scanners need no bounds cast and no non-null assertion.
 
-import { ShellSyntaxError, type Word } from "./ast.js";
+import { isExpansion, ShellSyntaxError, type Word } from "./ast.js";
 import {
   type PendingHereDocument,
   readHereDocumentBodies,
@@ -46,7 +46,6 @@ const BLANK = new Set([" ", "\t", "\r"]);
  * being handed a column number.
  */
 const REJECTED: ReadonlyArray<{ prefix: string; construct: string }> = [
-  { prefix: "$((", construct: "arithmetic expansion" },
   { prefix: "((", construct: "arithmetic command" },
   { prefix: "<(", construct: "process substitution" },
   { prefix: ">(", construct: "process substitution" },
@@ -202,12 +201,7 @@ function readHereDocumentDelimiter(
   let delimiter = "";
   let quoted = false;
   for (const part of word.parts) {
-    if (
-      part.kind === "Parameter" ||
-      part.kind === "ParameterLength" ||
-      part.kind === "ParameterOperation" ||
-      part.kind === "CommandSubstitution"
-    ) {
+    if (isExpansion(part)) {
       throw new ShellSyntaxError(
         "here-document",
         "expansions in here-document delimiters are not supported",

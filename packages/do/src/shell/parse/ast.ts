@@ -25,17 +25,12 @@ export type WordPart =
   | { readonly kind: "Parameter"; readonly name: string; readonly quoted: boolean }
   /** `${#NAME}`. */
   | { readonly kind: "ParameterLength"; readonly name: string; readonly quoted: boolean }
-  /**
-   * `${NAME:-word}` and its siblings. `word` is read in the quote context of
-   * the expansion: inside double quotes every part of it is quoted.
-   */
+  | ParameterOperation
+  /** `$(( … ))`: the expression text, expanded as in double quotes, then evaluated. */
   | {
-      readonly kind: "ParameterOperation";
-      readonly name: string;
-      readonly operator: ParameterOperator;
-      readonly word: readonly WordPart[];
+      readonly kind: "Arithmetic";
+      readonly parts: readonly WordPart[];
       readonly quoted: boolean;
-      /** Where `$` stands in the text the word was read from. */
       readonly offset: number;
     }
   /** `$( … )` or a backquoted command, parsed when the word is read. */
@@ -51,6 +46,54 @@ export type WordPart =
 
 /** A leading `:` also treats an empty value as unset. */
 export type ParameterOperator = "-" | ":-" | "+" | ":+" | "=" | ":=" | "?" | ":?";
+
+/** `${NAME#pattern}` and its siblings: remove a matching prefix or suffix. */
+export type TrimOperator = "#" | "##" | "%" | "%%";
+
+/** `${NAME/pattern/string}`: the first match, every match, a prefix, or a suffix. */
+export type ReplaceOperator = "/" | "//" | "/#" | "/%";
+
+/** `${NAME^pattern}` and its siblings: the first or every matching character. */
+export type CaseOperator = "^" | "^^" | "," | ",,";
+
+interface ParameterOperationBase {
+  readonly kind: "ParameterOperation";
+  readonly name: string;
+  readonly quoted: boolean;
+  /** Where `$` stands in the text the word was read from. */
+  readonly offset: number;
+}
+
+/**
+ * A `${NAME…}` operator with a word. A default operator's `word` is read in
+ * the quote context of the expansion: inside double quotes every part of it
+ * is quoted. A pattern or replacement is read as unquoted text everywhere, as
+ * Bash reads it, and a substring's offset and length are arithmetic text.
+ */
+export type ParameterOperation =
+  | (ParameterOperationBase & {
+      readonly operator: ParameterOperator;
+      readonly word: readonly WordPart[];
+    })
+  | (ParameterOperationBase & {
+      readonly operator: TrimOperator | CaseOperator;
+      /** The pattern. */
+      readonly word: readonly WordPart[];
+    })
+  | (ParameterOperationBase & {
+      readonly operator: ReplaceOperator;
+      /** The pattern. */
+      readonly word: readonly WordPart[];
+      /** Null when the `/` before the string is absent: the match is deleted. */
+      readonly replacement: readonly WordPart[] | null;
+    })
+  | (ParameterOperationBase & {
+      readonly operator: ":";
+      /** The offset. */
+      readonly word: readonly WordPart[];
+      /** Null when there is no `:length`. */
+      readonly length: readonly WordPart[] | null;
+    });
 
 export interface Word {
   readonly kind: "Word";
@@ -201,7 +244,9 @@ export function partText(part: WordPart): string {
     case "ParameterLength":
       return `\${#${part.name}}`;
     case "ParameterOperation":
-      return `\${${part.name}${part.operator}${part.word.map(partText).join("")}}`;
+      return `\${${part.name}${part.operator}${part.word.map(partText).join("")}${operationTail(part)}}`;
+    case "Arithmetic":
+      return `$((${part.parts.map(partText).join("")}))`;
     case "CommandSubstitution":
       return "$(…)";
     default:
@@ -209,16 +254,60 @@ export function partText(part: WordPart): string {
   }
 }
 
+function operationTail(part: ParameterOperation): string {
+  if (part.operator === ":") {
+    return part.length === null ? "" : `:${part.length.map(partText).join("")}`;
+  }
+  if (
+    part.operator === "/" ||
+    part.operator === "//" ||
+    part.operator === "/#" ||
+    part.operator === "/%"
+  ) {
+    return part.replacement === null ? "" : `/${part.replacement.map(partText).join("")}`;
+  }
+  return "";
+}
+
+/** The words inside a part that expand on their own, for walks over nested parts. */
+export function innerWords(part: WordPart): ReadonlyArray<readonly WordPart[]> {
+  if (part.kind === "Arithmetic") return [part.parts];
+  if (part.kind !== "ParameterOperation") return [];
+  if (part.operator === ":") return part.length === null ? [part.word] : [part.word, part.length];
+  if (
+    part.operator === "/" ||
+    part.operator === "//" ||
+    part.operator === "/#" ||
+    part.operator === "/%"
+  ) {
+    return part.replacement === null ? [part.word] : [part.word, part.replacement];
+  }
+  return [part.word];
+}
+
 /** True when any part expands a parameter or runs a command. */
 export function hasExpansion(word: Word): boolean {
   return word.parts.some(isExpansion);
 }
 
-export function isExpansion(part: WordPart): boolean {
+export type ExpansionPart = Extract<
+  WordPart,
+  {
+    readonly kind:
+      | "Parameter"
+      | "ParameterLength"
+      | "ParameterOperation"
+      | "Arithmetic"
+      | "CommandSubstitution";
+  }
+>;
+
+export function isExpansion(part: WordPart): part is ExpansionPart {
   return (
     part.kind === "Parameter" ||
     part.kind === "ParameterLength" ||
     part.kind === "ParameterOperation" ||
+    part.kind === "Arithmetic" ||
     part.kind === "CommandSubstitution"
   );
 }

@@ -2,7 +2,7 @@
 // substitutions. Every scanner returns ordered parts, because only some parts
 // of a word may split, match paths, or expand a tilde.
 //
-// `$( … )`, backquotes, and `${NAME:-word}` words recurse through `Nest`,
+// `$( … )`, backquotes, `$(( … ))`, and `${…}` words recurse through `Nest`,
 // which bounds the depth and reaches the parser without an import cycle. Every
 // `$` form this shell does not implement is rejected by name rather than read
 // as literal text.
@@ -10,14 +10,19 @@
 // Indexing goes through `charAt`, which returns "" past the end, so the
 // scanners need no bounds cast and no non-null assertion.
 
-import { type ParameterOperator, ShellSyntaxError, type WordPart } from "./ast.js";
+import { readAnsiC } from "./ansi-c.js";
+import { ShellSyntaxError, type WordPart } from "./ast.js";
+import {
+  identifierAt,
+  readBraced,
+  refuseComputed,
+  type Scanners,
+  type WordScan,
+} from "./braced.js";
 import type { Nest } from "./nesting.js";
 import { readOperator } from "./operators.js";
 
-export interface WordScan {
-  readonly parts: WordPart[];
-  readonly end: number;
-}
+export type { WordScan } from "./braced.js";
 
 /**
  * Where quoted text is read, which decides what ends it and which escapes
@@ -33,21 +38,19 @@ const ESCAPES: Readonly<Record<QuotedDialect, string>> = {
 };
 
 const WORD_END = new Set([" ", "\t", "\r", "\n"]);
-const IDENTIFIER_START = /[A-Za-z_]/;
-const IDENTIFIER_CONTINUE = /[A-Za-z0-9_]/;
 const DIGIT = /[0-9]/;
-const OPERATORS: ReadonlyArray<ParameterOperator> = [":-", ":+", ":=", ":?", "-", "+", "=", "?"];
 
 function reject(construct: string, at: number): never {
   throw new ShellSyntaxError(construct, `${construct} is not supported`, at);
 }
 
 /**
- * An unquoted word up to a blank or an operator, or with `operand` the word of
- * an unquoted `${NAME:-word}` up to its `}`, where blanks and operators are
- * ordinary characters.
+ * An unquoted word up to a blank or an operator, or with `stops` a word inside
+ * `${…}` up to an unquoted character of `stops`, where blanks and operators
+ * are ordinary characters.
  */
-export function readWord(source: string, start: number, nest: Nest, operand = false): WordScan {
+export function readWord(source: string, start: number, nest: Nest, stops = ""): WordScan {
+  const operand = stops !== "";
   const parts: WordPart[] = [];
   let literal = "";
   let index = start;
@@ -68,7 +71,7 @@ export function readWord(source: string, start: number, nest: Nest, operand = fa
     const char = source.charAt(index);
 
     if (operand) {
-      if (char === "}") break;
+      if (stops.includes(char)) break;
     } else if (WORD_END.has(char) || readOperator(source, index) !== null) {
       break;
     }
@@ -174,6 +177,14 @@ export function readQuoted(
       return { parts, end: index + 1 };
     }
     if (dialect === "operand") {
+      if (char === "$" && source.charAt(index + 1) === "'" && !nested) {
+        // Bash decodes `$'…'` even in the word of a double-quoted `${NAME:-word}`.
+        const decoded = readAnsiC(source, index + 2);
+        flushValue();
+        parts.push({ kind: "SingleQuoted", value: decoded.value });
+        index = decoded.end;
+        continue;
+      }
       if (char === '"') {
         nested = !nested;
         index++;
@@ -285,11 +296,15 @@ export function readDollar(
 ): { readonly part: WordPart; readonly end: number } | null {
   const next = source.charAt(start + 1);
   if (next === "(") {
-    if (source.charAt(start + 2) === "(") reject("arithmetic expansion", start);
+    if (source.charAt(start + 2) === "(")
+      return readArithmeticOrSubstitution(source, start, quoted, nest);
     const { body, end } = nest.enter(start).substitution(source, start + 2);
     return { part: { kind: "CommandSubstitution", body, quoted, offset: start }, end };
   }
-  if (!quoted && next === "'") reject("ANSI-C quoting ($'…')", start);
+  if (!quoted && next === "'") {
+    const decoded = readAnsiC(source, start + 2);
+    return { part: { kind: "SingleQuoted", value: decoded.value }, end: decoded.end };
+  }
   if (!quoted && next === '"') reject('locale translation ($"…")', start);
   if (DIGIT.test(next)) {
     throw new ShellSyntaxError(
@@ -308,100 +323,116 @@ export function readDollar(
       start,
     );
   }
-  if (next === "{") return readBraced(source, start, quoted, nest);
+  if (next === "{") return readBraced(source, start, quoted, nest, SCANNERS);
   const name = identifierAt(source, start + 1);
   if (name === null) return null;
   refuseComputed(name, start);
   return { part: { kind: "Parameter", name, quoted }, end: start + 1 + name.length };
 }
 
-/** Variables bash computes on every read; they would silently expand empty here. */
-const COMPUTED = new Set([
-  "RANDOM",
-  "SRANDOM",
-  "LINENO",
-  "PPID",
-  "BASHPID",
-  "SECONDS",
-  "EPOCHSECONDS",
-  "EPOCHREALTIME",
-  "HISTCMD",
-  "BASH_COMMAND",
-  "BASH_SUBSHELL",
-]);
+const SCANNERS: Scanners = {
+  word: readWord,
+  operand: (source, start, nest) => readQuoted(source, start, nest, "operand"),
+  arithmetic: (source, start, nest, colon) =>
+    readArithmetic(source, start, nest, colon ? ":}" : "}"),
+};
 
-function refuseComputed(name: string, start: number): void {
-  if (!COMPUTED.has(name)) return;
-  throw new ShellSyntaxError(
-    "parameter expansion",
-    `parameter expansion for $${name} is not supported: bash computes it`,
-    start,
-  );
-}
-
-function readBraced(
+/**
+ * `$((` at `start`. Bash reads it as a command substitution of a subshell
+ * when its parentheses do not close as `))`, as in `$((cd a; ls) | wc -l)`.
+ */
+function readArithmeticOrSubstitution(
   source: string,
   start: number,
   quoted: boolean,
   nest: Nest,
 ): { readonly part: WordPart; readonly end: number } {
-  let index = start + 2;
-  if (source.charAt(index) === "#") {
-    const name = identifierAt(source, index + 1);
-    if (name !== null) refuseComputed(name, start);
-    if (name !== null && source.charAt(index + 1 + name.length) === "}") {
+  const inner = nest.enter(start);
+  let arithmeticError: unknown = null;
+  try {
+    const scan = readArithmetic(source, start + 3, inner, "))");
+    if (source.startsWith("))", scan.end)) {
       return {
-        part: { kind: "ParameterLength", name, quoted },
-        end: index + name.length + 2,
+        part: { kind: "Arithmetic", parts: scan.parts, quoted, offset: start },
+        end: scan.end + 2,
       };
     }
-    throw unsupported(source, start, "parameter expansion");
+  } catch (error) {
+    if (!(error instanceof ShellSyntaxError)) throw error;
+    arithmeticError = error;
   }
-  if (source.startsWith("?}", index)) {
-    return { part: { kind: "Parameter", name: "?", quoted }, end: index + 2 };
+  try {
+    const { body, end } = inner.substitution(source, start + 2);
+    return { part: { kind: "CommandSubstitution", body, quoted, offset: start }, end };
+  } catch (error) {
+    throw arithmeticError ?? error;
   }
-  const name = identifierAt(source, index);
-  if (name === null) throw unsupported(source, start, "parameter expansion");
-  refuseComputed(name, start);
-  index += name.length;
-  if (source.charAt(index) === "}") {
-    return { part: { kind: "Parameter", name, quoted }, end: index + 1 };
-  }
-  const operator = OPERATORS.find((candidate) => source.startsWith(candidate, index));
-  if (operator === undefined) throw unsupported(source, start, "parameter expansion operator");
+}
 
-  const inner = nest.enter(start);
-  const wordStart = index + operator.length;
-  const scan = quoted
-    ? readQuoted(source, wordStart, inner, "operand")
-    : readWord(source, wordStart, inner, true);
-  if (source.charAt(scan.end) !== "}") {
-    throw new ShellSyntaxError("parameter expansion", "unterminated parameter expansion", start);
-  }
-  return {
-    part: { kind: "ParameterOperation", name, operator, word: scan.parts, quoted, offset: start },
-    end: scan.end + 1,
+/**
+ * Arithmetic text from `start`, read as Bash reads `$(( … ))`: as if double
+ * quoted, with `"` removed and `'` kept as text. It ends, not consumed, at a
+ * `)` that no `(` opened (`))` ends `$(( … ))`), or at a character of `ends`
+ * outside parentheses; a `:` there closes a `?` before it ends the text.
+ */
+function readArithmetic(source: string, start: number, nest: Nest, ends: string): WordScan {
+  const parts: WordPart[] = [];
+  let value = "";
+  let depth = 0;
+  let ternaries = 0;
+  const flush = (): void => {
+    if (value !== "") parts.push({ kind: "DoubleQuoted", value });
+    value = "";
   };
-}
-
-function unsupported(source: string, start: number, construct: string): ShellSyntaxError {
-  const close = source.indexOf("}", start + 2);
-  if (close === -1) {
-    return new ShellSyntaxError("parameter expansion", "unterminated parameter expansion", start);
+  for (let index = start; index < source.length; ) {
+    const char = source.charAt(index);
+    if (depth === 0 && (char === ")" ? ends === "))" : ends.includes(char))) {
+      if (char !== ":" || ternaries === 0) {
+        flush();
+        return { parts, end: index };
+      }
+      ternaries--;
+    } else if (depth === 0 && char === "?") {
+      ternaries++;
+    }
+    if (char === "(") depth++;
+    if (char === ")" && depth > 0) depth--;
+    if (char === "\\") {
+      const escaped = source.charAt(index + 1);
+      if (escaped === "\n") {
+        index += 2;
+        continue;
+      }
+      if (escaped !== "" && ESCAPES.double.includes(escaped)) {
+        value += escaped;
+        index += 2;
+        continue;
+      }
+    }
+    if (char === '"') {
+      index++;
+      continue;
+    }
+    if (char === "`" || char === "$") {
+      const expansion =
+        char === "`"
+          ? readBackquote(source, index, nest, "double")
+          : readDollar(source, index, true, nest);
+      if (expansion !== null) {
+        flush();
+        parts.push(expansion.part);
+        index = expansion.end;
+        continue;
+      }
+    }
+    value += char;
+    index++;
   }
-  const body = source.slice(start + 2, close);
-  const message =
-    construct === "parameter expansion operator"
-      ? `parameter expansion operator in \${${body}} is not supported`
-      : `parameter \${${body}} is not supported`;
-  return new ShellSyntaxError(construct, message, start);
-}
-
-function identifierAt(source: string, start: number): string | null {
-  if (!IDENTIFIER_START.test(source.charAt(start))) return null;
-  let end = start + 1;
-  while (IDENTIFIER_CONTINUE.test(source.charAt(end))) end++;
-  return source.slice(start, end);
+  throw new ShellSyntaxError(
+    "arithmetic expansion",
+    ends === "))" ? "unterminated arithmetic expansion" : "unterminated parameter expansion",
+    start,
+  );
 }
 
 /** The end of a `[...]` class, or -1 when it never closes. */
