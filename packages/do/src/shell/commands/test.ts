@@ -7,7 +7,13 @@
 
 import type { Stat } from "../../fs/types.js";
 import { empty, encode } from "../exec/bytes.js";
-import { type Command, type CommandContext, type CommandResult, result } from "../exec/context.js";
+import {
+  type Command,
+  type CommandContext,
+  type CommandResult,
+  DEV_NULL,
+  result,
+} from "../exec/context.js";
 import { resolve } from "../exec/execute.js";
 import { isFilesystemError } from "../exec/redirections.js";
 
@@ -31,6 +37,23 @@ const UNSUPPORTED_UNARY = new Set([
   "-u",
   "-v",
   "-R",
+]);
+// The filesystem serves `/dev/null` as an empty file; to test it is the
+// character device Bash sees.
+const DEV_NULL_TESTS: ReadonlyMap<string, boolean> = new Map([
+  ["-e", true],
+  ["-c", true],
+  ["-r", true],
+  ["-w", true],
+  ["-f", false],
+  ["-d", false],
+  ["-s", false],
+  ["-L", false],
+  ["-h", false],
+  ["-x", false],
+  ["-b", false],
+  ["-p", false],
+  ["-S", false],
 ]);
 const STRING_COMPARISONS = new Set(["=", "==", "!="]);
 const INTEGER_COMPARISONS = new Set(["-eq", "-ne", "-lt", "-le", "-gt", "-ge"]);
@@ -154,6 +177,8 @@ class Expression {
 
 function unary(context: CommandContext, operator: string, operand: string): boolean {
   if (STRING_TESTS.has(operator)) return operator === "-n" ? operand !== "" : operand === "";
+  const deviceAnswer = operand === "" ? undefined : DEV_NULL_TESTS.get(operator);
+  if (deviceAnswer !== undefined && resolve(context.cwd, operand) === DEV_NULL) return deviceAnswer;
   if (FILE_TESTS.has(operator)) return fileTest(context, operator, operand);
   if (UNSUPPORTED_UNARY.has(operator)) throw new TestError(`${operator} is not supported`);
   throw new TestError(`${operator}: unary operator expected`);

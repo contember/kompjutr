@@ -51,6 +51,14 @@ owns its redirections:
 - `&> file`, `&>> file`, `>& file`, and `1>& file` are `> file 2>&1` and
   `>> file 2>&1`.
 - `2>/dev/null` drops diagnostics without allocating an intermediate buffer.
+  `> /dev/stdout` and `> /dev/stderr` (also with `>>` or `2>`) duplicate the
+  current binding, as `>&1` and `>&2` do; `< /dev/stdin` keeps the input
+  already bound.
+- `/dev/null` as a file operand reads as empty in every command, and `test`
+  sees the character device Bash sees (`-e`, `-c`, `-r` and `-w` true; `-f`,
+  `-d`, `-s`, `-L`, `-h`, `-x`, `-b`, `-p` and `-S` false). The filesystem
+  holds no `/dev`, so writing `/dev/null` as an operand (`tee /dev/null`,
+  `cp f /dev/null`) fails loudly.
 - `<<DELIM` and `<<-DELIM` read a here-document body from the lines after the
   command line, up to a line equal to `DELIM`; `<<-` strips leading tabs.
   A quoted delimiter keeps the body literal. An unquoted one expands parameters
@@ -193,7 +201,7 @@ jq 1.8.1. A row names the reference where it differs from that list.
 | `ls` | `-l`, `-a`, `-A`, `-1`, `-R`, `-d`, `-h`. Output is one entry per line. Missing operands are reported, then files, then directories, each group in name order. `-l` prints its own stable fields, not GNU's owner and date columns; `-h` prints its size as uutils does (powers of 1024, rounded up, one decimal below 10). `-R` groups follow path byte order. |
 | `find` | Several starting points (default `.`); `-name`, `-iname`, `-path`, `-ipath`, `-type f\|d\|l` with comma lists, `-maxdepth`, `-mindepth`, `-depth`/`-d`, `-prune`, `-size [+-]N[cwbkMG]`, `-empty`, `-newer FILE`, `-mmin [+-]N`, `-mtime [+-]N`, `-print`, `-print0`, `-delete`, `-exec CMD … \;`, `-exec CMD … {} +`, `-true`, `-false`; `!`/`-not`, `-a`/`-and`, `-o`/`-or`, and parentheses. Without an action the expression prints. See [find actions](#find-actions). Malformed expressions exit 1 with GNU's diagnostics; `-execdir`, `-ok`, `-okdir`, `-regex`, access- and change-time tests (`-atime`, `-amin`, `-ctime`, `-cmin`, `-anewer`, `-cnewer`, `-newerXY`, `-used`, `-daystart`), and other predicates are refused with status 2: the filesystem keeps only mtime. Results follow path byte order, where GNU follows readdir. |
 | `stat` | One or more paths; stable text fields for file, size, type, mode, and mtime. |
-| `cp` | Files and `-r`/`-R`/`--recursive` trees. Metadata and content identity are preserved. A source that cannot be copied (missing, or a directory without `-r`) is reported by its operand and skipped; the rest are copied and the status is 1. |
+| `cp` | Files and `-r`/`-R`/`--recursive` trees. Metadata and content identity are preserved. A source that cannot be copied (missing, or a directory without `-r`) is reported by its operand and skipped; the rest are copied and the status is 1. A destination whose directory does not exist fails the same way (uutils' message); `cp` never creates directories. |
 | `mv` | One or more sources and one destination; no options. |
 | `rm` | `-r`/`-R`/`--recursive`, `-f`/`--force`. |
 | `mkdir` | `-p`/`--parents`. |
@@ -202,7 +210,7 @@ jq 1.8.1. A row names the reference where it differs from that list.
 | `printf` | Required format; `%s`, `%%`, and `%d` with signed ASCII-decimal operands; `\n`, `\t`, `\r`, `\\`, and `\0`; format recycling and Bash's missing-operand defaults. Width, precision, `%b`, `%q`, `%c`, other escapes, and non-decimal numeric spellings are rejected. |
 | `exit` | `exit [N]`; no operand uses the current status, and numeric status is reduced modulo 256. It ends the current shell: the run, a `( … )` subshell, or its own stage of a multi-stage pipeline. |
 | `pwd`, `true`, `false`, `:` | No options. `:` ignores its operands. |
-| `test`, `[` | POSIX argument-count dispatch with `!` and a parenthesised whole expression. File tests `-e`, `-f`, `-d`, `-s`, `-L`, `-h`, `-r`, `-w`, `-x` (one stat each); `-n`, `-z`, `=`, `==`, `!=`; `-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`. Other operators and longer expressions are rejected with status 2. |
+| `test`, `[` | POSIX argument-count dispatch with `!` and a parenthesised whole expression; beyond four arguments, `-a`, `-o`, `!` and parentheses with Bash's precedence. File tests `-e`, `-f`, `-d`, `-s`, `-L`, `-h`, `-r`, `-w`, `-x` (one stat each); `-n`, `-z`, `=`, `==`, `!=`; `-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`. Other operators and longer expressions are rejected with status 2. |
 | `basename`, `dirname` | GNU output; `basename -a`, `-s`, `-z` and `dirname -z`. No filesystem access. |
 | `cd` | Exactly one directory; the session retains the resulting cwd. |
 | `which` | Reports built-in and injected command names as `/usr/bin/<name>`. |

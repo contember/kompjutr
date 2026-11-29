@@ -4,7 +4,7 @@
 // regular file, and 1 when a single input prints a single count.
 
 import { type ByteStream, encode, NEWLINE, one } from "../exec/bytes.js";
-import type { Command } from "../exec/context.js";
+import { type Command, DEV_NULL } from "../exec/context.js";
 import { resolve } from "../exec/execute.js";
 import { parseFlags } from "./flags.js";
 import { streamFile } from "./read.js";
@@ -66,6 +66,8 @@ export const wc: Command = async (context) => {
       inputs.push({ name: operand, source: null, problem: "Is a directory" });
       continue;
     }
+    // The null device is no regular file, so it widens the columns as stdin does.
+    if (path === DEV_NULL) irregular = true;
     size += stat.size;
     const source = streamFile(context, path, stat.size, "wc input");
     inputs.push({ name: operand, source, problem: null });

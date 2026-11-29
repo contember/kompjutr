@@ -2,10 +2,13 @@
 // asked for, each compared with the real tools through Bash: invoked commands
 // with stdin and their own diagnostics, `timeout`, grep pattern files,
 // all-but-last head, byte tail, `wc -L`, uniq fields, `test -a/-o`, `cd -`,
-// and `md5sum`.
+// `md5sum`, and `/dev/null` as a file operand.
 
 import { describe, expect, it } from "vitest";
 
+import { createFilesystem } from "../../packages/do/src/fs/filesystem.js";
+import { createShell } from "../../packages/do/src/shell/index.js";
+import { TestDatabase } from "../helpers/db.js";
 import {
   agreeWithBash,
   compareWithBash,
@@ -141,4 +144,69 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
   ])("md5sum: %j", async (source) => {
     await compare(source);
   });
+
+  it.each([
+    "cat /dev/null; echo $?",
+    "cat a1.txt /dev/null b.txt",
+    "wc -l /dev/null a1.txt",
+    "head -1 /dev/null; tail -1 /dev/null; echo $?",
+    "sort /dev/null a1.txt",
+    "grep x a1.txt /dev/null",
+    "grep -c x /dev/null; echo $?",
+    "md5sum /dev/null",
+    "diff a1.txt /dev/null; echo $?",
+    "cut -c1 /dev/null; sed p /dev/null; awk 1 /dev/null; echo $?",
+  ])("reads /dev/null as empty: %j", async (source) => {
+    await compare(source);
+  });
+
+  it.each(["-e", "-f", "-d", "-s", "-L", "-h", "-r", "-w", "-x", "-b", "-c", "-p", "-S"])(
+    "tests /dev/null as the character device: [ %s /dev/null ]",
+    async (operator) => {
+      await compare(`[ ${operator} /dev/null ]; echo $?`);
+    },
+  );
+
+  it.each([
+    "cp a1.txt /nodir/x 2>/dev/null; echo $?; ls /nodir 2>/dev/null; echo $?",
+    "cp a1.txt a1.txt/x 2>/dev/null; echo $?",
+  ])("cp never creates the destination's directory: %j", async (source) => {
+    await compare(source);
+  });
+});
+
+// The host oracle cannot answer these: under a test runner Bash's stderr is a
+// socket, and opening /dev/stderr on one fails. They are pinned to the
+// descriptor duplications they mean, and writing /dev/null as an operand stays loud.
+describe("device paths the filesystem does not hold", () => {
+  async function run(source: string) {
+    const fs = createFilesystem(new TestDatabase(), { now: () => 0 });
+    fs.writeFile("/f", new TextEncoder().encode("x\n"));
+    return createShell({ fs, cwd: "/" }).run(source);
+  }
+
+  it.each([
+    ["echo e > /dev/stderr", "echo e >&2"],
+    ["echo e >> /dev/stderr", "echo e >&2"],
+    ["echo o 2>/dev/stdout", "echo o 2>&1"],
+    ["{ echo o; echo e > /dev/stderr; } 2>&1 | wc -l", "{ echo o; echo e >&2; } 2>&1 | wc -l"],
+    ["echo e 2>/dev/null > /dev/stderr", "echo e 2>/dev/null >&2"],
+    ["echo x | cat < /dev/stdin", "echo x | cat"],
+  ])("%j is %j", async (device, descriptor) => {
+    const [ours, meant] = [await run(device), await run(descriptor)];
+    expect([ours.stdout, ours.stderr, ours.exitCode]).toEqual([
+      meant.stdout,
+      meant.stderr,
+      meant.exitCode,
+    ]);
+  });
+
+  it.each(["tee /dev/null < /f", "cp /f /dev/null", "sort -o /dev/null /f", "touch /dev/null"])(
+    "refuses to write /dev/null as an operand: %j",
+    async (source) => {
+      const result = await run(`${source}; ls /dev`);
+      expect(result.exitCode).not.toBe(0);
+      expect(result.stderr).not.toBe("");
+    },
+  );
 });

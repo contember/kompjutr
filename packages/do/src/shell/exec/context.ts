@@ -107,12 +107,30 @@ export class RetainedBudget {
   }
 }
 
+/** Read as an empty, read-only file; writing it as an operand still fails. */
+export const DEV_NULL = "/dev/null";
+
+function devNullStat(): Stat {
+  return {
+    type: "file",
+    mode: 0o666,
+    size: 0,
+    mtime: 0,
+    ino: 0,
+    nlink: 1,
+    rev: 0,
+    target: null,
+    contentId: null,
+  };
+}
+
 /**
  * The filesystem, with every call counted against `maxOperations`.
  *
  * Only the surface commands actually use is exposed. A command that wants
  * something else has to be given it here, which is the point: the set of
  * things a command can do to the database stays visible in one file.
+ * `/dev/null` is served here, without a query, so every command reads it.
  */
 export class BoundedFs {
   #operations = 0;
@@ -153,21 +171,25 @@ export class BoundedFs {
   }
 
   stat(path: string): Stat | null {
+    if (path === DEV_NULL) return devNullStat();
     this.#charge();
     return this.fs.stat(path);
   }
 
   statTarget(path: string): Stat | null {
+    if (path === DEV_NULL) return devNullStat();
     this.#charge();
     return this.fs.statTarget(path);
   }
 
   readFile(path: string): Uint8Array {
+    if (path === DEV_NULL) return new Uint8Array();
     this.#charge();
     return this.fs.readFile(path);
   }
 
   readRange(path: string, offset: number, length: number): Uint8Array {
+    if (path === DEV_NULL) return new Uint8Array();
     this.#charge();
     return this.fs.readRange(path, offset, length);
   }
@@ -210,8 +232,15 @@ export class BoundedFs {
   }
 
   readFiles(paths: readonly string[], options?: ReadOptions): ReadBatch {
-    this.#charge();
-    return this.fs.readFiles(paths, options);
+    if (!paths.includes(DEV_NULL)) {
+      this.#charge();
+      return this.fs.readFiles(paths, options);
+    }
+    const others = paths.filter((path) => path !== DEV_NULL);
+    const batch: ReadBatch =
+      others.length === 0 ? { files: new Map(), remaining: [] } : this.readFiles(others, options);
+    batch.files.set(DEV_NULL, new Uint8Array());
+    return batch;
   }
 
   glob(root: string, pattern: string, options?: { limit?: number }): string[] {

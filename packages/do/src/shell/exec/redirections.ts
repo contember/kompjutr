@@ -134,19 +134,26 @@ export async function resolveRedirections(
     }
     const path = resolve(cwd, operand);
     if (redirection.kind === "read") {
+      // `/dev/stdin` is the input already bound: nothing to rebind.
+      if (path === "/dev/stdin") continue;
       stdin = path === "/dev/null" ? { kind: "text", text: "" } : { kind: "file", path };
       continue;
     }
+    // `/dev/stdout` and `/dev/stderr` duplicate the current binding, as `>&1` and `>&2` do.
     const destination: OutputDestination =
       path === "/dev/null"
         ? { kind: "drop" }
-        : {
-            kind: "file",
-            path,
-            operand,
-            append: redirection.append,
-            opened: false,
-          };
+        : path === "/dev/stdout"
+          ? stdout
+          : path === "/dev/stderr"
+            ? stderr
+            : {
+                kind: "file",
+                path,
+                operand,
+                append: redirection.append,
+                opened: false,
+              };
     if (destination.kind === "file") files.push(destination);
     if (redirection.fd === 1) stdout = destination;
     else stderr = destination;
