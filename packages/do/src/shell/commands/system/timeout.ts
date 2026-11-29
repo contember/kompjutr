@@ -4,7 +4,7 @@
 // (`sleep`) is cut off. A command busy without yielding finishes that step
 // first; the operation budget bounds the step.
 
-import { close, empty, encode } from "../../exec/bytes.js";
+import { close, empty, encode, owned } from "../../exec/bytes.js";
 import {
   type Command,
   type CommandContext,
@@ -127,10 +127,13 @@ export const timeout: Command = async (context) => {
     if (verbose) context.warn(`sending signal ${SIGNALS[signal]} to command '${name}'`);
   };
 
-  const starting = context.invoke(name, args, { stdin: context.stdin });
+  // At the deadline the command is stopped: its next filesystem call fails, so
+  // nothing it does afterwards reaches the filesystem the run returned.
+  const stop = new AbortController();
+  const starting = context.invoke(name, args, { stdin: context.stdin, signal: stop.signal });
   const started = await Promise.race([starting, deadline.expired]);
   if (started === EXPIRED) {
-    deadline.clear();
+    stop.abort();
     void starting.then((late) => close(late?.stdout ?? null)).catch(() => {});
     announce();
     return result(empty(), timedOutStatus);
@@ -141,14 +144,17 @@ export const timeout: Command = async (context) => {
   }
 
   let expired = false;
+  let begun = false;
   const inner = started.stdout;
-  const stdout = (async function* () {
+  const generated = (async function* () {
+    begun = true;
     try {
       for (;;) {
         const pending = Promise.resolve(inner.next());
         const step = await Promise.race([pending, deadline.expired]);
         if (step === EXPIRED) {
           expired = true;
+          stop.abort();
           announce();
           // A pending step cannot be cancelled; close the stream once it settles.
           void pending.then(() => close(inner)).catch(() => {});
@@ -162,6 +168,12 @@ export const timeout: Command = async (context) => {
       if (!expired) await close(inner);
     }
   })();
+  // A consumer that never pulls (`timeout 5 cmd | true`) still ends the
+  // deadline and the command.
+  const stdout = owned(generated, () => {
+    deadline.clear();
+    if (!begun) void close(inner).catch(() => {});
+  });
   return {
     stdout,
     status: () => (expired ? timedOutStatus : started.status()),

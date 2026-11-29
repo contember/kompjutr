@@ -60,29 +60,50 @@ export function commandContext(
     diagnostic,
     warn: warnAs(label.name),
     chdir: (path: string) => {
-      shell.variables.set("OLDPWD", shell.cwd);
+      // Bash exports OLDPWD once `cd` sets it.
+      shell.variables.export("OLDPWD", shell.cwd);
       shell.cwd = path;
     },
     oldpwd: shell.variables.get("OLDPWD"),
-    invoke: async (
-      name: string,
-      subArgv: readonly string[],
-      options?: InvokeOptions,
-    ): Promise<CommandResult | null> => {
-      const command = runtime.commands.get(name);
-      if (command === undefined) return null;
-      // No demand hint: the caller consumes the output on its own terms. The
-      // diagnostics carry the invoked name, as a child process's would.
-      return command({
-        ...context,
-        argv: subArgv,
-        env: options?.env ?? context.env,
-        stdin: options?.stdin ?? null,
-        limitHint: null,
-        mayExitRun: false,
-        warn: warnAs(name),
-      });
-    },
+    invoke: (name, subArgv, options) => invokeFrom(context, name, subArgv, options),
+  };
+  // A sub-invocation derives from the context that invokes it, so a nested
+  // one (`timeout 1 find -exec …`, `env A=1 xargs …`) keeps its stop signal and env.
+  const invokeFrom = async (
+    caller: CommandContext,
+    name: string,
+    subArgv: readonly string[],
+    options?: InvokeOptions,
+  ): Promise<CommandResult | null> => {
+    const command = runtime.commands.get(name);
+    if (command === undefined) return null;
+    const signal = options?.signal;
+    const parent = caller.signal;
+    // No demand hint: the caller consumes the output on its own terms. The
+    // diagnostics carry the invoked name, as a child process's would.
+    const child: CommandContext = {
+      ...caller,
+      ...(signal === undefined
+        ? {}
+        : {
+            fs: caller.fs.until(signal),
+            signal: parent === undefined ? signal : AbortSignal.any([parent, signal]),
+          }),
+      argv: subArgv,
+      env: options?.env ?? caller.env,
+      stdin: options?.stdin ?? null,
+      limitHint: null,
+      mayExitRun: false,
+      // A stopped command, like a killed process, says nothing more.
+      warn: (message) => {
+        if (child.signal?.aborted !== true) warnAs(name)(message);
+      },
+      diagnostic: (bytes) => {
+        if (child.signal?.aborted !== true) caller.diagnostic(bytes);
+      },
+      invoke: (next, nextArgv, nextOptions) => invokeFrom(child, next, nextArgv, nextOptions),
+    };
+    return command(child);
   };
   return context;
 }

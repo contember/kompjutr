@@ -67,6 +67,20 @@ export class ShellLimitError extends Error {
   }
 }
 
+/**
+ * Raised by a filesystem call made after the command's stop signal fired, as
+ * when `timeout` gave up on it: the work it would do no longer belongs to the run.
+ */
+export class CommandStoppedError extends Error {
+  // Not an `E…` errno, so no command mistakes it for a filesystem error and carries on.
+  readonly code = "COMMAND_STOPPED";
+
+  constructor() {
+    super("the command was stopped");
+    this.name = "CommandStoppedError";
+  }
+}
+
 /** Tracks live intermediate bytes. Callers release reservations as buffers leave scope. */
 export class RetainedBudget {
   #held = 0;
@@ -133,18 +147,36 @@ function devNullStat(): Stat {
  * `/dev/null` is served here, without a query, so every command reads it.
  */
 export class BoundedFs {
-  #operations = 0;
+  readonly #ledger: { operations: number };
+  readonly #signal: AbortSignal | null;
   readonly retained: RetainedBudget;
 
   constructor(
     private readonly fs: Filesystem,
     private readonly limits: Limits,
+    shared?: {
+      readonly retained: RetainedBudget;
+      readonly ledger: { operations: number };
+      readonly signal: AbortSignal;
+    },
   ) {
-    this.retained = new RetainedBudget(limits.maxRetainedBytes ?? DEFAULT_RETAINED_BYTES);
+    this.retained =
+      shared?.retained ?? new RetainedBudget(limits.maxRetainedBytes ?? DEFAULT_RETAINED_BYTES);
+    this.#ledger = shared?.ledger ?? { operations: 0 };
+    this.#signal = shared?.signal ?? null;
+  }
+
+  /** The same budgets through a view whose every call fails once `signal` aborts. */
+  until(signal: AbortSignal): BoundedFs {
+    return new BoundedFs(this.fs, this.limits, {
+      retained: this.retained,
+      ledger: this.#ledger,
+      signal: this.#signal === null ? signal : AbortSignal.any([this.#signal, signal]),
+    });
   }
 
   get operations(): number {
-    return this.#operations;
+    return this.#ledger.operations;
   }
 
   get readBudget(): number {
@@ -156,8 +188,9 @@ export class BoundedFs {
   }
 
   #charge(): void {
-    this.#operations++;
-    if (this.#operations > this.limits.maxOperations) {
+    if (this.#signal?.aborted === true) throw new CommandStoppedError();
+    this.#ledger.operations++;
+    if (this.#ledger.operations > this.limits.maxOperations) {
       throw new ShellLimitError(
         "operations",
         `exceeded ${this.limits.maxOperations} filesystem operations`,
@@ -329,6 +362,8 @@ export class BoundedFs {
 
 export interface CommandContext {
   readonly fs: BoundedFs;
+  /** Fires when whoever invoked this command stopped waiting for it. */
+  readonly signal?: AbortSignal;
   /** Absolute, already resolved against the session. */
   readonly cwd: string;
   /** Arguments after the command name, globs already expanded. */
@@ -383,6 +418,8 @@ export interface InvokeOptions {
   readonly env?: Readonly<Record<string, string>>;
   /** What the sub-invocation reads; none by default, as `xargs` gives its commands. */
   readonly stdin?: ByteStream | null;
+  /** Stops the sub-invocation: its filesystem calls fail and a `sleep` ends. */
+  readonly signal?: AbortSignal;
 }
 
 export interface CommandOutput {

@@ -70,6 +70,19 @@ export const sleep: Command = async (context) => {
     return result(empty(), FAILED);
   }
 
-  await new Promise<void>((resolve) => setTimeout(resolve, total * 1000));
+  // A stopped sleep clears its timer, so nothing outlives the run that gave up on it.
+  const signal = context.signal;
+  await new Promise<void>((resolve) => {
+    if (signal?.aborted === true) return resolve();
+    const timer = setTimeout(resolve, total * 1000);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
   return result(empty());
 };
