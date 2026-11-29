@@ -64,7 +64,7 @@ export function fieldHasGlob(field: Field): boolean {
 }
 
 function escapeGlob(value: string): string {
-  return value.replace(/[*?[]/g, (match) => `[${match}]`);
+  return value.replace(/[*?[\\]/g, (match) => (match === "\\" ? "[\\\\]" : `[${match}]`));
 }
 
 function isIfsWhitespace(value: string): boolean {
