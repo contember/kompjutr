@@ -67,6 +67,8 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "seq 1000 | timeout 5 head -2",
     "timeout -v 1 sleep 3; echo $?",
     "timeout -s TERM --preserve-status 1 sleep 3; echo $?",
+    "timeout 0.2 find . -name a1.txt -exec sleep 1 ';' -exec touch late ';'; echo $?; sleep 1.2; test -e late; echo $?",
+    "echo a1.txt | timeout 0.2 xargs -I{} find . -name {} -exec sleep 1 ';' -exec touch late ';'; echo $?; sleep 1.2; test -e late; echo $?",
   ])("timeout: %j", async (source) => {
     await compare(source);
   });
@@ -105,16 +107,27 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "tail -c2 a1.txt - < b.txt",
     "tail -n +5 n.txt nope a1.txt; echo $?",
     "seq 3 | tail -n +2 -",
+    "tail d a1.txt; echo $?",
+    "tail -n1 d; echo $?",
+    "tail -q -n1 a1.txt b.txt",
+    "tail -v -n1 b.txt",
+    "tail -n -2 n.txt",
+    "tail -c -2 n.txt",
+    "tail -n-1 n.txt",
   ])("head and tail counts: %j", async (source) => {
     await compare(source);
   });
 
-  it.each(["wc -L w.txt", "wc -lL w.txt n.txt", "printf 'ab\\nabcd\\n' | wc -L"])(
-    "wc -L: %j",
-    async (source) => {
-      await compare(source);
-    },
-  );
+  it.each([
+    "wc -L w.txt",
+    "wc -lL w.txt n.txt",
+    "printf 'ab\\nabcd\\n' | wc -L",
+    "printf '\\xe2\\x9c\\x85\\n' | wc -L",
+    "printf '\\xf0\\x9f\\x9a\\x80x\\n' | wc -L",
+    "printf '\\xf0\\x9f\\x87\\xa8\\xf0\\x9f\\x87\\xbf\\n' | wc -L",
+  ])("wc -L: %j", async (source) => {
+    await compare(source);
+  });
 
   it.each([
     "uniq -f1 u.txt",
@@ -129,6 +142,12 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "uniq u.txt d; echo $?",
     "uniq u.txt nodir/x; echo $?",
     "uniq u.txt out extra; echo $?",
+    "uniq nope; echo $?",
+    "uniq nope out; echo $?; test -e out; echo $?",
+    "printf '\\303\\211\\n\\303\\251\\n' | uniq -i",
+    "printf 'A\\na\\n' | uniq -ic",
+    "printf '\\303\\251a\\n\\303\\251b\\n' | uniq -s 2",
+    "printf 'a\\303\\251\\na\\303\\250\\n' | uniq -w 2",
   ])("uniq fields and characters: %j", async (source) => {
     await compare(source);
   });
@@ -144,12 +163,13 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     await compare(source);
   });
 
-  it.each(["cd d && cd .. && cd - > o && ls", "cd - 2>/dev/null; echo $?"])(
-    "cd -: %j",
-    async (source) => {
-      await compare(source);
-    },
-  );
+  it.each([
+    "cd d && cd .. && cd - > o && ls",
+    "cd - 2>/dev/null; echo $?",
+    "cd d && env | grep -c '^OLDPWD='",
+  ])("cd -: %j", async (source) => {
+    await compare(source);
+  });
 
   it.each([
     "md5sum a1.txt b.txt",
@@ -169,6 +189,7 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "grep x a1.txt /dev/null",
     "grep -c x /dev/null; echo $?",
     "md5sum /dev/null",
+    "cp /dev/null e && wc -c e",
     "diff a1.txt /dev/null; echo $?",
     "cut -c1 /dev/null; sed p /dev/null; awk 1 /dev/null; echo $?",
   ])("reads /dev/null as empty: %j", async (source) => {
@@ -203,6 +224,7 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "ln -s a1.txt l && stat -c '%N %F' l && stat -L -c '%n %F %s' l",
     "stat -c %n nope a1.txt; echo $?",
     "stat -c %n; echo $?",
+    "stat --printf='\\101|\\x41|\\e|\\q\\n' a1.txt",
   ])("stat formats: %j", async (source) => {
     await compare(source);
   });
@@ -229,6 +251,8 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "seq 4 | paste - -",
     "paste -d '' a1.txt b.txt",
     "paste a1.txt nope; echo $?",
+    "paste -d '\\' a1.txt b.txt; echo $?",
+    "paste -d 'a\\' a1.txt b.txt; echo $?",
   ])("paste: %j", async (source) => {
     await compare(source);
   });
@@ -247,6 +271,8 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "cmp nope a1.txt; echo $?",
     "cmp d a1.txt; echo $?",
     "cmp; echo $?",
+    "echo x | cmp - -; echo $?",
+    "cmp a1.txt ./a1.txt; echo $?",
   ])("cmp: %j", async (source) => {
     await compare(source);
   });
@@ -295,6 +321,18 @@ describe("device paths the filesystem does not hold", () => {
       meant.stderr,
       meant.exitCode,
     ]);
+  });
+
+  it.each([
+    [
+      "command exit 3",
+      "command: running exit through command is not supported; run exit directly\n",
+    ],
+    ["uniq /f /f", "uniq: OUTPUT '/f' is the INPUT; refusing to empty it\n"],
+    ["cmp -n 1K /f /f", "cmp: a --bytes multiplier suffix is not supported\n"],
+  ])("refuses %j", async (source, stderr) => {
+    const result = await run(`${source}; cat /f`);
+    expect([result.stdout, result.stderr]).toEqual(["x\n", stderr]);
   });
 
   it.each(["tee /dev/null < /f", "cp /f /dev/null", "sort -o /dev/null /f", "touch /dev/null"])(
