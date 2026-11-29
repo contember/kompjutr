@@ -39,11 +39,14 @@ export function fetchSources(root: string): void {
     if (headOf(directory) === source.commit) continue;
     mkdirSync(directory, { recursive: true });
     git(directory, ["init", "--quiet"]);
-    const fetched = source.urls.some((url) => {
-      const args = ["fetch", "--quiet", "--depth", "1", url, source.ref];
-      return spawnSync("git", ["-C", directory, ...args], { stdio: "inherit" }).status === 0;
-    });
-    if (!fetched) throw new Error(`${source.name}: no source answered: ${source.urls.join(", ")}`);
+    const fetched = source.urls.some((url) =>
+      tryGit(directory, ["fetch", "--quiet", "--depth", "1", url, source.ref]),
+    );
+    if (!fetched) {
+      throw new Error(
+        `${source.name}: no source served ${source.commit} (tried ${source.urls.join(", ")})`,
+      );
+    }
     git(directory, ["checkout", "--quiet", "--detach", "FETCH_HEAD"]);
     const head = headOf(directory);
     if (head !== source.commit) {
@@ -57,7 +60,10 @@ function headOf(directory: string): string | null {
   return run.status === 0 ? run.stdout.trim() : null;
 }
 
+function tryGit(directory: string, args: readonly string[]): boolean {
+  return spawnSync("git", ["-C", directory, ...args], { stdio: "inherit" }).status === 0;
+}
+
 function git(directory: string, args: readonly string[]): void {
-  const run = spawnSync("git", ["-C", directory, ...args], { stdio: "inherit" });
-  if (run.status !== 0) throw new Error(`git ${args.join(" ")} failed in ${directory}`);
+  if (!tryGit(directory, args)) throw new Error(`git ${args.join(" ")} failed in ${directory}`);
 }
