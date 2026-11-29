@@ -7,6 +7,8 @@ import type { Segment } from "./segments.js";
 export interface FieldPart {
   readonly value: string;
   readonly globActive: boolean;
+  /** Quoted source text or a quoted expansion, as opposed to anything unquoted. */
+  readonly quoted: boolean;
 }
 
 export type Field = readonly FieldPart[];
@@ -17,12 +19,14 @@ export function* splitFields(segments: readonly Segment[]): Generator<Field> {
 
   for (const segment of segments) {
     if (segment.mode === "literal" || segment.mode === "quoted") {
-      if (segment.value !== "") field.push({ value: segment.value, globActive: false });
+      if (segment.value !== "") {
+        field.push({ value: segment.value, globActive: false, quoted: segment.mode === "quoted" });
+      }
       preserveEmpty ||= segment.mode === "quoted";
       continue;
     }
     if (segment.mode === "glob") {
-      field.push({ value: segment.value, globActive: true });
+      field.push({ value: segment.value, globActive: true, quoted: false });
       continue;
     }
 
@@ -31,7 +35,7 @@ export function* splitFields(segments: readonly Segment[]): Generator<Field> {
     for (let index = 0; index <= value.length; index++) {
       if (index < value.length && !isIfsWhitespace(value.charAt(index))) continue;
       if (index > start) {
-        field.push({ value: value.slice(start, index), globActive: true });
+        field.push({ value: value.slice(start, index), globActive: true, quoted: false });
       }
       if (index < value.length) {
         if (field.length > 0 || preserveEmpty) yield field;
@@ -54,10 +58,27 @@ export function fieldText(field: Field): string {
 
 export function fieldPattern(field: Field): string {
   let pattern = "";
-  for (const part of field) {
-    pattern += part.globActive ? part.value : escapeGlob(part.value);
+  let afterLiteralBackslash = false;
+  for (const [index, part] of field.entries()) {
+    if (!part.globActive) {
+      // Bash leaves a quoted `*` or `?` active right after such a backslash.
+      const active = afterLiteralBackslash && /^[*?]/.test(part.value) ? 1 : 0;
+      pattern += part.value.slice(0, active) + escapeGlob(part.value.slice(active), part.quoted);
+      afterLiteralBackslash = false;
+      continue;
+    }
+    // An unpaired trailing backslash quotes unquoted text after it; before
+    // quoted text or at the end of the word Bash keeps it as a backslash.
+    const next = field[index + 1];
+    afterLiteralBackslash = (next === undefined || next.quoted) && endsUnpaired(part.value);
+    pattern += afterLiteralBackslash ? `${part.value}\\` : part.value;
   }
   return pattern;
+}
+
+function endsUnpaired(value: string): boolean {
+  const run = /\\*$/.exec(value)?.[0].length ?? 0;
+  return run % 2 === 1;
 }
 
 /** Bash leaves a word alone when every metacharacter in it is quoted. */

@@ -64,7 +64,7 @@ export const sed: Command = async (context) => {
       const held: Uint8Array[] = [];
       const releases: Array<() => void> = [];
       try {
-        for await (const chunk of run.execute(records(source, context.fs.retained))) {
+        for await (const chunk of run.execute(records([source], context.fs.retained))) {
           releases.push(context.fs.retained.retain(chunk.length, "sed -i output"));
           held.push(chunk);
         }
@@ -78,16 +78,22 @@ export const sed: Command = async (context) => {
   }
 
   const run = new Run(commands, quiet, context.fs.retained);
-  const input =
-    operands.length === 0
-      ? context.stdin
-      : (async function* (): ByteStream {
-          for (const operand of operands) {
-            const source = readable(operand);
-            if (source !== null) yield* source;
-          }
-        })();
-  const stream = input === null ? empty() : run.execute(records(input, context.fs.retained));
+  const stdin = context.stdin;
+  // Opened one at a time, in order, so a missing file is reported where it falls.
+  const inputs = (function* (): Generator<ByteStream, void, undefined> {
+    if (operands.length === 0) {
+      if (stdin !== null) yield stdin;
+      return;
+    }
+    for (const operand of operands) {
+      const source = readable(operand);
+      if (source !== null) yield source;
+    }
+  })();
+  const stream =
+    operands.length === 0 && stdin === null
+      ? empty()
+      : run.execute(records(inputs, context.fs.retained));
   return {
     stdout: stream,
     status: () => run.quitStatus ?? status,
@@ -292,9 +298,13 @@ function substitute(
   return replaced ? result : null;
 }
 
-/** Lines with their newline state and whether another line follows. */
+/**
+ * Lines with their newline state and whether another line follows. Each input
+ * ends its own last line, as GNU sed reads them: a file without a final
+ * newline does not run into the next one.
+ */
 async function* records(
-  source: ByteStream,
+  sources: Iterable<ByteStream>,
   retained: RetainedBudget,
 ): AsyncGenerator<Record, void, undefined> {
   let pending: { text: string; terminated: boolean } | null = null;
@@ -307,23 +317,25 @@ async function* records(
     partialRelease = [];
     return { text: decode(bytes), terminated };
   };
-  for await (const chunk of source) {
-    let start = 0;
-    for (let index = 0; index < chunk.length; index++) {
-      if (chunk[index] !== NEWLINE) continue;
-      const line = take(chunk.subarray(start, index), true);
+  for (const source of sources) {
+    for await (const chunk of source) {
+      let start = 0;
+      for (let index = 0; index < chunk.length; index++) {
+        if (chunk[index] !== NEWLINE) continue;
+        const line = take(chunk.subarray(start, index), true);
+        if (pending !== null) yield { ...pending, last: false };
+        pending = line;
+        start = index + 1;
+      }
+      if (start < chunk.length) {
+        partialRelease.push(retained.retain(chunk.length - start, "sed partial line"));
+        partial.push(chunk.slice(start));
+      }
+    }
+    if (partial.length > 0) {
       if (pending !== null) yield { ...pending, last: false };
-      pending = line;
-      start = index + 1;
+      pending = take(new Uint8Array(0), false);
     }
-    if (start < chunk.length) {
-      partialRelease.push(retained.retain(chunk.length - start, "sed partial line"));
-      partial.push(chunk.slice(start));
-    }
-  }
-  if (partial.length > 0) {
-    if (pending !== null) yield { ...pending, last: false };
-    pending = take(new Uint8Array(0), false);
   }
   if (pending !== null) yield { ...pending, last: true };
 }

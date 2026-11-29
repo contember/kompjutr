@@ -299,9 +299,7 @@ class ScriptParser {
       if (target === "" || target === "\n") this.#fail("`\\c' at the end of text is not supported");
       if (target === "\\") {
         const after = this.source.charAt(this.#at + 1);
-        if (after === "" || after === "\n") {
-          this.#fail("`\\c\\' at the end of text is not supported");
-        }
+        if (after === "") this.#fail("`\\c\\' at the end of the script is not supported");
         if (after !== "\\") this.#fail("recursive escaping after \\c not allowed", this.#at + 2);
       }
       this.#at += target === "\\" ? 2 : 1;

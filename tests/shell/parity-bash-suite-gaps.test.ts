@@ -80,6 +80,18 @@ describe.skipIf(!REAL_BASH)("suite gaps match the real tools", () => {
   });
 
   it.each([
+    ["\\", "touch '\\z' zq && rm $x\"z\"* && ls"],
+    ["\\", `touch '\\z' zq && echo $x\\z* \${x}z* $x'*' $x"?" "$x"*`],
+    ["a\\", "echo $x"],
+    ["[a", "touch a '[a]' '[a]q' aq && rm $x\"]\" && ls"],
+    ["[a", "touch '[a]' '[a]q' aq && echo $x\"]\"*"],
+    ["[a\\]q", "touch '[a]q' && echo $x"],
+    ["[b", "echo $x"],
+  ])("keeps quoted text quoted next to $x=%j: %j", async (x, source) => {
+    agreeWithBash(await compareWithBash(source, { tree: TREE, env: { x } }));
+  });
+
+  it.each([
     "grep \"$(printf 'x\\ny')\" a1.txt b.txt",
     "grep -e 'x\n' a1.txt n.txt",
     "printf 'q\\ny\\n' | grep -c y - b.txt",
@@ -99,6 +111,9 @@ describe.skipIf(!REAL_BASH)("suite gaps match the real tools", () => {
     "printf 'q\\n' | sed s/q/Q/ a1.txt - b.txt",
     "printf 'q\\nq\\n' | uniq -",
     "printf 'z\\na\\n' | sort - b.txt",
+    "printf 'a woo\\nb woo' > i && printf 'c no\\nd woo' | sed -ne 's/woo/bang/p' i -",
+    "printf 'one' > i && printf 'two' | sed -e '/one/a 111' -e '/two/i 222' -e p i -",
+    "printf 'x' > i && sed -n '$p' i i nofile; echo $?",
   ])("reads `-` as stdin: %j", async (source) => {
     await compare(source);
   });

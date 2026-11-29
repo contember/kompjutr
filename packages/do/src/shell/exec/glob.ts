@@ -221,13 +221,15 @@ function translateBracket(
         continue;
       }
     }
+    // rg's globs take a backslash in a class as itself.
+    const quotes = dialect === "fnmatch";
     let low = take();
-    if (low === "\\" && chars[index] !== undefined) low = take();
+    if (quotes && low === "\\" && chars[index] !== undefined) low = take();
     if (low === undefined) return null;
     if (chars[index] === "-" && chars[index + 1] !== undefined && chars[index + 1] !== "]") {
       take();
       let high = take();
-      if (high === "\\" && chars[index] !== undefined) high = take();
+      if (quotes && high === "\\" && chars[index] !== undefined) high = take();
       if (high === undefined) return null;
       const from = low.codePointAt(0) ?? 0;
       const to = high.codePointAt(0) ?? 0;
@@ -287,17 +289,21 @@ export function sqlGlobFor(absolutePattern: string): string | null {
   return bytes > GLOB_PATTERN_MAX_BYTES ? null : narrowed;
 }
 
-/** `value` quoted so every character of it matches only itself. */
-export function escapeGlob(value: string): string {
-  return value.replace(/[*?[\\]/g, (match) => `\\${match}`);
+/**
+ * `value` quoted so every character of it matches only itself. Unquoted source
+ * text keeps its `]`, which may close a class the word opened.
+ */
+export function escapeGlob(value: string, quoted = true): string {
+  return value.replace(quoted ? /[*?[\]\\]/g : /[*?[\\]/g, (match) => `\\${match}`);
 }
 
-/** Whether `pattern` has a `*`, `?` or `[` that no backslash quotes. */
+/** Whether `pattern` has a `*`, `?`, or closed `[…]` that no backslash quotes. */
 export function hasGlobMetacharacter(pattern: string): boolean {
   for (let index = 0; index < pattern.length; index++) {
     const char = pattern.charAt(index);
     if (char === "\\") index++;
-    else if (char === "*" || char === "?" || char === "[") return true;
+    else if (char === "*" || char === "?") return true;
+    else if (char === "[" && translateBracket(pattern, index, "/", "fnmatch") !== null) return true;
   }
   return false;
 }
