@@ -19,18 +19,21 @@ export const tail: Command = (context) => {
     let fromLine: number | null = null;
     /** `-c N` keeps the last N bytes, `-c +N` starts at byte N. */
     const bytes: { selection: ByteSelection | null } = { selection: null };
+    let headings: "auto" | "always" | "never" = "auto";
+    // `-n -N` means the last N, as uutils reads it.
     const setLines = (value: string): void => {
       bytes.selection = null;
       if (value.startsWith("+")) {
         fromLine = count(value.slice(1), "-n");
         return;
       }
-      wanted = count(value, "-n");
+      wanted = count(value.startsWith("-") ? value.slice(1) : value, "-n");
       fromLine = null;
     };
     const setBytes = (value: string): void => {
       const from = value.startsWith("+");
-      bytes.selection = { from, count: count(from ? value.slice(1) : value, "-c") };
+      const digits = from || value.startsWith("-") ? value.slice(1) : value;
+      bytes.selection = { from, count: count(digits, "-c") };
     };
     const operands: string[] = [];
     for (let index = 0; index < context.argv.length; index++) {
@@ -45,7 +48,15 @@ export const tail: Command = (context) => {
         index++;
         continue;
       }
-      if (/^-n\+?[0-9]+$/.test(arg)) {
+      if (arg === "-q" || arg === "--quiet" || arg === "--silent") {
+        headings = "never";
+        continue;
+      }
+      if (arg === "-v" || arg === "--verbose") {
+        headings = "always";
+        continue;
+      }
+      if (/^-n[-+]?[0-9]+$/.test(arg)) {
         setLines(arg.slice(2));
         continue;
       }
@@ -54,7 +65,7 @@ export const tail: Command = (context) => {
         index++;
         continue;
       }
-      if (/^-c\+?[0-9]+$/.test(arg)) {
+      if (/^-c[-+]?[0-9]+$/.test(arg)) {
         setBytes(arg.slice(2));
         continue;
       }
@@ -68,8 +79,8 @@ export const tail: Command = (context) => {
 
     const byteSelection = bytes.selection;
     const lineStart = fromLine;
-    /** One operand's tail, or null when it does not exist; `-` is standard input. */
-    const select = (operand: string): ByteStream | null => {
+    /** One operand's tail, or why it has none; `-` is standard input. */
+    const select = (operand: string): ByteStream | string => {
       if (operand === "-") {
         const source = context.stdin ?? empty();
         if (byteSelection !== null) {
@@ -82,7 +93,8 @@ export const tail: Command = (context) => {
       }
       const path = resolve(context.cwd, operand);
       const stat = context.fs.stat(path);
-      if (stat === null) return null;
+      if (stat === null) return `cannot open '${operand}' for reading: No such file or directory`;
+      if (stat.type === "dir") return `error reading '${operand}': Is a directory`;
       if (byteSelection !== null) {
         if (byteSelection.from) {
           return skipBytes(fileStream(context, [operand]), Math.max(0, byteSelection.count - 1));
@@ -98,29 +110,35 @@ export const tail: Command = (context) => {
       // thing this shell exists not to do.
       return tailOfFile(context, path, stat.size, wanted);
     };
-    const missing = (operand: string): string =>
-      `cannot open '${operand}' for reading: No such file or directory`;
-
-    if (operands.length <= 1) {
-      const only = operands[0] ?? "-";
-      const selected = select(only);
-      return selected === null ? fail(context, missing(only)) : result(selected);
+    const named = operands.length === 0 ? ["-"] : operands;
+    const showHeadings = headings === "always" || (headings === "auto" && named.length > 1);
+    if (!showHeadings && named.length === 1) {
+      const selected = select(named[0] ?? "-");
+      return typeof selected === "string" ? fail(context, selected) : result(selected);
     }
 
-    // Several operands each get their own tail under a `==> name <==` heading.
+    // Several operands each get their own tail under a `==> name <==` heading;
+    // a directory keeps its heading, a missing file does not.
     let status = 0;
     const stdout = (async function* (): ByteStream {
       let emitted = false;
-      for (const operand of operands) {
+      for (const operand of named) {
         const selected = select(operand);
-        if (selected === null) {
-          context.warn(missing(operand));
+        if (typeof selected === "string" && !selected.endsWith("Is a directory")) {
+          context.warn(selected);
           status = 1;
           continue;
         }
-        const name = operand === "-" ? "standard input" : operand;
-        yield encode(`${emitted ? "\n" : ""}==> ${name} <==\n`);
-        emitted = true;
+        if (showHeadings) {
+          const name = operand === "-" ? "standard input" : operand;
+          yield encode(`${emitted ? "\n" : ""}==> ${name} <==\n`);
+          emitted = true;
+        }
+        if (typeof selected === "string") {
+          context.warn(selected);
+          status = 1;
+          continue;
+        }
         yield* selected;
       }
     })();
@@ -223,10 +241,12 @@ async function* lastLines(
       held.push({ bytes: text.slice(), release });
       if (held.length > wanted) held.shift()?.release();
     }
-    const last = held.pop();
-    for await (const chunk of terminated(held.map((entry) => entry.bytes))) yield chunk;
+    // Every held line stays held, and released in `finally`, while it is yielded.
+    const last = held.at(-1);
+    for await (const chunk of terminated(held.slice(0, -1).map((entry) => entry.bytes))) {
+      yield chunk;
+    }
     if (last !== undefined) {
-      held.push(last);
       if (lastByte === NEWLINE) yield* terminated([last.bytes]);
       else yield last.bytes;
     }

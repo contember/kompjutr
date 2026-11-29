@@ -44,7 +44,13 @@ export const paste: Command = (context) => {
   }
   const builtin = refuseBuiltins(context, parsed);
   if (builtin !== null) return builtin;
-  const delimiters = delimiterList(last(parsed, "delimiters") ?? "\t");
+  const list = last(parsed, "delimiters") ?? "\t";
+  const decoded = delimiterList(list);
+  if (decoded === null) {
+    context.warn(`delimiter list ends with an unescaped backslash: ${list}`);
+    return { stdout: (function* () {})(), status: () => 1, truncated: () => false };
+  }
+  const delimiters: readonly Uint8Array[] = decoded;
   const terminator = has(parsed, "zero-terminated") ? 0 : 0x0a;
   const operands = parsed.operands.length === 0 ? ["-"] : parsed.operands;
 
@@ -66,6 +72,14 @@ export const paste: Command = (context) => {
 
   const end = Uint8Array.of(terminator);
   const stdout = (async function* (): ByteStream {
+    try {
+      yield* pasted();
+    } finally {
+      // A consumer that stops early releases every input's held chunk and line.
+      for (const input of new Set(inputs)) await input?.return();
+    }
+  })();
+  async function* pasted(): ByteStream {
     const out = new OutputBuffer();
     if (has(parsed, "serial")) {
       for (const input of inputs) {
@@ -104,7 +118,7 @@ export const paste: Command = (context) => {
       }
     }
     yield* flush(out);
-  })();
+  }
   return { stdout, status: () => 0, truncated: () => false };
 };
 
@@ -115,12 +129,13 @@ function* flush(out: OutputBuffer): Generator<Uint8Array, void, undefined> {
   if (chunk !== null) yield chunk;
 }
 
-/** `-d LIST` with `\n`, `\t`, `\\`, and `\0` (no delimiter) decoded. */
-function delimiterList(list: string): Uint8Array[] {
+/** `-d LIST` with `\n`, `\t`, `\\`, and `\0` (no delimiter) decoded; null when it ends in a lone `\`. */
+function delimiterList(list: string): Uint8Array[] | null {
   const delimiters: Uint8Array[] = [];
   for (let index = 0; index < list.length; index++) {
     const char = list.charAt(index);
-    if (char === "\\" && index + 1 < list.length) {
+    if (char === "\\") {
+      if (index + 1 >= list.length) return null;
       const next = list.charAt(++index);
       delimiters.push(encode(ESCAPES.get(next) ?? next));
       continue;

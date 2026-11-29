@@ -2,7 +2,7 @@
 // record ending at its separator (or starting at it under `-b`). An input is
 // held whole under the retained budget, since its last record comes first.
 
-import { type ByteStream, concat, encode } from "../../exec/bytes.js";
+import { type ByteStream, concat, drainBounded, encode } from "../../exec/bytes.js";
 import type { Command } from "../../exec/context.js";
 import {
   type ClapCommand,
@@ -52,26 +52,34 @@ export const tac: Command = (context) => {
         status = 1;
         continue;
       }
-      const parts: Uint8Array[] = [];
-      const releases: Array<() => void> = [];
+      // The input is held once; records leave as views of it, joined into
+      // bounded chunks that are reserved while they are out.
+      const held = await drainBounded(opened.stream, context.fs.retained, "tac input");
       try {
-        for await (const chunk of opened.stream) {
-          releases.push(context.fs.retained.retain(chunk.length, "tac input"));
-          parts.push(chunk);
+        for (const chunk of reverseRecords(held.bytes, separator, before)) {
+          const release = context.fs.retained.retain(chunk.length, "tac output");
+          try {
+            yield chunk;
+          } finally {
+            release();
+          }
         }
-        const bytes = concat(parts);
-        const reversed = reverseRecords(bytes, separator, before);
-        if (reversed.length > 0) yield reversed;
       } finally {
-        for (const release of releases) release();
+        held.release();
       }
     }
   })();
   return { stdout, status: () => status, truncated: () => false };
 };
 
-/** The records of `bytes` in reverse order, each keeping its separator. */
-function reverseRecords(bytes: Uint8Array, separator: Uint8Array, before: boolean): Uint8Array {
+const CHUNK_BYTES = 64 * 1024;
+
+/** The records of `bytes` in reverse order, each keeping its separator, in chunks of about 64 KiB. */
+function* reverseRecords(
+  bytes: Uint8Array,
+  separator: Uint8Array,
+  before: boolean,
+): Generator<Uint8Array, void, undefined> {
   const bounds: number[] = [0];
   for (let index = indexOf(bytes, separator, 0); index !== -1; ) {
     const cut = before ? index : index + separator.length;
@@ -79,11 +87,19 @@ function reverseRecords(bytes: Uint8Array, separator: Uint8Array, before: boolea
     index = indexOf(bytes, separator, index + separator.length);
   }
   bounds.push(bytes.length);
-  const records: Uint8Array[] = [];
+  let batch: Uint8Array[] = [];
+  let size = 0;
   for (let index = bounds.length - 1; index > 0; index--) {
-    records.push(bytes.subarray(bounds[index - 1] ?? 0, bounds[index] ?? 0));
+    const record = bytes.subarray(bounds[index - 1] ?? 0, bounds[index] ?? 0);
+    batch.push(record);
+    size += record.length;
+    if (size >= CHUNK_BYTES) {
+      yield concat(batch);
+      batch = [];
+      size = 0;
+    }
   }
-  return concat(records);
+  if (size > 0) yield concat(batch);
 }
 
 function indexOf(bytes: Uint8Array, needle: Uint8Array, from: number): number {
