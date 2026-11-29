@@ -1,7 +1,8 @@
 // `test` and `[`. Dispatch follows POSIX by argument count, as Bash does, so
 // `test -f` is a non-empty string and `test ! -f x` negates a file test.
-// More than four arguments needs Bash's `-a`/`-o` precedence rules, and the
-// few file tests without a meaning here fail by name instead of answering.
+// Longer expressions use Bash's grammar: `-o` below `-a` below `!` and
+// parentheses. The few file tests without a meaning here fail by name
+// instead of answering.
 // Each file test is one stat.
 
 import type { Stat } from "../../fs/types.js";
@@ -76,12 +77,78 @@ function expression(context: CommandContext, args: readonly string[]): boolean {
     case 4:
       if (first === "!") return !expression(context, args.slice(1));
       if (first === "(" && args[3] === ")") return expression(context, args.slice(1, 3));
-      throw new TestError("this four-argument expression is not supported");
+      return new Expression(context, args).evaluate();
     default:
-      if (first === "(" && args[args.length - 1] === ")") {
-        return expression(context, args.slice(1, -1));
-      }
-      throw new TestError("expressions with more than four arguments are not supported");
+      return new Expression(context, args).evaluate();
+  }
+}
+
+/** Bash's `test` grammar beyond four arguments: or := and (-o and)*, and := term (-a term)*. */
+class Expression {
+  #index = 0;
+
+  constructor(
+    private readonly context: CommandContext,
+    private readonly args: readonly string[],
+  ) {}
+
+  evaluate(): boolean {
+    const value = this.#or();
+    const extra = this.args[this.#index];
+    if (extra !== undefined) throw new TestError("too many arguments");
+    return value;
+  }
+
+  #or(): boolean {
+    let value = this.#and();
+    while (this.args[this.#index] === "-o") {
+      this.#index++;
+      const right = this.#and();
+      value = value || right;
+    }
+    return value;
+  }
+
+  #and(): boolean {
+    let value = this.#term();
+    while (this.args[this.#index] === "-a") {
+      this.#index++;
+      const right = this.#term();
+      value = value && right;
+    }
+    return value;
+  }
+
+  #term(): boolean {
+    const token = this.args[this.#index];
+    if (token === undefined) throw new TestError("argument expected");
+    this.#index++;
+    if (token === "!") return !this.#term();
+    if (token === "(") {
+      const value = this.#or();
+      if (this.args[this.#index] !== ")") throw new TestError("`)' expected");
+      this.#index++;
+      return value;
+    }
+    const operator = this.args[this.#index];
+    const right = this.args[this.#index + 1];
+    if (
+      operator !== undefined &&
+      right !== undefined &&
+      operator !== "-a" &&
+      operator !== "-o" &&
+      isBinaryOperator(operator)
+    ) {
+      this.#index += 2;
+      return binary(token, operator, right);
+    }
+    const isUnary =
+      FILE_TESTS.has(token) || STRING_TESTS.has(token) || UNSUPPORTED_UNARY.has(token);
+    if (isUnary && operator !== undefined) {
+      this.#index++;
+      return unary(this.context, token, operator);
+    }
+    return token !== "";
   }
 }
 
