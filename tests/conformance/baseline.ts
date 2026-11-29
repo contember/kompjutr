@@ -1,6 +1,7 @@
 // The ratchet. `baseline.json` lists, per suite, the case ids kompjutr passed
-// when it was last written. A run fails when one of them fails now; a run that
-// passes more cases asks for the file to be rewritten with `--write-baseline`.
+// when it was last written. A run fails when one of them fails now or is no
+// longer eligible; a run that passes more cases asks for the file to be
+// rewritten with `--write-baseline`.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 

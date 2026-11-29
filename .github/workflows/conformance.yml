@@ -2,7 +2,8 @@ name: Conformance
 
 # BusyBox (GPLv2) and Oils (Apache-2.0) suites, fetched at the commits pinned in
 # tests/conformance/sources.ts and never committed. Fails when a case listed in
-# tests/conformance/baseline.json no longer passes.
+# tests/conformance/baseline.json no longer passes or is no longer eligible, or
+# when a suite has no eligible case.
 
 on:
   schedule:

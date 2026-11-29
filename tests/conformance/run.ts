@@ -6,7 +6,8 @@
 //     [--write-baseline | --baseline-out FILE] [--allow-drop] [--failures]
 //
 // Exit 1 when a case in the baseline fails or is no longer eligible, or when a
-// suite has no eligible case. `--allow-drop` accepts that, for a host change.
+// suite has no eligible case. `--allow-drop` accepts that, for a host change;
+// `--baseline-out FILE` writes the measured suites either way.
 
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -48,6 +49,9 @@ for (const name of values.suite ?? SUITES) {
   suites.push(name);
 }
 const only = values.only === undefined ? null : new RegExp(values.only);
+if (values["write-baseline"] && values["baseline-out"] !== undefined) {
+  throw new Error("--write-baseline and --baseline-out are exclusive");
+}
 const baselineOut = values["write-baseline"] ? BASELINE : values["baseline-out"];
 if (baselineOut !== undefined && only !== null) {
   throw new Error("writing a baseline needs whole suites; drop --only");
@@ -84,7 +88,7 @@ for (const suite of suites) {
   if (values.failures) {
     for (const [id, reason] of result.failures) console.log(`  fail ${id}: ${reason}`);
   }
-  if (result.eligible.length === 0) {
+  if (result.eligible.length === 0 && only === null) {
     console.log("  no eligible case: the host oracles did not run");
     dropped = true;
   }
@@ -94,14 +98,18 @@ for (const suite of suites) {
   }
 }
 
-if (baselineOut !== undefined) {
+if (values["write-baseline"]) {
   if (dropped && values["allow-drop"] !== true) {
     throw new Error(
       "not writing a baseline that drops cases; pass --allow-drop to accept the drop",
     );
   }
-  // `--baseline-out` holds only the suites that ran, so per-suite artifacts merge cleanly.
-  writeBaseline(baselineOut, values["write-baseline"] ? baseline : {}, results);
+  writeBaseline(BASELINE, baseline, results);
+  console.log(`wrote ${BASELINE}`);
+} else if (baselineOut !== undefined) {
+  // An output, not the ratchet: written even on a drop, so CI's artifact can
+  // be committed for a host change. It holds only the suites that ran.
+  writeBaseline(baselineOut, {}, results);
   console.log(`wrote ${baselineOut}`);
 }
 process.exitCode = dropped && values["allow-drop"] !== true ? 1 : 0;

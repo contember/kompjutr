@@ -107,8 +107,8 @@ smallest sequence that still diverges the same way, and printed as a scenario.
 
 `tests/conformance/run.ts` fetches BusyBox (GPLv2) and Oils (Apache-2.0) at the
 commits pinned in `sources.ts` into a scratch directory and runs them against
-the shell; `.github/workflows/conformance.yml` runs it nightly and on shell
-PRs. Nothing from either suite is committed, and the harness is our own code:
+the shell; `.github/workflows/conformance.yml` runs it nightly and on PRs
+that touch `packages/` or the harness. Nothing from either suite is committed, and the harness is our own code:
 never copy, vendor, or adapt their files into the repository.
 
 - A case counts only where the host oracles agree: BusyBox applet cases that
