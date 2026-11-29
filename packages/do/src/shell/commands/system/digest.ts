@@ -5,10 +5,11 @@
 import { drainBounded, empty } from "../../exec/bytes.js";
 import type { CommandContext } from "../../exec/context.js";
 import { resolve } from "../../exec/execute.js";
+import { md5 } from "./md5.js";
 
 export interface Algorithm {
-  /** The crypto.subtle name. */
-  readonly digest: "SHA-1" | "SHA-256" | "SHA-512";
+  /** The crypto.subtle name, or MD5, which is computed locally. */
+  readonly digest: "MD5" | "SHA-1" | "SHA-256" | "SHA-512";
   /** The BSD tag and the name in check-line warnings. */
   readonly tag: string;
 }
@@ -41,10 +42,11 @@ export async function digestInput(
       ? await drainBounded(context.stdin ?? empty(), context.fs.retained, `${algorithm.tag} input`)
       : readWhole(context, input.path, input.size, `${algorithm.tag} input`);
   try {
-    const digest = await crypto.subtle.digest(algorithm.digest, held.bytes);
-    return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join(
-      "",
-    );
+    const digest =
+      algorithm.digest === "MD5"
+        ? md5(held.bytes)
+        : new Uint8Array(await crypto.subtle.digest(algorithm.digest, held.bytes));
+    return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
   } finally {
     held.release();
   }

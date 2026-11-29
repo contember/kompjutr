@@ -1,5 +1,5 @@
 // `sha1sum`, `sha256sum`, `sha512sum` in uutils' shape: options, the output
-// line, and the dispatch to `-c`. `md5sum` is absent: crypto.subtle has no MD5.
+// line, and the dispatch to `-c`.
 
 import { type ByteStream, encode } from "../../exec/bytes.js";
 import { type Command, type CommandContext, deferred, fail } from "../../exec/context.js";

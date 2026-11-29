@@ -1,4 +1,4 @@
-// Process-environment commands: env, date, sleep, mktemp, sha*sum, base64.
+// Process-environment commands: env, date, sleep, mktemp, md5sum, sha*sum, base64.
 
 import type { Command } from "../../exec/context.js";
 import { base64 } from "./base64.js";
@@ -13,6 +13,7 @@ export const systemCommands: ReadonlyMap<string, Command> = new Map([
   ["date", date],
   ["sleep", sleep],
   ["mktemp", mktemp],
+  ["md5sum", checksumCommand("md5sum", { digest: "MD5", tag: "MD5" })],
   ["sha1sum", checksumCommand("sha1sum", { digest: "SHA-1", tag: "SHA1" })],
   ["sha256sum", checksumCommand("sha256sum", { digest: "SHA-256", tag: "SHA256" })],
   ["sha512sum", checksumCommand("sha512sum", { digest: "SHA-512", tag: "SHA512" })],
