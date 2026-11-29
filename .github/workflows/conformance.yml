@@ -44,9 +44,13 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # Not as root: suite bodies write where a missing variable points, and
+      # root-only behaviour would change which cases are eligible.
+      - run: useradd --create-home conformance && chown -R conformance: .
       # The rewritten baseline is kept so a PR that raises the counts can commit it.
       - run: >-
-          node --experimental-transform-types --import ./bench/register.mjs tests/conformance/run.ts
+          runuser -u conformance --
+          "$(command -v node)" --experimental-transform-types --import ./bench/register.mjs tests/conformance/run.ts
           --suite ${{ matrix.suite }} --baseline-out conformance-${{ matrix.suite }}.json
       - uses: actions/upload-artifact@v4
         if: always()
