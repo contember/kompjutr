@@ -14,13 +14,26 @@ interface Counts {
   words: number;
   characters: number;
   bytes: number;
+  /** `-L`: the widest line in display columns; the total row takes the maximum. */
+  longest: number;
 }
 
 type Column = keyof Counts;
 
 export const wc: Command = async (context) => {
   const parsed = parseFlags(context.argv, {
-    boolean: new Set(["-l", "-c", "-w", "-m", "--lines", "--bytes", "--words", "--chars"]),
+    boolean: new Set([
+      "-l",
+      "-c",
+      "-w",
+      "-m",
+      "-L",
+      "--lines",
+      "--bytes",
+      "--words",
+      "--chars",
+      "--max-line-length",
+    ]),
     valued: new Set(),
   });
   const columns = selectedColumns(new Set(parsed.flags.map((flag) => flag.name)));
@@ -62,7 +75,7 @@ export const wc: Command = async (context) => {
     inputs.length === 1 && columns.length === 1
       ? 1
       : Math.max(String(size).length, irregular ? 7 : 1);
-  const total: Counts = { lines: 0, words: 0, characters: 0, bytes: 0 };
+  const total: Counts = { lines: 0, words: 0, characters: 0, bytes: 0, longest: 0 };
   const rows: string[] = [];
   for (const input of inputs) {
     if (input.problem !== null) {
@@ -71,7 +84,12 @@ export const wc: Command = async (context) => {
       if (input.problem === "No such file or directory") continue;
     }
     const counts = await count(input.source);
-    for (const column of columns) total[column] += counts[column];
+    for (const column of columns) {
+      total[column] =
+        column === "longest"
+          ? Math.max(total[column], counts[column])
+          : total[column] + counts[column];
+    }
     rows.push(row(counts, columns, width, input.name));
   }
   if (operands.length > 1) rows.push(row(total, columns, width, "total"));
@@ -88,6 +106,7 @@ function selectedColumns(flags: ReadonlySet<string>): Column[] {
   if (flags.has("-w") || flags.has("--words")) columns.push("words");
   if (flags.has("-m") || flags.has("--chars")) columns.push("characters");
   if (flags.has("-c") || flags.has("--bytes")) columns.push("bytes");
+  if (flags.has("-L") || flags.has("--max-line-length")) columns.push("longest");
   return columns;
 }
 
@@ -102,13 +121,22 @@ function row(
 }
 
 async function count(source: ByteStream | null): Promise<Counts> {
-  const counts: Counts = { lines: 0, words: 0, characters: 0, bytes: 0 };
+  const counts: Counts = { lines: 0, words: 0, characters: 0, bytes: 0, longest: 0 };
   if (source === null) return counts;
   let inWord = false;
+  let column = 0;
+  const measure = (character: string): void => {
+    counts.characters++;
+    if (character === "\t") column += 8 - (column % 8);
+    else if (character === "\n" || character === "\r" || character === "\f") {
+      counts.longest = Math.max(counts.longest, column);
+      column = 0;
+    } else column += displayWidth(character);
+  };
   const decoder = new TextDecoder();
   for await (const chunk of source) {
     counts.bytes += chunk.length;
-    for (const _character of decoder.decode(chunk, { stream: true })) counts.characters++;
+    for (const character of decoder.decode(chunk, { stream: true })) measure(character);
     for (let index = 0; index < chunk.length; index++) {
       const byte = chunk[index];
       if (byte === NEWLINE) counts.lines++;
@@ -122,6 +150,27 @@ async function count(source: ByteStream | null): Promise<Counts> {
       }
     }
   }
-  for (const _character of decoder.decode()) counts.characters++;
+  for (const character of decoder.decode()) measure(character);
+  counts.longest = Math.max(counts.longest, column);
   return counts;
+}
+
+const ZERO_WIDTH = /^[\p{Cc}\p{Mn}\p{Me}\p{Cf}\uFFFD]$/u;
+
+/** wcwidth for the code points agents meet: CJK and emoji are wide, marks and controls zero. */
+function displayWidth(character: string): number {
+  if (ZERO_WIDTH.test(character)) return 0;
+  const code = character.codePointAt(0) ?? 0;
+  const wide =
+    (code >= 0x1100 && code <= 0x115f) ||
+    (code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f) ||
+    (code >= 0xac00 && code <= 0xd7a3) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xfe30 && code <= 0xfe4f) ||
+    (code >= 0xff00 && code <= 0xff60) ||
+    (code >= 0xffe0 && code <= 0xffe6) ||
+    (code >= 0x1f300 && code <= 0x1f64f) ||
+    (code >= 0x1f900 && code <= 0x1f9ff) ||
+    (code >= 0x20000 && code <= 0x3fffd);
+  return wide ? 2 : 1;
 }
