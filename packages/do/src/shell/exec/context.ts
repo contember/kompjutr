@@ -297,8 +297,19 @@ export class BoundedFs {
   }
 
   copyFiles(entries: readonly CopyEntry[], options?: CopyOptions): CopyBatch {
-    this.#charge();
-    return this.fs.copyFiles(entries, options);
+    // Copying /dev/null reads it: the destination becomes an empty file.
+    const fromNull = entries.filter((entry) => entry.source === DEV_NULL);
+    if (fromNull.length === 0) {
+      this.#charge();
+      return this.fs.copyFiles(entries, options);
+    }
+    this.writeFiles(
+      fromNull.map((entry) => ({ path: entry.destination, bytes: new Uint8Array() })),
+    );
+    return {
+      copied: fromNull.length,
+      remaining: entries.filter((entry) => entry.source !== DEV_NULL),
+    };
   }
 
   touchFiles(paths: readonly string[], options?: TouchOptions): void {
