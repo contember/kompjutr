@@ -147,6 +147,15 @@ function translateBre(pattern: string): string {
   reject(pattern);
   let out = "";
   let index = 0;
+  // GNU anchors `^` at the start of a branch (the pattern, after `\(` or
+  // `\|`) and `$` at its end; `*` there, or right after that `^`, is literal.
+  let branchStart = true;
+  let afterAnchor = false;
+  const emit = (text: string, opensBranch = false, anchor = false): void => {
+    out += text;
+    branchStart = opensBranch;
+    afterAnchor = anchor;
+  };
   while (index < pattern.length) {
     const char = pattern.charAt(index);
 
@@ -154,50 +163,27 @@ function translateBre(pattern: string): string {
       const next = pattern.charAt(index + 1);
       if (next === "") throw new PatternError("escape", "trailing backslash in pattern");
       // Backslashed operators become bare JS operators.
-      if ("(){}|+?".includes(next)) {
-        out += next;
-        index += 2;
-        continue;
-      }
-      out += `\\${next}`;
+      if ("(){}|+?".includes(next)) emit(next, next === "(" || next === "|");
+      else emit(`\\${next}`);
       index += 2;
       continue;
     }
 
     if (char === "[") {
       const scan = readClass(pattern, index);
-      out += expandPosixClasses(scan.text);
+      emit(expandPosixClasses(scan.text));
       index = scan.end;
       continue;
     }
 
     // Bare operators are literal in BRE.
-    if ("(){}|+?".includes(char)) {
-      out += `\\${char}`;
-      index++;
-      continue;
-    }
-
-    // `*` at the start of the pattern or right after `(` or `|` is literal.
-    if (char === "*" && (out === "" || out.endsWith("(") || out.endsWith("|"))) {
-      out += "\\*";
-      index++;
-      continue;
-    }
-
-    // `^` only anchors at the start, `$` only at the end.
-    if (char === "^" && out !== "") {
-      out += "\\^";
-      index++;
-      continue;
-    }
-    if (char === "$" && index !== pattern.length - 1) {
-      out += "\\$";
-      index++;
-      continue;
-    }
-
-    out += char;
+    if ("(){}|+?".includes(char)) emit(`\\${char}`);
+    else if (char === "*" && (branchStart || afterAnchor)) emit("\\*");
+    else if (char === "^") emit(branchStart ? "^" : "\\^", false, branchStart);
+    else if (char === "$") {
+      const rest = pattern.slice(index + 1);
+      emit(rest === "" || rest.startsWith("\\)") || rest.startsWith("\\|") ? "$" : "\\$");
+    } else emit(char);
     index++;
   }
   return out;
