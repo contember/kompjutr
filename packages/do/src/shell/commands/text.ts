@@ -107,8 +107,12 @@ function sourceFor(
   operands: readonly string[],
 ): ByteStream | null {
   if (operands.length === 0) return context.stdin;
-  return (function* (): ByteStream {
+  return (async function* (): ByteStream {
     for (const operand of operands) {
+      if (operand === "-") {
+        if (context.stdin !== null) yield* context.stdin;
+        continue;
+      }
       const path = resolve(context.cwd, operand);
       const stat = context.fs.statTarget(path);
       if (stat === null) {

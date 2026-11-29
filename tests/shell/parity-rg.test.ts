@@ -65,6 +65,25 @@ describe.skipIf(!REAL_RG)("rg matches ripgrep", () => {
     it("-g with a ! prefix excludes", async () => {
       agree(await compare("-l", "-g", "!*.md", "NEEDLE", "{root}"));
     });
+    it("-g has no [:class:] names, unlike grep --include", async () => {
+      agree(await compare("-l", "-g", "*[[:lower:]]*", "NEEDLE", "{root}"));
+    });
+    it("-g refuses a reversed range", async () => {
+      const parity = await compare("-l", "-g", "[z-a]*", "NEEDLE", "{root}");
+      agree(parity);
+      expect(parity.ours.stderr).toBe(parity.real.stderr);
+    });
+    it.each(["[\\]*", "[a\\]*", "[!\\]*"])(
+      "-g takes a backslash in a class as itself: %j",
+      async (glob) => {
+        agree(await compare("-l", "-g", glob, "NEEDLE", "{root}"));
+      },
+    );
+    it.each(["[", "a[", "[!]", "*["])("-g refuses the unclosed class %j", async (glob) => {
+      const parity = await compare("-l", "-g", glob, "NEEDLE", "{root}");
+      agree(parity);
+      expect(parity.ours.stderr).toBe(parity.real.stderr);
+    });
     it("--glob", async () => {
       agree(await compare("-l", "--glob=*.md", "NEEDLE", "{root}"));
     });

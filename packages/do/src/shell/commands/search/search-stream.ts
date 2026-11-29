@@ -109,7 +109,9 @@ export function searchStream(
       for (const held of history) held.release();
     }
 
-    if (options.mode === "count") yield encode(`${hits}\n`);
+    if (options.mode === "count") {
+      yield encode(options.withFilename ? `${label}:${hits}\n` : `${hits}\n`);
+    }
     // `-l` over a pipe names the stream once, as grep does; `-L` names it
     // exactly when nothing matched.
     if (options.mode === "files" && matched) yield encode(`${label}\n`);

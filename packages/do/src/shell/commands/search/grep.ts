@@ -2,6 +2,7 @@
 // searched, BRE unless `-E`. See docs/archive/plans/shell.md §5.1 for the six ways
 // this differs from `rg`, which shares the engine below it.
 
+import { empty } from "../../exec/bytes.js";
 import { type Command, fail } from "../../exec/context.js";
 import { resolve } from "../../exec/execute.js";
 import { count, parseFlags, UsageError } from "../flags.js";
@@ -9,6 +10,7 @@ import { compilePatternSet, type Dialect, literalNeedle, PatternError } from "./
 import { type SearchRequest, type SearchRoot, search } from "./search.js";
 import { onlyMatchingFor, quietly } from "./search-output.js";
 import { searchStream } from "./search-stream.js";
+import { operandRuns, type SearchSegment, sequenceSearches } from "./sequence.js";
 
 const SPEC = {
   boolean: new Set([
@@ -175,6 +177,9 @@ export const grep: Command = (context) => {
       patterns.push(first);
       operands = rest;
     }
+    // GNU grep reads each line of a pattern as a pattern of its own; a trailing
+    // newline adds the empty pattern, which selects every line.
+    patterns.splice(0, patterns.length, ...patterns.flatMap((pattern) => pattern.split("\n")));
 
     const roots: SearchRoot[] = operands.map((operand) => ({
       path: resolve(context.cwd, operand),
@@ -223,16 +228,17 @@ export const grep: Command = (context) => {
       return quiet ? quietly(piped.stdout, piped.status, piped.matched) : piped;
     }
 
-    const request: SearchRequest = {
+    const fileSearch = (searched: SearchRoot[], named: boolean | null): SearchRequest => ({
       ...shared,
       pattern: compiled,
       literal,
-      roots,
+      roots: searched,
       recursive,
       include,
       exclude,
+      globs: "fnmatch",
       skipHidden: false,
-      withFilename,
+      withFilename: named,
       walkedBinaries: "report",
       // GNU prints `path:0` for every file it searched.
       zeroCounts: true,
@@ -245,9 +251,31 @@ export const grep: Command = (context) => {
         context.warn(`${path}: binary file matches`);
         return null;
       },
-    };
+    });
 
-    const outcome = search(context.fs, request);
+    // `-` reads stdin in its place among the files, labelled "(standard input)".
+    if (operands.includes("-")) {
+      // With nothing piped in, `-` is an empty input, as /dev/null would be.
+      const stdin = context.stdin ?? empty();
+      const named = withFilename ?? operands.length > 1;
+      const sequence = sequenceSearches(
+        operandRuns(operands).map(([start, end]) => (): SearchSegment => {
+          if (operands[start] === "-") {
+            const piped = searchStream(
+              stdin,
+              { ...shared, pattern: compiled, withFilename: named, name: null },
+              context.fs.retained,
+            );
+            return { stream: piped.stdout, status: piped.status, matched: piped.matched };
+          }
+          return search(context.fs, fileSearch(roots.slice(start, end), named));
+        }),
+      );
+      if (quiet) return quietly(sequence.stream, sequence.status, sequence.matched);
+      return { stdout: sequence.stream, status: sequence.status, truncated: () => false };
+    }
+
+    const outcome = search(context.fs, fileSearch(roots, withFilename));
     if (quiet) return quietly(outcome.stream, outcome.status, outcome.matched);
     return { stdout: outcome.stream, status: outcome.status, truncated: () => false };
   } catch (error) {

@@ -5,6 +5,23 @@
 
 import { compilePattern, PatternError } from "../search/regex.js";
 
+/** The escapes GNU sed converts in `a`, `i`, and `c` text. */
+const TEXT_ESCAPES = new Map([
+  ["a", "\x07"],
+  ["f", "\f"],
+  ["n", "\n"],
+  ["r", "\r"],
+  ["t", "\t"],
+  ["v", "\v"],
+]);
+
+/** `\d`, `\o`, `\x` in `a`, `i`, `c` text: the digits each takes. */
+const NUMERIC_ESCAPES = new Map([
+  ["d", { pattern: /^[0-9]{1,3}/, radix: 10 }],
+  ["o", { pattern: /^[0-7]{1,3}/, radix: 8 }],
+  ["x", { pattern: /^[0-9a-fA-F]{1,2}/, radix: 16 }],
+]);
+
 export type Address =
   | { readonly kind: "line"; readonly line: number }
   /** `+N` as a range end: the N lines after the start. */
@@ -27,7 +44,8 @@ export type Action =
   | { readonly kind: "d" }
   | { readonly kind: "=" }
   | { readonly kind: "q"; readonly status: number }
-  | { readonly kind: "a" | "i" | "c"; readonly text: string }
+  /** `text` is null for `a\` at the end of the script, which writes nothing. */
+  | { readonly kind: "a" | "i" | "c"; readonly text: string | null }
   | { readonly kind: "block"; readonly commands: readonly SedCommand[] };
 
 export type ReplacementPart =
@@ -240,17 +258,62 @@ class ScriptParser {
     };
   }
 
-  /** GNU's one-line form: `a text`, with leading blanks and one `\` skipped. */
-  #text(): string {
+  /**
+   * `a`, `i`, `c` text, GNU's way: leading blanks and one `\` (with a newline
+   * after it) are skipped; then up to an unescaped newline, where `\` before a
+   * newline continues the text, `\t`-style and numeric escapes are converted,
+   * and any other `\x` is `x`.
+   */
+  #text(): string | null {
     this.#skip(" \t");
     if (this.#peek() === "\\") {
       this.#at++;
       if (this.#peek() === "\n") this.#at++;
+      else if (this.#at === this.source.length) return null;
     }
-    const end = this.source.indexOf("\n", this.#at);
-    const text = this.source.slice(this.#at, end === -1 ? this.source.length : end);
-    this.#at = end === -1 ? this.source.length : end;
+    let text = "";
+    while (this.#at < this.source.length) {
+      const char = this.source.charAt(this.#at);
+      if (char === "\n") break;
+      this.#at++;
+      if (char !== "\\") {
+        text += char;
+        continue;
+      }
+      const next = this.source.charAt(this.#at);
+      this.#at++;
+      text += TEXT_ESCAPES.get(next) ?? this.#numericEscape(next) ?? next;
+    }
     return text;
+  }
+
+  /**
+   * GNU's `\dNNN`, `\oNNN`, `\xHH` (up to that many digits, modulo 256) and
+   * `\cX`, after `\` and `letter` were read; null when `letter` starts none.
+   * Text is UTF-8 here, so a byte above 0x7f cannot stand alone and is refused.
+   */
+  #numericEscape(letter: string): string | null {
+    let code: number;
+    if (letter === "c") {
+      const target = this.source.charAt(this.#at);
+      if (target === "" || target === "\n") this.#fail("`\\c' at the end of text is not supported");
+      if (target === "\\") {
+        const after = this.source.charAt(this.#at + 1);
+        if (after === "") this.#fail("`\\c\\' at the end of the script is not supported");
+        if (after !== "\\") this.#fail("recursive escaping after \\c not allowed", this.#at + 2);
+      }
+      this.#at += target === "\\" ? 2 : 1;
+      code = (target.toUpperCase().codePointAt(0) ?? 0) ^ 0x40;
+    } else {
+      const digits = NUMERIC_ESCAPES.get(letter);
+      if (digits === undefined) return null;
+      const run = digits.pattern.exec(this.source.slice(this.#at))?.[0] ?? "";
+      if (run === "") return null;
+      this.#at += run.length;
+      code = Number.parseInt(run, digits.radix) % 256;
+    }
+    if (code > 0x7f) this.#fail(`\\${letter} escape above 0x7f is not supported`);
+    return String.fromCharCode(code);
   }
 
   /** Text up to an unescaped delimiter; `\<delimiter>` stands for the delimiter. */

@@ -44,6 +44,7 @@ export const sed: Command = async (context) => {
 
   let status = 0;
   const readable = (operand: string): ByteStream | null => {
+    if (operand === "-" && !inPlace) return context.stdin ?? empty();
     const path = resolve(context.cwd, operand);
     const stat = context.fs.stat(path);
     if (stat?.type === "file") return streamFile(context, path, stat.size, "sed input");
@@ -63,7 +64,7 @@ export const sed: Command = async (context) => {
       const held: Uint8Array[] = [];
       const releases: Array<() => void> = [];
       try {
-        for await (const chunk of run.execute(records(source, context.fs.retained))) {
+        for await (const chunk of run.execute(records([source], context.fs.retained))) {
           releases.push(context.fs.retained.retain(chunk.length, "sed -i output"));
           held.push(chunk);
         }
@@ -77,16 +78,22 @@ export const sed: Command = async (context) => {
   }
 
   const run = new Run(commands, quiet, context.fs.retained);
-  const input =
-    operands.length === 0
-      ? context.stdin
-      : (function* (): ByteStream {
-          for (const operand of operands) {
-            const source = readable(operand);
-            if (source !== null) yield* source;
-          }
-        })();
-  const stream = input === null ? empty() : run.execute(records(input, context.fs.retained));
+  const stdin = context.stdin;
+  // Opened one at a time, in order, so a missing file is reported where it falls.
+  const inputs = (function* (): Generator<ByteStream, void, undefined> {
+    if (operands.length === 0) {
+      if (stdin !== null) yield stdin;
+      return;
+    }
+    for (const operand of operands) {
+      const source = readable(operand);
+      if (source !== null) yield source;
+    }
+  })();
+  const stream =
+    operands.length === 0 && stdin === null
+      ? empty()
+      : run.execute(records(inputs, context.fs.retained));
   return {
     stdout: stream,
     status: () => run.quitStatus ?? status,
@@ -110,6 +117,8 @@ interface RangeState {
   active: boolean;
   /** A numeric end line, when the end address fixes one at the start. */
   endLine: number | null;
+  /** A range that starts at a line number runs at most once. */
+  closed: boolean;
 }
 
 class Run {
@@ -171,18 +180,18 @@ class Run {
           yield this.#write(String(cycle.number), true);
           break;
         case "i":
-          yield this.#write(action.text, true);
+          if (action.text !== null) yield this.#write(action.text, true);
           break;
         case "a":
-          cycle.appended.push(action.text);
+          if (action.text !== null) cycle.appended.push(action.text);
           break;
-        case "c":
+        case "c": {
           // A range is replaced once, at its end.
-          if (command.to === null || this.#ranges.get(command)?.active !== true) {
-            yield this.#write(action.text, true);
-          }
+          const ends = command.to === null || this.#ranges.get(command)?.active !== true;
+          if (ends && action.text !== null) yield this.#write(action.text, true);
           cycle.printed = false;
           return "end";
+        }
         case "d":
           cycle.printed = false;
           return "end";
@@ -212,15 +221,25 @@ class Run {
     let range = this.#ranges.get(command);
     if (range === undefined) {
       // `0,/re/` is open before the first line, so the end may match line 1.
-      range = { active: from.kind === "line" && from.line === 0, endLine: null };
+      range = { active: from.kind === "line" && from.line === 0, endLine: null, closed: false };
       this.#ranges.set(command, range);
     }
     if (range.active) {
+      // A numeric end an earlier `d` skipped closes the range on the first
+      // line past it, and that line is not selected, whatever the start says.
+      if (to.kind === "line" && cycle.number > to.line) {
+        this.#close(range, from);
+        return false;
+      }
       const closes = range.endLine !== null ? cycle.number >= range.endLine : matches(to, cycle);
-      if (closes) range.active = false;
+      if (closes) this.#close(range, from);
       return true;
     }
-    if (!matches(from, cycle)) return false;
+    if (range.closed) return false;
+    // GNU sed starts a range whose start line never reached this command (an
+    // earlier `d`) on the first line past it, unless a numeric end is passed too.
+    const late = from.kind === "line" && cycle.number > from.line;
+    if (late ? to.kind === "line" && cycle.number > to.line : !matches(from, cycle)) return false;
     if (to.kind === "line" || to.kind === "relative") {
       // A line end at or before the start closes the range at once.
       range.endLine = to.kind === "line" ? to.line : cycle.number + to.count;
@@ -229,7 +248,13 @@ class Run {
       range.endLine = null;
       range.active = !(to.kind === "last" && cycle.last);
     }
+    if (!range.active) this.#close(range, from);
     return true;
+  }
+
+  #close(range: RangeState, from: Address): void {
+    range.active = false;
+    range.closed = from.kind === "line";
   }
 }
 
@@ -273,9 +298,13 @@ function substitute(
   return replaced ? result : null;
 }
 
-/** Lines with their newline state and whether another line follows. */
+/**
+ * Lines with their newline state and whether another line follows. Each input
+ * ends its own last line, as GNU sed reads them: a file without a final
+ * newline does not run into the next one.
+ */
 async function* records(
-  source: ByteStream,
+  sources: Iterable<ByteStream>,
   retained: RetainedBudget,
 ): AsyncGenerator<Record, void, undefined> {
   let pending: { text: string; terminated: boolean } | null = null;
@@ -288,23 +317,25 @@ async function* records(
     partialRelease = [];
     return { text: decode(bytes), terminated };
   };
-  for await (const chunk of source) {
-    let start = 0;
-    for (let index = 0; index < chunk.length; index++) {
-      if (chunk[index] !== NEWLINE) continue;
-      const line = take(chunk.subarray(start, index), true);
+  for (const source of sources) {
+    for await (const chunk of source) {
+      let start = 0;
+      for (let index = 0; index < chunk.length; index++) {
+        if (chunk[index] !== NEWLINE) continue;
+        const line = take(chunk.subarray(start, index), true);
+        if (pending !== null) yield { ...pending, last: false };
+        pending = line;
+        start = index + 1;
+      }
+      if (start < chunk.length) {
+        partialRelease.push(retained.retain(chunk.length - start, "sed partial line"));
+        partial.push(chunk.slice(start));
+      }
+    }
+    if (partial.length > 0) {
       if (pending !== null) yield { ...pending, last: false };
-      pending = line;
-      start = index + 1;
+      pending = take(new Uint8Array(0), false);
     }
-    if (start < chunk.length) {
-      partialRelease.push(retained.retain(chunk.length - start, "sed partial line"));
-      partial.push(chunk.slice(start));
-    }
-  }
-  if (partial.length > 0) {
-    if (pending !== null) yield { ...pending, last: false };
-    pending = take(new Uint8Array(0), false);
   }
   if (pending !== null) yield { ...pending, last: true };
 }
