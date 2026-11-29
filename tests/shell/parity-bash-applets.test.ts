@@ -96,6 +96,15 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "tail --bytes=4 n.txt",
     "printf 'a\\nb' | tail -n 1",
     "printf 'abcdef' | tail -c 3",
+    "head -n1 - < n.txt",
+    "head -n1 a1.txt - < b.txt",
+    "head -c1 - a1.txt < b.txt",
+    "head -n -1 - < n.txt",
+    "tail -n1 - < n.txt",
+    "tail -n1 a1.txt b.txt",
+    "tail -c2 a1.txt - < b.txt",
+    "tail -n +5 n.txt nope a1.txt; echo $?",
+    "seq 3 | tail -n +2 -",
   ])("head and tail counts: %j", async (source) => {
     await compare(source);
   });
@@ -114,6 +123,12 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
     "uniq -w1 u.txt",
     "uniq -i -w1 u.txt",
     "uniq --skip-fields=1 --check-chars=1 u.txt",
+    "uniq u.txt out && cat out",
+    "uniq -c - out < u.txt && cat out",
+    "uniq u.txt -",
+    "uniq u.txt d; echo $?",
+    "uniq u.txt nodir/x; echo $?",
+    "uniq u.txt out extra; echo $?",
   ])("uniq fields and characters: %j", async (source) => {
     await compare(source);
   });
@@ -166,6 +181,87 @@ describe.skipIf(!REAL_BASH)("applets match the real tools", () => {
       await compare(`[ ${operator} /dev/null ]; echo $?`);
     },
   );
+
+  it.each([
+    "printf '1\\n2\\n' | xargs -P2 echo",
+    "printf '1\\n2\\n' | xargs --max-procs=4 echo",
+    "echo a | xargs -P 0 echo",
+    "echo a | xargs -P x echo; echo $?",
+  ])("xargs -P runs its commands one at a time: %j", async (source) => {
+    await compare(source);
+  });
+
+  it.each([
+    "stat -c '%n %s %F' a1.txt d/f",
+    "stat -c%s b.txt",
+    "stat --format='%n:%h' a1.txt",
+    "stat --printf='%n\\t%s\\n' a1.txt b.txt",
+    "stat -c 'x\\ty' a1.txt",
+    "stat -c %F d /dev/null",
+    "stat -c '%a %A' /dev/null",
+    ": > e && stat -c %F e",
+    "ln -s a1.txt l && stat -c '%N %F' l && stat -L -c '%n %F %s' l",
+    "stat -c %n nope a1.txt; echo $?",
+    "stat -c %n; echo $?",
+  ])("stat formats: %j", async (source) => {
+    await compare(source);
+  });
+
+  it.each([
+    "tac n.txt",
+    "tac a1.txt b.txt",
+    "printf 'a\\nb' | tac",
+    "tac -s , <<< 'a,b,c'",
+    "tac -b -s , <<< 'a,b,c'",
+    "tac - < n.txt",
+    "tac nope; echo $?",
+  ])("tac: %j", async (source) => {
+    await compare(source);
+  });
+
+  it.each([
+    "paste a1.txt b.txt",
+    "paste n.txt p.txt",
+    "paste -d , n.txt p.txt",
+    "paste -d ',;' n.txt p.txt a1.txt",
+    "paste -s n.txt p.txt",
+    "paste -s -d '\\t\\n' n.txt",
+    "seq 4 | paste - -",
+    "paste -d '' a1.txt b.txt",
+    "paste a1.txt nope; echo $?",
+  ])("paste: %j", async (source) => {
+    await compare(source);
+  });
+
+  it.each([
+    "cmp a1.txt a1.txt; echo $?",
+    "cmp a1.txt b.txt; echo $?",
+    "cmp -s a1.txt b.txt; echo $?",
+    "cmp -b a1.txt b.txt",
+    "cmp n.txt p.txt; echo $?",
+    "printf '1\\n2\\n' > q && cmp n.txt q; echo $?",
+    "printf '1\\n2' > q && cmp q n.txt; echo $?",
+    ": > e && cmp e a1.txt; echo $?",
+    "cmp -n 1 n.txt p.txt; echo $?",
+    "cmp a1.txt - < a1.txt; echo $?",
+    "cmp nope a1.txt; echo $?",
+    "cmp d a1.txt; echo $?",
+    "cmp; echo $?",
+  ])("cmp: %j", async (source) => {
+    await compare(source);
+  });
+
+  it.each([
+    "printenv LC_ALL TZ",
+    "printenv -0 TZ LC_ALL | tr '\\0' X",
+    "printenv TZ nope; echo $?",
+    "uname",
+    "uname -s",
+    "uname -o",
+    "uname -so",
+  ])("printenv and uname: %j", async (source) => {
+    await compare(source);
+  });
 
   it.each([
     "cp a1.txt /nodir/x 2>/dev/null; echo $?; ls /nodir 2>/dev/null; echo $?",
