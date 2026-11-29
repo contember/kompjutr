@@ -22,7 +22,7 @@ import { basename, dirname } from "./names.js";
 import { patchCommands } from "./patch/index.js";
 import { printf } from "./printf.js";
 import { readCommands } from "./read.js";
-import { grep } from "./search/grep.js";
+import { egrep, fgrep, grep } from "./search/grep.js";
 import { rg } from "./search/rg.js";
 import { sed } from "./sed/sed.js";
 import { systemCommands } from "./system/index.js";
@@ -37,6 +37,8 @@ import { xargs } from "./xargs.js";
 export function builtinCommands(): Map<string, Command> {
   const raw = new Map<string, Command>([
     ["grep", grep],
+    ["egrep", egrep],
+    ["fgrep", fgrep],
     ["rg", rg],
     ["printf", printf],
     ["exit", exit],
