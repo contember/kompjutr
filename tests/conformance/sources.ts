@@ -8,7 +8,8 @@ import { join } from "node:path";
 
 export interface PinnedSource {
   readonly name: "busybox" | "oils";
-  readonly url: string;
+  /** Tried in order; the commit check below makes any mirror as good as the origin. */
+  readonly urls: readonly string[];
   /** What `git fetch` asks for: the commit itself, or a tag naming it. */
   readonly ref: string;
   readonly commit: string;
@@ -17,13 +18,15 @@ export interface PinnedSource {
 export const SOURCES: readonly PinnedSource[] = [
   {
     name: "busybox",
-    url: "https://git.busybox.net/busybox",
+    // The GitHub mirror first: git.busybox.net is often unreachable from CI
+    // runners, and a failed connect there costs over two minutes.
+    urls: ["https://github.com/mirror/busybox", "https://git.busybox.net/busybox"],
     ref: "9c79b6b1c7fea130d4bbff20d574b3496a1d9322",
     commit: "9c79b6b1c7fea130d4bbff20d574b3496a1d9322",
   },
   {
     name: "oils",
-    url: "https://github.com/oils-for-unix/oils.git",
+    urls: ["https://github.com/oils-for-unix/oils.git"],
     ref: "d114978ca467143f171a835cbcbe8ab6ccc009a7",
     commit: "d114978ca467143f171a835cbcbe8ab6ccc009a7",
   },
@@ -36,7 +39,14 @@ export function fetchSources(root: string): void {
     if (headOf(directory) === source.commit) continue;
     mkdirSync(directory, { recursive: true });
     git(directory, ["init", "--quiet"]);
-    git(directory, ["fetch", "--quiet", "--depth", "1", source.url, source.ref]);
+    const fetched = source.urls.some((url) =>
+      tryGit(directory, ["fetch", "--quiet", "--depth", "1", url, source.ref]),
+    );
+    if (!fetched) {
+      throw new Error(
+        `${source.name}: no source served ${source.commit} (tried ${source.urls.join(", ")})`,
+      );
+    }
     git(directory, ["checkout", "--quiet", "--detach", "FETCH_HEAD"]);
     const head = headOf(directory);
     if (head !== source.commit) {
@@ -50,7 +60,10 @@ function headOf(directory: string): string | null {
   return run.status === 0 ? run.stdout.trim() : null;
 }
 
+function tryGit(directory: string, args: readonly string[]): boolean {
+  return spawnSync("git", ["-C", directory, ...args], { stdio: "inherit" }).status === 0;
+}
+
 function git(directory: string, args: readonly string[]): void {
-  const run = spawnSync("git", ["-C", directory, ...args], { stdio: "inherit" });
-  if (run.status !== 0) throw new Error(`git ${args.join(" ")} failed in ${directory}`);
+  if (!tryGit(directory, args)) throw new Error(`git ${args.join(" ")} failed in ${directory}`);
 }
