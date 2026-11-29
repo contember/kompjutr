@@ -52,22 +52,18 @@ export async function runOils(root: string, filter: (id: string) => boolean): Pr
     .sort()) {
     for (const spec of parseSpecFile(file, readFileSync(join(specDirectory, file), "utf8"))) {
       if (!filter(spec.id)) continue;
-      const scratch = mkdtempSync(join(tmpdir(), "kompjutr-oils-"));
-      const bash = spawnSync("bash", ["--noprofile", "--norc", "-c", spec.body], {
-        cwd: scratch,
-        env: ENV,
-        input: "",
-        timeout: CASE_TIMEOUT_MS,
-        maxBuffer: 1 << 24,
-      });
-      rmSync(scratch, { recursive: true, force: true });
-      if (bash.status !== 0) continue;
+      // Twice: a body whose output differs between two bash runs (time, pids,
+      // random) is no oracle.
+      const first = runBash(spec.body);
+      if (first === null) continue;
+      const second = runBash(spec.body);
+      if (second === null || !sameBytes(first, second)) continue;
       eligible.push(spec.id);
       const outcome = await runCase({ cwd: "/work", files: [], source: spec.body, env: ENV });
       if (
         outcome.kind === "ran" &&
         outcome.run.exitCode === 0 &&
-        sameBytes(outcome.run.stdout, bash.stdout)
+        sameBytes(outcome.run.stdout, first)
       ) {
         passed.push(spec.id);
       } else {
@@ -81,4 +77,23 @@ export async function runOils(root: string, filter: (id: string) => boolean): Pr
     }
   }
   return { suite: "oils", eligible, passed, failures };
+}
+
+/** Bash's stdout when the body exits 0, else null. Throws when bash did not run. */
+function runBash(body: string): Uint8Array | null {
+  const scratch = mkdtempSync(join(tmpdir(), "kompjutr-oils-"));
+  try {
+    const bash = spawnSync("bash", ["--noprofile", "--norc", "-c", body], {
+      cwd: scratch,
+      env: ENV,
+      input: "",
+      timeout: CASE_TIMEOUT_MS,
+      maxBuffer: 1 << 24,
+    });
+    // A timeout carries a signal; an error without one means bash never started.
+    if (bash.error !== undefined && bash.signal === null) throw bash.error;
+    return bash.status === 0 ? bash.stdout : null;
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }

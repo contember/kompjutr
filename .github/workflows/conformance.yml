@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
-      - "packages/do/src/shell/**"
+      - "packages/**"
       - "tests/conformance/**"
       - ".github/workflows/conformance.yml"
 
@@ -25,7 +25,8 @@ jobs:
   suite:
     name: conformance (${{ matrix.suite }})
     runs-on: ubuntu-latest
-    # The same host oracles as the parity suites in ci.yml.
+    # The image of ci.yml's parity jobs, with distro packages only: the suites
+    # need busybox, gcc, bash and coreutils, not ci.yml's pinned git and rg.
     container: ubuntu:25.10
     timeout-minutes: 10
     strategy:

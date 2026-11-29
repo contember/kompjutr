@@ -3,9 +3,10 @@
 //
 //   node --experimental-transform-types --import ./bench/register.mjs \
 //     tests/conformance/run.ts [--suite NAME]... [--sources DIR] [--only REGEX]
-//     [--write-baseline | --baseline-out FILE] [--failures]
+//     [--write-baseline | --baseline-out FILE] [--allow-drop] [--failures]
 //
-// Exit 1 when a case in the baseline fails now.
+// Exit 1 when a case in the baseline fails or is no longer eligible, or when a
+// suite has no eligible case. `--allow-drop` accepts that, for a host change.
 
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,6 +37,7 @@ const { values } = parseArgs({
     only: { type: "string" },
     "write-baseline": { type: "boolean" },
     "baseline-out": { type: "string" },
+    "allow-drop": { type: "boolean" },
     failures: { type: "boolean" },
   },
 });
@@ -45,16 +47,21 @@ for (const name of values.suite ?? SUITES) {
   if (!isSuiteName(name)) throw new Error(`unknown suite ${name}; known: ${SUITES.join(", ")}`);
   suites.push(name);
 }
+const only = values.only === undefined ? null : new RegExp(values.only);
+const baselineOut = values["write-baseline"] ? BASELINE : values["baseline-out"];
+if (baselineOut !== undefined && only !== null) {
+  throw new Error("writing a baseline needs whole suites; drop --only");
+}
+
 const sources = values.sources ?? join(tmpdir(), "kompjutr-conformance-sources");
 mkdirSync(sources, { recursive: true });
 fetchSources(sources);
 for (const source of SOURCES) console.log(`${source.name} ${source.commit}`);
 
-const only = values.only === undefined ? null : new RegExp(values.only);
 const filter = (id: string): boolean => only === null || only.test(id);
 const baseline = readBaseline(BASELINE);
 const results: SuiteResult[] = [];
-let failed = false;
+let dropped = false;
 
 for (const suite of suites) {
   const started = Date.now();
@@ -65,27 +72,36 @@ for (const suite of suites) {
         ? await runBusyboxAsh(join(sources, "busybox"), filter)
         : await runBusyboxApplets(join(sources, "busybox"), filter);
   results.push(result);
-  const { regressions, ineligible, gained } = compare(baseline, result);
+  const { regressions, ineligible, gained } = compare(baseline, result, filter);
   const seconds = Math.round((Date.now() - started) / 1000);
   console.log(
-    `${suite}: ${result.passed.length}/${result.eligible.length} pass (baseline ${baseline[suite]?.passed.length ?? 0}), +${gained} new, ${regressions.length} regressed, ${seconds}s`,
+    `${suite}: ${result.passed.length}/${result.eligible.length} pass (baseline ${baseline[suite]?.passed.length ?? 0}), +${gained} new, ${regressions.length} regressed, ${ineligible.length} no longer eligible, ${seconds}s`,
   );
   for (const id of regressions) console.log(`  REGRESSED ${id}: ${result.failures.get(id) ?? ""}`);
-  for (const id of ineligible) console.log(`  no longer eligible (host oracles changed): ${id}`);
-  if (values.failures)
+  // A baseline case the host oracles no longer agree on fails too: a broken
+  // host setup must not turn the job green by making everything ineligible.
+  for (const id of ineligible) console.log(`  NOT ELIGIBLE ${id}: the host oracles disagree now`);
+  if (values.failures) {
     for (const [id, reason] of result.failures) console.log(`  fail ${id}: ${reason}`);
-  if (regressions.length > 0 && only === null) failed = true;
-  if (gained > 0 && values["write-baseline"] !== true) {
-    console.log(
-      `  ${gained} cases now pass beyond the baseline; rerun with --write-baseline to ratchet`,
-    );
+  }
+  if (result.eligible.length === 0) {
+    console.log("  no eligible case: the host oracles did not run");
+    dropped = true;
+  }
+  if (regressions.length > 0 || ineligible.length > 0) dropped = true;
+  if (gained > 0 && baselineOut === undefined) {
+    console.log(`  ${gained} cases pass beyond the baseline; rerun with --write-baseline`);
   }
 }
 
-const baselineOut = values["write-baseline"] ? BASELINE : values["baseline-out"];
 if (baselineOut !== undefined) {
-  if (only !== null) throw new Error("writing a baseline needs the whole suite; drop --only");
-  writeBaseline(baselineOut, baseline, results);
+  if (dropped && values["allow-drop"] !== true) {
+    throw new Error(
+      "not writing a baseline that drops cases; pass --allow-drop to accept the drop",
+    );
+  }
+  // `--baseline-out` holds only the suites that ran, so per-suite artifacts merge cleanly.
+  writeBaseline(baselineOut, values["write-baseline"] ? baseline : {}, results);
   console.log(`wrote ${baselineOut}`);
 }
-process.exitCode = failed ? 1 : 0;
+process.exitCode = dropped && values["allow-drop"] !== true ? 1 : 0;

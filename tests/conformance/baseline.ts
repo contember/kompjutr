@@ -2,7 +2,7 @@
 // when it was last written. A run fails when one of them fails now; a run that
 // passes more cases asks for the file to be rewritten with `--write-baseline`.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
 export const SUITES = ["busybox-applets", "busybox-ash", "oils"] as const;
 export type SuiteName = (typeof SUITES)[number];
@@ -27,12 +27,8 @@ export function isSuiteName(value: string): value is SuiteName {
 }
 
 export function readBaseline(path: string): Baseline {
-  let text: string;
-  try {
-    text = readFileSync(path, "utf8");
-  } catch {
-    return {};
-  }
+  if (!existsSync(path)) return {};
+  const text = readFileSync(path, "utf8");
   const parsed: unknown = JSON.parse(text);
   const baseline: Baseline = {};
   if (typeof parsed !== "object" || parsed === null) throw new Error(`${path}: not an object`);
@@ -78,8 +74,12 @@ export interface Comparison {
   readonly gained: number;
 }
 
-export function compare(baseline: Baseline, result: SuiteResult): Comparison {
-  const previous = new Set(baseline[result.suite]?.passed ?? []);
+export function compare(
+  baseline: Baseline,
+  result: SuiteResult,
+  filter: (id: string) => boolean,
+): Comparison {
+  const previous = new Set((baseline[result.suite]?.passed ?? []).filter(filter));
   const eligible = new Set(result.eligible);
   const passed = new Set(result.passed);
   const regressions: string[] = [];

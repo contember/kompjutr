@@ -116,8 +116,10 @@ never copy, vendor, or adapt their files into the repository.
   BusyBox ash and bash pass, and Oils bodies where bash exits 0. kompjutr must
   then match stdout (and, for Oils, exit 0; for `ash_test`, merged stderr).
 - `baseline.json` lists the case ids that pass. A run fails when one of them
-  fails now. A change that makes more cases pass rewrites the file with
-  `--write-baseline` (or commits the CI artifact for that suite).
+  fails now or is no longer eligible, and when a suite has no eligible case, so
+  a broken host cannot pass by making everything ineligible. A change that
+  makes more cases pass rewrites the file with `--write-baseline` (or commits
+  the CI artifact for that suite); `--allow-drop` accepts a drop deliberately.
 - Fix a failing case the differential way: ask the real binary, not the
   suite's expected text.
 

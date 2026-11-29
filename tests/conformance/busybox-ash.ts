@@ -133,6 +133,7 @@ function hostPasses(
         maxBuffer: 1 << 24,
       },
     );
+    if (run.error !== undefined && run.signal === null) throw run.error;
     if (sameBytes(normalizeHost(run.stdout), test.right)) passes.add(test.id);
   }
   return passes;

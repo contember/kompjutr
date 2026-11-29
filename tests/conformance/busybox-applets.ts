@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import type { WriteEntry } from "../../packages/do/src/fs/types.js";
 import type { SuiteResult } from "./baseline.js";
 import { busyboxPath } from "./busybox-ash.js";
-import { describeFailure, runCase, type SeedSymlink, sameBytes } from "./shell.js";
+import { type CaseInput, describeFailure, runCase, type SeedSymlink, sameBytes } from "./shell.js";
 
 /** The applets an agent uses, plus neighbours kompjutr lacks so their arrival counts. */
 export const APPLETS = [
@@ -86,6 +86,7 @@ export async function runBusyboxApplets(
     mkdirSync(links);
     const busybox = busyboxPath();
     const list = spawnSync(busybox, ["--list"], { encoding: "utf8" });
+    if (list.status !== 0) throw new Error(`${busybox} --list failed`);
     for (const applet of list.stdout.split("\n").filter((name) => name !== "")) {
       symlinkSync(busybox, join(links, applet));
     }
@@ -143,17 +144,24 @@ function hostPass(
     const shell = kind === "busybox" ? [busyboxPath(), "sh"] : ["bash"];
     const [command, ...prefix] = shell;
     if (command === undefined) throw new Error("no host shell");
-    spawnSync(command, [...prefix, `./${applet}.tests`], {
+    const run = spawnSync(command, [...prefix, `./${applet}.tests`], {
       cwd: directory,
       env,
       input: "",
       stdio: ["pipe", "ignore", "ignore"],
       timeout: FILE_TIMEOUT_MS,
     });
+    // A failing case only shows in the TSV; a host that did not run, or a file
+    // cut off by the timeout, would silently lose cases.
+    if (run.error !== undefined || run.status === null) {
+      throw new Error(
+        `${kind} host: ${applet}.tests did not finish: ${run.error?.message ?? run.signal}`,
+      );
+    }
   }
 }
 
-function replayInput(out: string, recorded: string): Parameters<typeof runCase>[0] {
+function replayInput(out: string, recorded: string): CaseInput {
   const cwd = readFileSync(join(recorded, "cwd"), "utf8");
   const hashes = new Map<string, string>();
   for (const line of readFileSync(join(recorded, "hashes"), "utf8").split("\n")) {
