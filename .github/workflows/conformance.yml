@@ -46,7 +46,7 @@ jobs:
       - run: npm ci
       # Not as root: suite bodies write where a missing variable points, and
       # root-only behaviour would change which cases are eligible.
-      - run: useradd --create-home conformance && chown -R conformance: .
+      - run: useradd --create-home conformance && chown -R conformance:conformance .
       # The rewritten baseline is kept so a PR that raises the counts can commit it.
       - run: >-
           runuser -u conformance --
