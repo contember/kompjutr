@@ -5,32 +5,16 @@
 // check, and errors name the token Bash names. Clean room: built from Bash's
 // observable behaviour and manual, not its sources.
 
+import { isComputed } from "../../parse/braced.js";
+import { parseConstant, power, type Token, tokenize, wrap } from "./arithmetic-tokens.js";
+
 // Bash stops a variable chain at 1024 levels; each level here costs about 16
 // JavaScript frames, so the chain stops sooner, with Bash's message.
 const MAX_DEPTH = 128;
+// Parentheses, unary and `**` chains, assignments, and `?:` recurse too; one
+// count over them and variable levels keeps the evaluator off the stack limit.
+const MAX_NESTING = 160;
 const ASSIGNMENTS = new Set(["=", "*=", "/=", "%=", "+=", "-=", "<<=", ">>=", "&=", "^=", "|="]);
-const OPERATORS = [
-  "<<=",
-  ">>=",
-  "**",
-  "<<",
-  ">>",
-  "<=",
-  ">=",
-  "==",
-  "!=",
-  "&&",
-  "||",
-  "*=",
-  "/=",
-  "%=",
-  "+=",
-  "-=",
-  "&=",
-  "^=",
-  "|=",
-];
-
 export interface ArithmeticScope {
   /** A set variable's value, or undefined when it is unset. */
   value(name: string): string | undefined;
@@ -63,14 +47,9 @@ export class ArithmeticRefusal extends Error {
 }
 
 export function evaluateArithmetic(expression: string, scope: ArithmeticScope): bigint {
-  return new Evaluator(expression, scope, 0).run();
+  return new Evaluator(expression, scope, 0, { levels: 0 }).run();
 }
 
-type Token =
-  | { readonly kind: "number" | "name" | "operator"; readonly text: string; readonly start: number }
-  | { readonly kind: "end"; readonly text: ""; readonly start: number };
-
-const wrap = (value: bigint): bigint => BigInt.asIntN(64, value);
 const truth = (value: boolean): bigint => (value ? 1n : 0n);
 
 class Evaluator {
@@ -88,6 +67,8 @@ class Evaluator {
     expression: string,
     private readonly scope: ArithmeticScope,
     private readonly depth: number,
+    /** Shared with the evaluators of variable values. */
+    private readonly nesting: { levels: number },
   ) {
     this.expression = expression.replace(/^[ \t\n]+/, "");
     this.#tokens = tokenize(this.expression);
@@ -122,6 +103,20 @@ class Evaluator {
     return token.kind === "operator" && token.text === text;
   }
 
+  #nested(read: () => bigint): bigint {
+    if (this.nesting.levels >= MAX_NESTING) {
+      throw new ArithmeticRefusal(
+        `arithmetic nested deeper than ${MAX_NESTING} levels is not supported`,
+      );
+    }
+    this.nesting.levels++;
+    try {
+      return read();
+    } finally {
+      this.nesting.levels--;
+    }
+  }
+
   #fail(message: string, at = this.#errorAt): never {
     throw new ArithmeticError(
       `${this.expression}: ${message} (error token is "${this.expression.slice(at)}")`,
@@ -143,11 +138,13 @@ class Evaluator {
     if (target.kind === "name" && operator.kind === "operator" && ASSIGNMENTS.has(operator.text)) {
       this.#advance();
       this.#advance();
+      refuseComputedName(target.text);
+      // Bash reads the variable before it evaluates the right-hand side.
+      const current = operator.text === "=" ? 0n : this.#variable(target.text);
       const rightAt = this.#errorAt;
-      const right = this.#assignment();
+      const right = this.#nested(() => this.#assignment());
       let value = right;
       if (operator.text !== "=") {
-        const current = this.#variable(target.text);
         value = this.#binary(operator.text.slice(0, -1), current, right, rightAt);
       }
       if (this.#noeval === 0) this.scope.assign(target.text, String(value));
@@ -164,14 +161,15 @@ class Evaluator {
     const condition = this.#logicalOr();
     if (!this.#is("?")) return condition;
     this.#advance();
-    if (this.#is(":")) this.#fail("expression expected");
+    if (this.#is(":") || this.#current().kind === "end") this.#fail("expression expected");
     if (condition === 0n) this.#noeval++;
-    const chosen = this.#comma();
+    const chosen = this.#nested(() => this.#comma());
     if (condition === 0n) this.#noeval--;
     if (!this.#is(":")) this.#unexpected("`:' expected for conditional expression");
     this.#advance();
+    if (this.#current().kind === "end") this.#fail("expression expected");
     if (condition !== 0n) this.#noeval++;
-    const otherwise = this.#conditional();
+    const otherwise = this.#nested(() => this.#conditional());
     if (condition !== 0n) this.#noeval--;
     return condition !== 0n ? chosen : otherwise;
   }
@@ -261,11 +259,9 @@ class Evaluator {
     const base = this.#unary();
     if (!this.#is("**")) return base;
     this.#advance();
-    const exponent = this.#power();
-    if (exponent < 0n) {
-      if (this.#noeval > 0) return 0n;
-      this.#fail("exponent less than 0");
-    }
+    const exponent = this.#nested(() => this.#power());
+    // Unlike division by 0, Bash checks this even in a short-circuited operand.
+    if (exponent < 0n) this.#fail("exponent less than 0");
     return power(base, exponent);
   }
 
@@ -273,7 +269,7 @@ class Evaluator {
     const token = this.#current();
     if (token.kind === "operator" && ["!", "~", "-", "+"].includes(token.text)) {
       this.#advance();
-      const value = this.#unary();
+      const value = this.#nested(() => this.#unary());
       if (token.text === "!") return truth(value === 0n);
       if (token.text === "~") return wrap(~value);
       return token.text === "-" ? wrap(-value) : value;
@@ -290,13 +286,14 @@ class Evaluator {
         this.#fail("identifier expected after pre-increment or pre-decrement");
       }
       this.#advance();
+      refuseComputedName(target.text);
       const value = wrap(this.#variable(target.text) + (token.text === "++" ? 1n : -1n));
       if (this.#noeval === 0) this.scope.assign(target.text, String(value));
       return value;
     }
     if (token.kind === "operator" && token.text === "(") {
       this.#advance();
-      const value = this.#comma();
+      const value = this.#nested(() => this.#comma());
       if (!this.#is(")")) this.#unexpected("missing `)'");
       this.#advance();
       return value;
@@ -335,55 +332,25 @@ class Evaluator {
 
   /** A variable's value, itself evaluated as an expression; unset or empty is 0. */
   #variable(name: string): bigint {
+    refuseComputedName(name);
     if (this.#noeval > 0) return 0n;
     const value = this.scope.value(name);
     if (value === undefined && this.scope.nounset) {
       throw new ArithmeticError(`${name}: unbound variable`, true);
     }
-    if (value === undefined || value.trim() === "") return 0n;
-    if (/^\s*-?[1-9][0-9]{0,17}\s*$/.test(value)) return BigInt(value.trim());
-    return new Evaluator(value, this.scope, this.depth + 1).run();
+    // Bash's blanks here are space, tab, and newline only; a `\r` is an error.
+    if (value === undefined || /^[ \t\n]*$/.test(value)) return 0n;
+    const decimal = /^[ \t\n]*(-?[1-9][0-9]{0,17})[ \t\n]*$/.exec(value)?.[1];
+    if (decimal !== undefined) return BigInt(decimal);
+    return this.#nested(() => new Evaluator(value, this.scope, this.depth + 1, this.nesting).run());
   }
 
-  /** A constant: decimal, `0` octal, `0x` hex, or `BASE#digits` with bases 2 to 64. */
   #number(token: Token): bigint {
-    const text = token.text;
+    const value = parseConstant(token.text);
+    if (typeof value === "bigint") return value;
     // Bash names the expression only up to the bad constant, and the constant.
-    const fail = (message: string): never => {
-      const shown = this.expression.slice(0, token.start + text.length);
-      throw new ArithmeticError(`${shown}: ${message} (error token is "${text}")`);
-    };
-    let base = 10n;
-    let rest = text;
-    let foundBase = false;
-    if (rest.startsWith("0")) {
-      rest = rest.slice(1);
-      if (rest === "") return 0n;
-      if (rest.startsWith("x") || rest.startsWith("X")) {
-        base = 16n;
-        rest = rest.slice(1);
-      } else {
-        base = 8n;
-      }
-      foundBase = true;
-    }
-    let value = 0n;
-    for (let index = 0; index < rest.length; index++) {
-      const char = rest.charAt(index);
-      if (char === "#") {
-        if (foundBase) fail("invalid number");
-        if (value < 2n || value > 64n) fail("invalid arithmetic base");
-        base = value;
-        value = 0n;
-        foundBase = true;
-        if (!/^[A-Za-z0-9@_]$/.test(rest.charAt(index + 1))) fail("invalid integer constant");
-        continue;
-      }
-      const digit = digitValue(char, base);
-      if (digit >= base) fail("value too great for base");
-      value = wrap(value * base + digit);
-    }
-    return value;
+    const shown = this.expression.slice(0, token.start + token.text.length);
+    throw new ArithmeticError(`${shown}: ${value} (error token is "${token.text}")`);
   }
 }
 
@@ -416,66 +383,9 @@ const KNOWN = new Set([
   "--",
 ]);
 
-function digitValue(char: string, base: bigint): bigint {
-  const code = char.charCodeAt(0);
-  if (char >= "0" && char <= "9") return BigInt(code - 48);
-  if (char >= "a" && char <= "z") return BigInt(code - 97 + 10);
-  if (char >= "A" && char <= "Z") return BigInt(code - 65 + (base <= 36n ? 10 : 36));
-  if (char === "@") return 62n;
-  return 63n;
-}
-
-/** Square-and-multiply under the 64-bit wrap, so a huge exponent costs 64 steps. */
-function power(base: bigint, exponent: bigint): bigint {
-  let result = 1n;
-  let factor = base;
-  let remaining = exponent;
-  while (remaining > 0n) {
-    if ((remaining & 1n) === 1n) result = wrap(result * factor);
-    factor = wrap(factor * factor);
-    remaining >>= 1n;
+/** Bash computes these on every read; read as stored they would be silently 0. */
+function refuseComputedName(name: string): void {
+  if (isComputed(name)) {
+    throw new ArithmeticRefusal(`arithmetic on ${name} is not supported: bash computes it`);
   }
-  return result;
-}
-
-function tokenize(expression: string): Token[] {
-  const tokens: Token[] = [];
-  let index = 0;
-  while (index < expression.length) {
-    const char = expression.charAt(index);
-    if (char === " " || char === "\t" || char === "\n") {
-      index++;
-      continue;
-    }
-    const start = index;
-    if (/[0-9]/.test(char)) {
-      while (/[A-Za-z0-9#@_]/.test(expression.charAt(index))) index++;
-      tokens.push({ kind: "number", text: expression.slice(start, index), start });
-      continue;
-    }
-    if (/[A-Za-z_]/.test(char)) {
-      while (/[A-Za-z0-9_]/.test(expression.charAt(index))) index++;
-      tokens.push({ kind: "name", text: expression.slice(start, index), start });
-      continue;
-    }
-    const previous = tokens.at(-1);
-    const pair = expression.slice(index, index + 2);
-    if (pair === "++" || pair === "--") {
-      // After a name it is a postfix step; before one a prefix step; otherwise two signs.
-      const after = expression
-        .slice(index + 2)
-        .trimStart()
-        .charAt(0);
-      if (previous?.kind === "name" || /[A-Za-z_]/.test(after)) {
-        tokens.push({ kind: "operator", text: pair, start });
-        index += 2;
-        continue;
-      }
-    }
-    const operator = OPERATORS.find((candidate) => expression.startsWith(candidate, index));
-    const text = operator ?? char;
-    tokens.push({ kind: "operator", text, start });
-    index += text.length;
-  }
-  return tokens;
 }

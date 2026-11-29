@@ -139,6 +139,10 @@ const COMPUTED = new Set([
   "BASH_SUBSHELL",
 ]);
 
+export function isComputed(name: string): boolean {
+  return COMPUTED.has(name);
+}
+
 export function refuseComputed(name: string, start: number): void {
   if (!COMPUTED.has(name)) return;
   throw new ShellSyntaxError(

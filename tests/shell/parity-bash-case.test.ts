@@ -31,6 +31,10 @@ describe.skipIf(!REAL_BASH)("case matches Bash", () => {
     await compare("case /a/b in */b) echo slash;; esac; case .x in *x) echo dot;; esac");
     await compare("case ab in a?) echo q;; esac; case é in ?) echo one;; ??) echo two;; esac");
     await compare("case ~ in ~) echo tilde;; esac; case a.txt in *.txt) echo noglob;; esac");
+    await compare(
+      'case " a" in [[:space:]]*) echo sp;; esac; case a1 in ?[[:digit:]]) echo d;; esac',
+    );
+    await compare('x=a; case a in [$x]) echo m;; esac; case - in ["-"]) echo q;; esac');
     await compare("case $(echo hi) in hi) echo sub;; esac; case 2 in $((1+1))) echo arith;; esac");
   });
 
@@ -56,6 +60,7 @@ describe.skipIf(!REAL_BASH)("case matches Bash", () => {
   it("closes a pattern, not the substitution, inside `$( … )`", async () => {
     await compare("echo $(case x in x) echo y;; esac) $(case x in esac)after");
     await compare("echo $(for i in case; do echo $i; done)");
+    await compare(`echo $( ( case b in b) echo q;; esac ) ) "$( (case b in (b) echo r;; esac) )"`);
   });
 
   it("treats its reserved words as ordinary words elsewhere", async () => {

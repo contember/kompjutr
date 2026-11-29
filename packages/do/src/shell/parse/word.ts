@@ -132,9 +132,11 @@ export function readWord(source: string, start: number, nest: Nest, stops = ""):
       continue;
     }
     if (char === "[") {
-      const close = findClassEnd(source, index);
-      if (close !== -1) {
-        push({ kind: "Glob", value: source.slice(index, close + 1) }, close + 1);
+      const found = classAt(source, index, stops);
+      if (found !== null) {
+        // Bash forms a class after expansion: with one inside, only `[` is marked.
+        const end = found.whole ? found.close + 1 : index + 1;
+        push({ kind: "Glob", value: source.slice(index, end) }, end);
         continue;
       }
     }
@@ -333,8 +335,11 @@ export function readDollar(
 const SCANNERS: Scanners = {
   word: readWord,
   operand: (source, start, nest) => readQuoted(source, start, nest, "operand"),
-  arithmetic: (source, start, nest, colon) =>
-    readArithmetic(source, start, nest, colon ? ":}" : "}"),
+  arithmetic: (source, start, nest, colon) => {
+    const scan = readArithmetic(source, start, nest, colon ? ":}" : "}");
+    if (scan !== null) return scan;
+    throw new ShellSyntaxError("parameter expansion", "unterminated parameter expansion", start);
+  },
 };
 
 /**
@@ -347,56 +352,74 @@ function readArithmeticOrSubstitution(
   quoted: boolean,
   nest: Nest,
 ): { readonly part: WordPart; readonly end: number } {
-  const inner = nest.enter(start);
-  let arithmeticError: unknown = null;
-  try {
+  return nest.once(source, start, quoted, () => {
+    const inner = nest.enter(start);
     const scan = readArithmetic(source, start + 3, inner, "))");
-    if (source.startsWith("))", scan.end)) {
+    if (scan !== null && source.startsWith("))", scan.end)) {
       return {
         part: { kind: "Arithmetic", parts: scan.parts, quoted, offset: start },
         end: scan.end + 2,
       };
     }
-  } catch (error) {
-    if (!(error instanceof ShellSyntaxError)) throw error;
-    arithmeticError = error;
-  }
-  try {
-    const { body, end } = inner.substitution(source, start + 2);
-    return { part: { kind: "CommandSubstitution", body, quoted, offset: start }, end };
-  } catch (error) {
-    throw arithmeticError ?? error;
-  }
+    try {
+      const { body, end } = inner.substitution(source, start + 2);
+      return { part: { kind: "CommandSubstitution", body, quoted, offset: start }, end };
+    } catch (error) {
+      if (scan !== null || !(error instanceof ShellSyntaxError)) throw error;
+      throw new ShellSyntaxError(
+        "arithmetic expansion",
+        "unterminated arithmetic expansion",
+        start,
+      );
+    }
+  });
 }
 
 /**
  * Arithmetic text from `start`, read as Bash reads `$(( … ))`: as if double
  * quoted, with `"` removed and `'` kept as text. It ends, not consumed, at a
  * `)` that no `(` opened (`))` ends `$(( … ))`), or at a character of `ends`
- * outside parentheses; a `:` there closes a `?` before it ends the text.
+ * outside parentheses and quotes; a `:` there closes a `?` before it ends the
+ * text. Null when nothing ends it.
  */
-function readArithmetic(source: string, start: number, nest: Nest, ends: string): WordScan {
+function readArithmetic(source: string, start: number, nest: Nest, ends: string): WordScan | null {
   const parts: WordPart[] = [];
   let value = "";
   let depth = 0;
   let ternaries = 0;
+  let quote: "'" | '"' | null = null;
   const flush = (): void => {
     if (value !== "") parts.push({ kind: "DoubleQuoted", value });
     value = "";
   };
   for (let index = start; index < source.length; ) {
     const char = source.charAt(index);
-    if (depth === 0 && (char === ")" ? ends === "))" : ends.includes(char))) {
-      if (char !== ":" || ternaries === 0) {
-        flush();
-        return { parts, end: index };
-      }
-      ternaries--;
-    } else if (depth === 0 && char === "?") {
-      ternaries++;
+    if (quote === "'") {
+      // Bash keeps a single-quoted span as text, which the evaluator then rejects.
+      if (char === "'") quote = null;
+      value += char;
+      index++;
+      continue;
     }
-    if (char === "(") depth++;
-    if (char === ")" && depth > 0) depth--;
+    if (quote === null) {
+      if (depth === 0 && (char === ")" ? ends === "))" : ends.includes(char))) {
+        if (char !== ":" || ternaries === 0) {
+          flush();
+          return { parts, end: index };
+        }
+        ternaries--;
+      } else if (depth === 0 && char === "?") {
+        ternaries++;
+      }
+      if (char === "(") depth++;
+      if (char === ")" && depth > 0) depth--;
+      if (char === "'") {
+        quote = "'";
+        value += char;
+        index++;
+        continue;
+      }
+    }
     if (char === "\\") {
       const escaped = source.charAt(index + 1);
       if (escaped === "\n") {
@@ -410,6 +433,7 @@ function readArithmetic(source: string, start: number, nest: Nest, ends: string)
       }
     }
     if (char === '"') {
+      quote = quote === null ? '"' : null;
       index++;
       continue;
     }
@@ -428,24 +452,46 @@ function readArithmetic(source: string, start: number, nest: Nest, ends: string)
     value += char;
     index++;
   }
-  throw new ShellSyntaxError(
-    "arithmetic expansion",
-    ends === "))" ? "unterminated arithmetic expansion" : "unterminated parameter expansion",
-    start,
-  );
+  return null;
 }
 
-/** The end of a `[...]` class, or -1 when it never closes. */
-function findClassEnd(source: string, open: number): number {
+/**
+ * Where the `[...]` class opened at `open` closes, or null when it does not
+ * close within the word. `whole` is false when the class holds an expansion,
+ * a quote, or an escape. A class skips `[:name:]`, `[=c=]`, and `[.c.]`, and
+ * never spans a path separator, nor in a plain word a blank or an operator;
+ * inside `${…}` it stops only at a character of `stops`.
+ */
+function classAt(
+  source: string,
+  open: number,
+  stops: string,
+): { readonly close: number; readonly whole: boolean } | null {
   let index = open + 1;
   if (source.charAt(index) === "!" || source.charAt(index) === "^") index++;
   if (source.charAt(index) === "]") index++; // A leading `]` is a literal member.
+  let whole = true;
+  const ends = (at: number): boolean => {
+    const char = source.charAt(at);
+    if (stops !== "") return stops.includes(char);
+    return char === "/" || WORD_END.has(char) || readOperator(source, at) !== null;
+  };
   while (index < source.length) {
     const char = source.charAt(index);
-    if (char === "]") return index;
-    // A class never spans a path separator or a word boundary.
-    if (char === "/" || WORD_END.has(char)) return -1;
+    if (char === "]") return { close: index, whole };
+    if (ends(index)) return null;
+    const kind = source.charAt(index + 1);
+    if (char === "[" && kind !== "" && ":=.".includes(kind)) {
+      const close = source.indexOf(`${kind}]`, index + 2);
+      let at = index + 2;
+      while (at < close && !ends(at)) at++;
+      if (close !== -1 && at === close) {
+        index = close + 2;
+        continue;
+      }
+    }
+    if ("$`'\"\\".includes(char)) whole = false;
     index++;
   }
-  return -1;
+  return null;
 }

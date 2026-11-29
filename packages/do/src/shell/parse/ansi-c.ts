@@ -69,10 +69,12 @@ function decodeEscape(source: string, at: number): { text: string; end: number }
   }
   if (letter === "c") {
     let target = source.charAt(at + 2);
+    // Bash keeps a `\c` with nothing before the closing quote as text.
+    if (target === "'" || target === "") return { text: "\\c", end: at + 2 };
     let end = at + 3;
     // Bash reads `\c\\` as control-backslash, consuming both backslashes.
     if (target === "\\" && source.charAt(at + 3) === "\\") end++;
-    if (target === "" || target.charCodeAt(0) > 0x7f) {
+    if (target.charCodeAt(0) > 0x7f) {
       throw refused("a `\\c` escape needs an ASCII character", at);
     }
     target =

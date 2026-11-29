@@ -30,6 +30,17 @@ export interface Nest {
   substitution(source: string, start: number): { readonly body: Script; readonly end: number };
   /** Parses the unescaped text of a backquoted command. */
   backquoted(text: string): Script;
+  /**
+   * Reads the `$((` at `start` of `source` once: a failed arithmetic reading
+   * falls back to a substitution, which reads the nested text again, so
+   * without this the cost doubles with each level. An error is remembered too.
+   */
+  once(source: string, start: number, quoted: boolean, read: () => PartScan): PartScan;
+}
+
+export interface PartScan {
+  readonly part: WordPart;
+  readonly end: number;
 }
 
 export function tooDeep(offset: number): ShellSyntaxError {

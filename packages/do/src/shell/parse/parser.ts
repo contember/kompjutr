@@ -22,7 +22,7 @@ import {
 } from "./ast.js";
 import { TokenCursor } from "./cursor.js";
 import { tokenize, tokenizeSubstitution } from "./lexer.js";
-import { checkNesting, NESTING_MAX, type Nest, tooDeep } from "./nesting.js";
+import { checkNesting, NESTING_MAX, type Nest, type PartScan, tooDeep } from "./nesting.js";
 import { parseRedirection, parseSimpleCommand } from "./simple.js";
 
 export function parse(source: string): Script {
@@ -31,20 +31,42 @@ export function parse(source: string): Script {
   return script;
 }
 
-function parseList(source: string, depth: number): Script {
-  return new Parser(new TokenCursor(tokenize(source, nestAt(depth)), source), depth).script();
+function parseList(source: string, depth: number, memo: Memo = new Map()): Script {
+  return new Parser(new TokenCursor(tokenize(source, nestAt(depth, memo)), source), depth).script();
 }
 
+/** Remembered `$((` readings: by source text, then by position, quoting, and depth. */
+type Memo = Map<string, Map<string, { readonly scan: PartScan } | { readonly error: unknown }>>;
+
 /** Substitutions are parsed as their words are read, one level deeper each. */
-function nestAt(depth: number): Nest {
+function nestAt(depth: number, memo: Memo): Nest {
   return {
     depth,
     enter: (offset) => {
       if (depth >= NESTING_MAX) throw tooDeep(offset);
-      return nestAt(depth + 1);
+      return nestAt(depth + 1, memo);
+    },
+    once: (source, start, quoted, read) => {
+      let readings = memo.get(source);
+      if (readings === undefined) {
+        readings = new Map();
+        memo.set(source, readings);
+      }
+      const key = `${start}:${quoted}:${depth}`;
+      let remembered = readings.get(key);
+      if (remembered === undefined) {
+        try {
+          remembered = { scan: read() };
+        } catch (error) {
+          remembered = { error };
+        }
+        readings.set(key, remembered);
+      }
+      if ("error" in remembered) throw remembered.error;
+      return remembered.scan;
     },
     substitution: (source, start) => {
-      const { tokens, end } = tokenizeSubstitution(source, start, nestAt(depth));
+      const { tokens, end } = tokenizeSubstitution(source, start, nestAt(depth, memo));
       const first = tokens[0];
       if (first?.type === "op" && first.value === "<") {
         // Bash reads the file for `$(< file)`; a bare redirection here would print nothing.
@@ -56,7 +78,7 @@ function nestAt(depth: number): Nest {
       }
       return { body: new Parser(new TokenCursor(tokens, source), depth).script(), end };
     },
-    backquoted: (text) => parseList(text, depth),
+    backquoted: (text) => parseList(text, depth, memo),
   };
 }
 

@@ -219,10 +219,9 @@ async function rewrite(
 export function patternText(segments: readonly Segment[]): string {
   let pattern = "";
   for (const segment of segments) {
-    pattern +=
-      segment.mode === "glob" || segment.mode === "split"
-        ? segment.value
-        : escapeGlob(segment.value);
+    if (segment.mode === "glob" || segment.mode === "split") pattern += segment.value;
+    // Unquoted text keeps a `]`, which may close a class a `[` opened.
+    else pattern += escapeGlob(segment.value, segment.mode === "quoted");
   }
   return pattern;
 }

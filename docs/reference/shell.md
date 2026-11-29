@@ -144,7 +144,8 @@ substitution, field splitting, and pathname expansion.
   assignment operators, `++`/`--`, `,`, `?:`, `0`/`0x`/`BASE#` constants, and
   variables whose values are themselves expressions. An error reports Bash's
   diagnostic and ends the shell with status 1 (only the subshell or pipeline
-  stage it ran in). `$((` whose parentheses do not close as `))` is a command
+  stage it ran in). Variables Bash computes on every read are refused here
+  too, and so is nesting deeper than 160 levels. `$((` whose parentheses do not close as `))` is a command
   substitution of a subshell, as in Bash.
 - **ANSI-C quoting.** `$'…'` decodes `\a \b \e \E \f \n \r \t \v \\ \' \" \?`,
   octal, `\x`, `\u`, `\U`, and `\c` escapes up to `\x7f`; the text ends at a

@@ -38,9 +38,11 @@ ADR-0018's bounded execution:
   integer arithmetic; the `${…}` pattern operators (`#`, `##`, `%`, `%%`, `/`,
   `//`, `/#`, `/%`), substrings (`${NAME:offset:length}`), and case changes
   (`^`, `^^`, `,`, `,,`); and `$'…'`. Their cost is bounded by the expression
-  and the value: a pattern operator runs one regex search per match, and a
-  variable that names itself in arithmetic stops after 128 levels with Bash's
-  recursion error. Arrays stay out, so `name[…]` in arithmetic is refused
+  and the value: a pattern operator runs one regex search per match (only the
+  shortest suffix tries each start), a variable that names itself in
+  arithmetic stops after 128 levels with Bash's recursion error, and
+  arithmetic nested deeper than 160 levels is refused, which keeps the
+  evaluator off the JavaScript stack limit. Arrays stay out, so `name[…]` in arithmetic is refused
   rather than read as 0. So are escapes above `\x7f` in `$'…'`: Bash writes a
   raw byte, which a JavaScript string cannot hold, or decodes by a locale the
   parser cannot see.

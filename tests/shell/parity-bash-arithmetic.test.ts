@@ -62,6 +62,37 @@ describe.skipIf(!REAL_BASH)("arithmetic expansion matches Bash", () => {
     await compare("x=x; echo $((x)); echo after", ENV);
   });
 
+  it("reads a compound assignment's variable before its right-hand side", async () => {
+    await compare("x=1; echo $((x += x += 2)) $x", ENV);
+    await compare("x=1; echo $((x += x++)) $x; x=2; echo $((x *= x--)) $x", ENV);
+  });
+
+  it("checks a negative exponent even in a short-circuited operand", async () => {
+    await compare("echo $((0 && 2**-1)); echo after");
+    await compare("echo $((1 || 2**-1)); echo after");
+  });
+
+  it("takes only space, tab, and newline as blanks in a value", async () => {
+    await compare('x=" 5 "; echo $((x)); x="  "; echo $((x))', ENV);
+    await compare('x=$(printf "5\r"); echo $((x)); echo after', ENV);
+    await compare('x=$(printf "\r"); echo $((x)); echo after', ENV);
+  });
+
+  it("reports an empty conditional branch as Bash does", async () => {
+    await compare("echo $(( 1 ? )); echo after");
+    await compare("echo $(( 1 ? 3 : )); echo after");
+  });
+
+  it("keeps a quoted parenthesis inside the expression", async () => {
+    await compare(`echo $((")")); echo after`);
+    await compare("echo $((')')); echo after");
+  });
+
+  it("evaluates deep nesting within the bound", async () => {
+    await compare(`echo $(( ${"(".repeat(150)}1${")".repeat(150)} ))`);
+    await compare(`echo ${"$(( 1 + ".repeat(60)}0${" ))".repeat(60)}`);
+  });
+
   it("ends only a subshell or a pipeline stage", async () => {
     await compare("( echo $((1/0)) ); echo st=$?; echo $((1/0)) | cat; echo st=$?");
   });
@@ -72,10 +103,34 @@ describe.skipIf(!REAL_BASH)("arithmetic expansion matches Bash", () => {
 });
 
 describe("arithmetic refusals", () => {
-  it("refuses an array subscript instead of reading it as 0", async () => {
+  async function refused(source: string, message: string): Promise<void> {
     const shell = createShell({ fs: createFilesystem(new TestDatabase()), cwd: "/" });
-    const run = await shell.run("echo $(( a[1] ))");
+    const run = await shell.run(source);
     expect(run.exitCode).toBe(2);
-    expect(run.stderr).toContain("array subscript in a[…] is not supported");
+    expect(run.stderr).toContain(message);
+  }
+
+  it("refuses an array subscript instead of reading it as 0", async () => {
+    await refused("echo $(( a[1] ))", "array subscript in a[…] is not supported");
+  });
+
+  it("refuses the variables Bash computes, directly or through a value", async () => {
+    await refused("echo $((LINENO))", "arithmetic on LINENO is not supported");
+    await refused("x=RANDOM; echo $((x % 6))", "arithmetic on RANDOM is not supported");
+    await refused(`x=abc; echo \${x:PPID}`, "arithmetic on PPID is not supported");
+  });
+
+  it("refuses nesting past the bound instead of overflowing the stack", async () => {
+    const deep = `echo $(( ${"(".repeat(400)}1${")".repeat(400)} ))`;
+    await refused(deep, "arithmetic nested deeper than 160 levels is not supported");
+    await refused(`echo $(( ${"- ".repeat(20_000)}1 ))`, "nested deeper than 160 levels");
+  });
+
+  it("reads nested `$((` once, so a failed reading does not double per level", async () => {
+    await refused(`echo ${"$((".repeat(40)}`, "unterminated arithmetic expansion");
+    await refused(
+      `echo ${"$(( 1 + ".repeat(70)}0${" ))".repeat(70)}`,
+      "nested deeper than 64 levels",
+    );
   });
 });

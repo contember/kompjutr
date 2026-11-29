@@ -80,8 +80,9 @@ function scan(
   const tokens: Token[] = [];
   const pending: PendingHereDocument[] = [];
   let parentheses = 0;
-  // Open `case` commands: inside one, a `)` closes a pattern, not the substitution.
-  let cases = 0;
+  // The parenthesis depth each open `case` started at: at that depth a `)`
+  // closes a pattern, not a subshell or the substitution.
+  const cases: number[] = [];
   let index = start;
 
   while (index < source.length) {
@@ -113,14 +114,18 @@ function scan(
     }
 
     for (const { prefix, construct } of REJECTED) {
-      if (source.startsWith(prefix, index)) reject(construct, index);
+      if (!source.startsWith(prefix, index)) continue;
+      // `[[` is the keyword only as a whole word; `[[:space:]]*` is a pattern.
+      const after = index + prefix.length;
+      if (prefix === "[[" && !endsWord(source, after)) continue;
+      reject(construct, index);
     }
 
     const operator = readOperator(source, index);
     if (operator !== null) {
       if (operator.value === "&") reject("background execution", index);
       if (operator.value === "(") parentheses++;
-      if (operator.value === ")" && !(cases > 0 && parentheses === 0)) {
+      if (operator.value === ")" && cases[cases.length - 1] !== parentheses) {
         if (substitution && parentheses === 0) {
           const unterminated = pending[0];
           if (unterminated !== undefined) {
@@ -161,8 +166,8 @@ function scan(
       throw new ShellSyntaxError("word", "empty word", index);
     }
     const keyword = reservedWord(word.parts, tokens[tokens.length - 1]);
-    if (keyword === "case") cases++;
-    if (keyword === "esac" && cases > 0) cases--;
+    if (keyword === "case") cases.push(parentheses);
+    if (keyword === "esac") cases.pop();
     tokens.push({
       type: "word",
       word: { kind: "Word", parts: word.parts },
@@ -182,6 +187,15 @@ function scan(
   const unterminated = pending[0];
   if (unterminated !== undefined) throw unterminatedHereDocument(unterminated);
   return { tokens, end: index };
+}
+
+function endsWord(source: string, at: number): boolean {
+  return (
+    at >= source.length ||
+    BLANK.has(source.charAt(at)) ||
+    source.charAt(at) === "\n" ||
+    readOperator(source, at) !== null
+  );
 }
 
 /** Words after which the next word is in command position. */

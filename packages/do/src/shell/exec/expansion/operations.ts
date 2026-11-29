@@ -97,7 +97,7 @@ export function trim(units: Units, pattern: string, operator: TrimOperator): str
     return units.decode(match === null ? text : text.slice(match[0].length));
   }
   if (operator === "%%") {
-    const match = compile(pattern, false, "", "$").exec(text);
+    const match = compile(pattern, false, startOnly(pattern), "$").exec(text);
     return units.decode(match === null ? text : text.slice(0, match.index));
   }
   // The shortest suffix starts at the last unit where the pattern matches to the end.
@@ -132,21 +132,19 @@ export function replace(
   };
   if (pattern === "" && (operator === "/" || operator === "//")) return units.decode(text);
   if (operator === "/#" || operator === "/%") {
-    const match = compile(
-      pattern,
-      false,
-      operator === "/#" ? "^" : "",
-      operator === "/%" ? "$" : "",
-    ).exec(text);
+    const anchor = operator === "/#" ? "^" : startOnly(pattern);
+    const match = compile(pattern, false, anchor, operator === "/%" ? "$" : "").exec(text);
     if (match === null) return units.decode(text);
     const end = match.index + match[0].length;
     return units.decode(text.slice(0, match.index) + render(match[0]) + text.slice(end));
   }
-  const search = compile(pattern, false, "", "", "g");
+  const leadingStar = pattern.startsWith("*");
+  const search = compile(pattern, false, "", "", leadingStar ? "y" : "g");
   if (text === "") return units.decode(search.test("") ? render("") : "");
   let out = "";
   let position = 0;
   while (position < text.length) {
+    // A pattern led by `*` that matches anywhere matches from here: try only here.
     search.lastIndex = position;
     const match = search.exec(text);
     if (match === null || match.index >= text.length) break;
@@ -160,6 +158,14 @@ export function replace(
     if (operator === "/") break;
   }
   return units.decode(out + text.slice(position));
+}
+
+/**
+ * A pattern led by `*` that matches a suffix anywhere also matches from the
+ * start, so an unanchored search, which retries every start, is not needed.
+ */
+function startOnly(pattern: string): string {
+  return pattern.startsWith("*") ? "^" : "";
 }
 
 function nextBound(units: Units, offset: number): number {
@@ -215,6 +221,8 @@ export function changeCase(
 /** C's `toupper`: ASCII only outside a UTF-8 locale, and one character to one. */
 function convertCase(character: string, upper: boolean, utf8: boolean): string {
   if (!utf8 && character.charCodeAt(0) > 0x7f) return character;
-  const converted = upper ? character.toUpperCase() : character.toLowerCase();
-  return Array.from(converted).length === 1 ? converted : character;
+  const [first, ...rest] = Array.from(upper ? character.toUpperCase() : character.toLowerCase());
+  // `İ` lowers to `i` plus a combining dot, which `towlower` drops; `ß` stays.
+  if (first === undefined || !rest.every((mark) => /^\p{M}$/u.test(mark))) return character;
+  return first;
 }
