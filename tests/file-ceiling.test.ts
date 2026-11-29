@@ -41,7 +41,7 @@ const GRANDFATHERED_SYMBOLS: ReadonlySet<string> = new Set([
   // One flag-by-flag option surface each, compared byte-for-byte against the
   // real binaries in tests/shell/parity-{grep,rg}.test.ts.
   "do/shell/commands/search/rg.ts::rg",
-  "do/shell/commands/search/grep.ts::grep",
+  "do/shell/commands/search/grep.ts::grepAs",
 ]);
 
 type FunctionLike =
