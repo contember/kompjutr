@@ -1,12 +1,15 @@
 // Tokens to a Script: statements joined by `&&`, `||`, `;`, or a newline, each
 // a pipeline whose stages are simple commands or the admitted compound
-// commands — `( … )`, `{ …; }`, `if`, and `for … in` (ADR-0027).
+// commands — `( … )`, `{ …; }`, `if`, `for … in`, and `case` (ADR-0027).
 //
 // Reserved words are recognized only where Bash recognizes them: as the first
-// word of a command, and `in` after `for NAME`. Everywhere else they are
-// ordinary words, so `echo done }` prints both.
+// word of a command, `in` after `for NAME` or `case WORD`, and `esac` where a
+// pattern may start. Everywhere else they are ordinary words, so
+// `echo done }` prints both.
 
 import {
+  type CaseItem,
+  type CaseTerminator,
   type Command,
   type CompoundCommand,
   type IfClause,
@@ -19,7 +22,7 @@ import {
 } from "./ast.js";
 import { TokenCursor } from "./cursor.js";
 import { tokenize, tokenizeSubstitution } from "./lexer.js";
-import { checkNesting, NESTING_MAX, type Nest, tooDeep } from "./nesting.js";
+import { checkNesting, NESTING_MAX, type Nest, type PartScan, tooDeep } from "./nesting.js";
 import { parseRedirection, parseSimpleCommand } from "./simple.js";
 
 export function parse(source: string): Script {
@@ -28,20 +31,42 @@ export function parse(source: string): Script {
   return script;
 }
 
-function parseList(source: string, depth: number): Script {
-  return new Parser(new TokenCursor(tokenize(source, nestAt(depth)), source), depth).script();
+function parseList(source: string, depth: number, memo: Memo = new Map()): Script {
+  return new Parser(new TokenCursor(tokenize(source, nestAt(depth, memo)), source), depth).script();
 }
 
+/** Remembered `$((` readings: by source text, then by position, quoting, and depth. */
+type Memo = Map<string, Map<string, { readonly scan: PartScan } | { readonly error: unknown }>>;
+
 /** Substitutions are parsed as their words are read, one level deeper each. */
-function nestAt(depth: number): Nest {
+function nestAt(depth: number, memo: Memo): Nest {
   return {
     depth,
     enter: (offset) => {
       if (depth >= NESTING_MAX) throw tooDeep(offset);
-      return nestAt(depth + 1);
+      return nestAt(depth + 1, memo);
+    },
+    once: (source, start, quoted, read) => {
+      let readings = memo.get(source);
+      if (readings === undefined) {
+        readings = new Map();
+        memo.set(source, readings);
+      }
+      const key = `${start}:${quoted}:${depth}`;
+      let remembered = readings.get(key);
+      if (remembered === undefined) {
+        try {
+          remembered = { scan: read() };
+        } catch (error) {
+          remembered = { error };
+        }
+        readings.set(key, remembered);
+      }
+      if ("error" in remembered) throw remembered.error;
+      return remembered.scan;
     },
     substitution: (source, start) => {
-      const { tokens, end } = tokenizeSubstitution(source, start, nestAt(depth));
+      const { tokens, end } = tokenizeSubstitution(source, start, nestAt(depth, memo));
       const first = tokens[0];
       if (first?.type === "op" && first.value === "<") {
         // Bash reads the file for `$(< file)`; a bare redirection here would print nothing.
@@ -53,7 +78,7 @@ function nestAt(depth: number): Nest {
       }
       return { body: new Parser(new TokenCursor(tokens, source), depth).script(), end };
     },
-    backquoted: (text) => parseList(text, depth),
+    backquoted: (text) => parseList(text, depth, memo),
   };
 }
 
@@ -61,7 +86,9 @@ function nestAt(depth: number): Nest {
 const CLOSERS = new Set(["then", "elif", "else", "fi", "do", "done", "}", "esac"]);
 
 /** Bash keywords whose commands have no bounded execution here (ADR-0027). */
-const REFUSED = new Set(["while", "until", "case", "select", "function", "time", "coproc"]);
+const REFUSED = new Set(["while", "until", "select", "function", "time", "coproc"]);
+
+const CASE_TERMINATORS: ReadonlySet<string> = new Set([";;", ";&", ";;&"]);
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -103,7 +130,8 @@ class Parser {
   }
 
   #atListEnd(): boolean {
-    if (this.cursor.peekOperator() === ")") return true;
+    const operator = this.cursor.peekOperator();
+    if (operator === ")" || (operator !== null && CASE_TERMINATORS.has(operator))) return true;
     const keyword = this.cursor.peekKeyword();
     return keyword !== null && CLOSERS.has(keyword);
   }
@@ -181,6 +209,7 @@ class Parser {
     }
     if (keyword === "if") return this.#if(line);
     if (keyword === "for") return this.#for(line, start);
+    if (keyword === "case") return this.#case(line);
     if (keyword !== null && CLOSERS.has(keyword)) throw this.cursor.unexpected();
     if (keyword !== null && REFUSED.has(keyword)) {
       throw new ShellSyntaxError(`\`${keyword}\``, `\`${keyword}\` is not supported`, start);
@@ -247,6 +276,46 @@ class Parser {
     const body = this.#body();
     this.#expectKeyword("done");
     return { kind: "For", name, words, body, ...this.#trailing(line) };
+  }
+
+  #case(line: number): CompoundCommand {
+    this.cursor.advance();
+    const subject = this.cursor.peek();
+    if (subject?.type !== "word") throw this.cursor.unexpected();
+    this.cursor.advance();
+    this.cursor.skipNewlines();
+    this.#expectKeyword("in");
+    this.cursor.skipNewlines();
+    const items: CaseItem[] = [];
+    while (this.cursor.peekKeyword() !== "esac") {
+      if (this.cursor.peekOperator() === "(") this.cursor.advance();
+      const patterns: Word[] = [this.#pattern()];
+      while (this.cursor.peekOperator() === "|") {
+        this.cursor.advance();
+        patterns.push(this.#pattern());
+      }
+      this.#expectOperator(")");
+      const body = this.#list();
+      const operator = this.cursor.peekOperator();
+      let terminator: CaseTerminator = ";;";
+      if (operator === ";;" || operator === ";&" || operator === ";;&") {
+        terminator = operator;
+        this.cursor.advance();
+      } else if (this.cursor.peekKeyword() !== "esac") {
+        throw this.#missing("`esac`");
+      }
+      items.push({ patterns, body, terminator });
+      this.cursor.skipNewlines();
+    }
+    this.cursor.advance();
+    return { kind: "Case", word: subject.word, items, ...this.#trailing(line) };
+  }
+
+  #pattern(): Word {
+    const token = this.cursor.peek();
+    if (token?.type !== "word") throw this.cursor.unexpected();
+    this.cursor.advance();
+    return token.word;
   }
 
   /** Redirections after a compound command; a further word is a syntax error. */

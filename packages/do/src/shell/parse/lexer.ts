@@ -3,7 +3,7 @@
 // not a pipeline, and getting that wrong silently truncates the pattern.
 //
 // This is also where an unsupported construct is caught. It is caught here
-// rather than in the parser because the giveaway is lexical — `$((`, `<(`,
+// rather than in the parser because the giveaway is lexical — `((`, `<(`,
 // `[[` — and a lexer that swallowed them would hand the parser a word that
 // looks ordinary.
 //
@@ -16,14 +16,14 @@
 // Indexing goes through `charAt`, which returns "" past the end, so the
 // scanners need no bounds cast and no non-null assertion.
 
-import { ShellSyntaxError, type Word } from "./ast.js";
+import { isExpansion, ShellSyntaxError, type Word, type WordPart } from "./ast.js";
 import {
   type PendingHereDocument,
   readHereDocumentBodies,
   unterminatedHereDocument,
 } from "./here-document.js";
 import type { Nest } from "./nesting.js";
-import { type Operator, readOperator } from "./operators.js";
+import { type Operator, REDIRECTION_OPERATORS, readOperator } from "./operators.js";
 import { readWord } from "./word.js";
 
 export type { Operator } from "./operators.js";
@@ -46,7 +46,6 @@ const BLANK = new Set([" ", "\t", "\r"]);
  * being handed a column number.
  */
 const REJECTED: ReadonlyArray<{ prefix: string; construct: string }> = [
-  { prefix: "$((", construct: "arithmetic expansion" },
   { prefix: "((", construct: "arithmetic command" },
   { prefix: "<(", construct: "process substitution" },
   { prefix: ">(", construct: "process substitution" },
@@ -81,6 +80,9 @@ function scan(
   const tokens: Token[] = [];
   const pending: PendingHereDocument[] = [];
   let parentheses = 0;
+  // The parenthesis depth each open `case` started at: at that depth a `)`
+  // closes a pattern, not a subshell or the substitution.
+  const cases: number[] = [];
   let index = start;
 
   while (index < source.length) {
@@ -112,14 +114,18 @@ function scan(
     }
 
     for (const { prefix, construct } of REJECTED) {
-      if (source.startsWith(prefix, index)) reject(construct, index);
+      if (!source.startsWith(prefix, index)) continue;
+      // `[[` is the keyword only as a whole word; `[[:space:]]*` is a pattern.
+      const after = index + prefix.length;
+      if (prefix === "[[" && !endsWord(source, after)) continue;
+      reject(construct, index);
     }
 
     const operator = readOperator(source, index);
     if (operator !== null) {
       if (operator.value === "&") reject("background execution", index);
       if (operator.value === "(") parentheses++;
-      if (operator.value === ")") {
+      if (operator.value === ")" && cases[cases.length - 1] !== parentheses) {
         if (substitution && parentheses === 0) {
           const unterminated = pending[0];
           if (unterminated !== undefined) {
@@ -159,6 +165,9 @@ function scan(
     if (word.parts.length === 0) {
       throw new ShellSyntaxError("word", "empty word", index);
     }
+    const keyword = reservedWord(word.parts, tokens[tokens.length - 1]);
+    if (keyword === "case") cases.push(parentheses);
+    if (keyword === "esac") cases.pop();
     tokens.push({
       type: "word",
       word: { kind: "Word", parts: word.parts },
@@ -178,6 +187,42 @@ function scan(
   const unterminated = pending[0];
   if (unterminated !== undefined) throw unterminatedHereDocument(unterminated);
   return { tokens, end: index };
+}
+
+function endsWord(source: string, start: number): boolean {
+  // A line continuation joins the lines, so the word goes on after it.
+  let at = start;
+  while (source.startsWith("\\\n", at)) at += 2;
+  return (
+    at >= source.length ||
+    BLANK.has(source.charAt(at)) ||
+    source.charAt(at) === "\n" ||
+    readOperator(source, at) !== null
+  );
+}
+
+/** Words after which the next word is in command position. */
+const COMMAND_STARTERS = new Set(["then", "do", "else", "elif", "{", "!", "if", "while", "until"]);
+
+/**
+ * `case` in command position or `esac` where an item ends, as an unquoted
+ * literal, for the substitution scanner's `case` count; null otherwise.
+ * `in` precedes `esac` in an empty `case`.
+ */
+function reservedWord(parts: readonly WordPart[], previous: Token | undefined): string | null {
+  const [only, ...rest] = parts;
+  if (only?.kind !== "Literal" || rest.length > 0) return null;
+  if (only.value !== "case" && only.value !== "esac") return null;
+  // After a redirection operator the word is its target, never a keyword.
+  if (previous?.type === "op" && REDIRECTION_OPERATORS.has(previous.value)) return null;
+  if (previous === undefined || previous.type === "newline" || previous.type === "op") {
+    return only.value;
+  }
+  if (previous.type !== "word") return null;
+  const [word, ...more] = previous.word.parts;
+  if (more.length > 0 || word?.kind !== "Literal") return null;
+  const starts = COMMAND_STARTERS.has(word.value) || (only.value === "esac" && word.value === "in");
+  return starts ? only.value : null;
 }
 
 /**
@@ -202,12 +247,7 @@ function readHereDocumentDelimiter(
   let delimiter = "";
   let quoted = false;
   for (const part of word.parts) {
-    if (
-      part.kind === "Parameter" ||
-      part.kind === "ParameterLength" ||
-      part.kind === "ParameterOperation" ||
-      part.kind === "CommandSubstitution"
-    ) {
+    if (isExpansion(part)) {
       throw new ShellSyntaxError(
         "here-document",
         "expansions in here-document delimiters are not supported",

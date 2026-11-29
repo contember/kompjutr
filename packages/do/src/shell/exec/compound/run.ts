@@ -1,20 +1,30 @@
 // Lists and compound commands.
 //
 // Status follows Bash: a list's is its last selected pipeline's, an `if`
-// with no branch taken is 0, and a loop that ran no body is 0. `set -e`
-// exits after a failed pipeline unless the failure is ignored — in an `if`
-// condition, before a `&&` or `||`, or under `!` — and a group, `if`, or
-// `for` that fails only through an ignored command does not exit either.
+// with no branch taken is 0, a loop that ran no body is 0, and so is a `case`
+// with no match or an empty body. `set -e` exits after a failed pipeline
+// unless the failure is ignored — in an `if` condition, before a `&&` or
+// `||`, or under `!` — and a group, `if`, `for`, or `case` that fails only
+// through an ignored command does not exit either.
 
 import type { Connector } from "../../parse/ast.js";
 import type {
   Plan,
+  PlannedCase,
   PlannedCompound,
   PlannedFor,
   PlannedIf,
   PlannedPipeline,
 } from "../../plan/types.js";
-import { type ExpandedArguments, ExpansionFailure, expandArguments } from "../arguments.js";
+import {
+  type ExpandedArguments,
+  ExpansionFailure,
+  expandArguments,
+  expandPattern,
+  expandText,
+} from "../arguments.js";
+import { matchesPattern } from "../expansion/operations.js";
+import { utf8Locale } from "../expansion/segments.js";
 import { ShellExpansion } from "../expansion/shell-expansion.js";
 import { runPipeline } from "../pipeline.js";
 import {
@@ -71,6 +81,8 @@ export async function* runCompound(
       return yield* runIf(stage, frame, runtime);
     case "for":
       return yield* runFor(stage, frame, runtime);
+    case "case":
+      return yield* runCase(stage, frame, runtime);
   }
 }
 
@@ -113,7 +125,7 @@ async function* runFor(stage: PlannedFor, frame: Frame, runtime: Runtime): Segme
   } catch (error) {
     if (!(error instanceof ExpansionFailure)) throw error;
     reportUnbound(frame, stage.line, error);
-    return { status: fatalStatus(frame), flow: EXIT };
+    return { status: fatalStatus(frame, error), flow: EXIT };
   }
 
   try {
@@ -137,7 +149,57 @@ async function* runFor(stage: PlannedFor, frame: Frame, runtime: Runtime): Segme
 }
 
 /**
- * A group, `if`, or `for` whose body ran returns non-zero under `set -e`
+ * Patterns expand in order, only until one matches. `;;` ends the command,
+ * `;&` runs the next body without testing, and `;;&` tests the next item.
+ */
+async function* runCase(stage: PlannedCase, frame: Frame, runtime: Runtime): Segments {
+  const expansion = new ShellExpansion(
+    frame,
+    runtime,
+    { stdin: frame.io.stdin, stderr: frame.io.stderr, line: reportedLine(frame, stage.line) },
+    { last: null },
+  );
+  const utf8 = utf8Locale(expansion.parameters);
+  const fail = (error: unknown): Outcome => {
+    if (!(error instanceof ExpansionFailure)) throw error;
+    reportUnbound(frame, stage.line, error);
+    return { status: fatalStatus(frame, error), flow: EXIT };
+  };
+  let subject: string;
+  try {
+    subject = await expandText(stage.word, expansion);
+  } catch (error) {
+    return fail(error);
+  }
+
+  let status = 0;
+  let selected = false;
+  for (const item of stage.items) {
+    if (!selected) {
+      try {
+        for (const pattern of item.patterns) {
+          selected = matchesPattern(subject, await expandPattern(pattern, expansion), utf8);
+          if (selected) break;
+        }
+      } catch (error) {
+        return fail(error);
+      }
+      if (!selected) continue;
+    }
+    const outcome: Outcome =
+      item.body.steps.length === 0
+        ? { status: 0, flow: null }
+        : yield* runList(item.body, frame, runtime);
+    if (outcome.flow !== null) return outcome;
+    status = outcome.status;
+    if (item.terminator === ";;") break;
+    selected = item.terminator === ";&";
+  }
+  return { status, flow: null };
+}
+
+/**
+ * A group, `if`, `for`, or `case` whose body ran returns non-zero under `set -e`
  * only when the failure inside it was ignored; Bash does not exit for that.
  * A failed redirection on it, a subshell, and a multi-stage pipeline do exit.
  */
@@ -146,7 +208,7 @@ function failsOnlyIgnored(pipeline: PlannedPipeline): boolean {
   return (
     rest.length === 0 &&
     only !== undefined &&
-    (only.kind === "group" || only.kind === "if" || only.kind === "for")
+    (only.kind === "group" || only.kind === "if" || only.kind === "for" || only.kind === "case")
   );
 }
 

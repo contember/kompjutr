@@ -14,7 +14,9 @@ import {
   homeOf,
   joinSegments,
   type Parameters,
+  patternText,
   resolveParts,
+  type Segment,
 } from "./expansion/segments.js";
 import { compileGlob, escapeGlob, literalPrefix, sqlGlobFor } from "./glob.js";
 import { utf8Bytes } from "./utf8.js";
@@ -116,6 +118,15 @@ export async function expandTarget(arg: Argument, expansion: Expansion): Promise
  * and command substitution, with no splitting or pathname expansion.
  */
 export async function expandText(argument: Argument, expansion: Expansion): Promise<string> {
+  return joinSegments(await expandSegments(argument, expansion));
+}
+
+/** A `case` pattern: expanded as text, its quoted parts matching only themselves. */
+export async function expandPattern(argument: Argument, expansion: Expansion): Promise<string> {
+  return patternText(await expandSegments(argument, expansion));
+}
+
+async function expandSegments(argument: Argument, expansion: Expansion): Promise<Segment[]> {
   const parts = expandTildes(
     flatParts(argument.parts),
     argument.kind,
@@ -123,7 +134,7 @@ export async function expandText(argument: Argument, expansion: Expansion): Prom
   );
   const held: Array<() => void> = [];
   try {
-    return joinSegments(await resolveParts(parts, expansion, held));
+    return await resolveParts(parts, expansion, held);
   } finally {
     for (const release of held) release();
   }

@@ -7,7 +7,20 @@ import { ShellSyntaxError } from "../../parse/ast.js";
 import { expandTildes } from "../../plan/tilde.js";
 import type { FlatPart, Plan } from "../../plan/types.js";
 import type { BoundedFs } from "../context.js";
+import { escapeGlob } from "../glob.js";
 import { utf8Bytes } from "../utf8.js";
+import { ArithmeticError, ArithmeticRefusal, evaluateArithmetic } from "./arithmetic.js";
+import { ExpansionFailure } from "./failure.js";
+import {
+  changeCase,
+  type ReplacementPiece,
+  replace,
+  substring,
+  trim,
+  Units,
+} from "./operations.js";
+
+export { ExpansionFailure } from "./failure.js";
 
 /**
  * `literal`: unquoted source text, which neither splits nor matches paths
@@ -43,17 +56,6 @@ export interface Expansion {
   readonly parameters: Parameters;
   /** Runs the list in a subshell and captures its stdout; updates `$?`. */
   substitute(body: Plan): Promise<Captured>;
-}
-
-/**
- * A word that cannot expand: `set -u` met an unset name, or `${NAME:?word}`
- * fired. Bash reports it and ends the shell that expanded it.
- */
-export class ExpansionFailure extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ExpansionFailure";
-  }
 }
 
 /**
@@ -95,6 +97,17 @@ export async function resolveParts(
       }
       case "conditional":
         segments.push(...(await conditional(part, expansion, held)));
+        break;
+      case "arithmetic": {
+        const value = await arithmetic(part.parts, expansion, held, "");
+        segments.push(expanded(String(value), part.quoted));
+        break;
+      }
+      case "trim":
+      case "replace":
+      case "substring":
+      case "case":
+        segments.push(expanded(await rewrite(part, expansion, held), part.quoted));
         break;
     }
   }
@@ -166,19 +179,129 @@ async function conditional(
   }
 }
 
-/** Characters under a UTF-8 locale, bytes under any other, as Bash counts `${#NAME}`. */
-function length(value: string, parameters: Parameters): number {
+type Rewrite = Extract<FlatPart, { readonly kind: "trim" | "replace" | "substring" | "case" }>;
+
+/** `${NAME#…}`, `${NAME/…}`, `${NAME:…}`, and `${NAME^…}`. */
+async function rewrite(
+  part: Rewrite,
+  expansion: Expansion,
+  held: Array<() => void>,
+): Promise<string> {
+  const parameters = expansion.parameters;
+  const utf8 = utf8Locale(parameters);
+  const units = Units.of(parameterValue(parameters, part.name), utf8);
+  const resolve = (parts: readonly FlatPart[]): Promise<Segment[]> =>
+    resolveParts(expandTildes(parts, "word", homeOf(parameters)), expansion, held);
+  switch (part.kind) {
+    case "trim":
+      return trim(units, units.encode(patternText(await resolve(part.pattern))), part.operator);
+    case "case": {
+      const pattern = units.encode(patternText(await resolve(part.pattern)));
+      return changeCase(units, pattern, part.operator, utf8);
+    }
+    case "replace": {
+      const pattern = units.encode(patternText(await resolve(part.pattern)));
+      const pieces =
+        part.replacement === null ? [] : replacementPieces(await resolve(part.replacement), units);
+      return replace(units, pattern, part.operator, pieces);
+    }
+    case "substring": {
+      const prefix = `${part.name}: `;
+      const offset = await arithmetic(part.offset, expansion, held, prefix);
+      if (part.length === null) return substring(units, offset, null);
+      const text = joinSegments(await resolveParts(part.length, expansion, held));
+      return substring(units, offset, { value: evaluate(text, parameters, prefix), text });
+    }
+  }
+}
+
+/** Quoted text matches itself; unquoted text and unquoted expansions are pattern. */
+export function patternText(segments: readonly Segment[]): string {
+  let pattern = "";
+  for (const segment of segments) {
+    if (segment.mode === "glob" || segment.mode === "split") pattern += segment.value;
+    // Unquoted text keeps a `]`, which may close a class a `[` opened.
+    else pattern += escapeGlob(segment.value, segment.mode === "quoted");
+  }
+  return pattern;
+}
+
+/**
+ * An unquoted `&` in a replacement stands for the match. In an unquoted
+ * expansion's value a backslash also quotes a `&` or a backslash.
+ */
+function replacementPieces(segments: readonly Segment[], units: Units): ReplacementPiece[] {
+  const pieces: ReplacementPiece[] = [];
+  let text = "";
+  const flush = (): void => {
+    if (text !== "") pieces.push(units.encode(text));
+    text = "";
+  };
+  for (const segment of segments) {
+    if (segment.mode === "quoted") {
+      text += segment.value;
+      continue;
+    }
+    const value = segment.value;
+    for (let index = 0; index < value.length; index++) {
+      const char = value.charAt(index);
+      const next = value.charAt(index + 1);
+      if (segment.mode === "split" && char === "\\" && (next === "&" || next === "\\")) {
+        text += next;
+        index++;
+      } else if (char === "&") {
+        flush();
+        pieces.push({ match: true });
+      } else {
+        text += char;
+      }
+    }
+  }
+  flush();
+  return pieces;
+}
+
+/** `$(( … ))` or a substring bound: the text expands, then evaluates. */
+async function arithmetic(
+  parts: readonly FlatPart[],
+  expansion: Expansion,
+  held: Array<() => void>,
+  prefix: string,
+): Promise<bigint> {
+  const text = joinSegments(await resolveParts(parts, expansion, held));
+  return evaluate(text, expansion.parameters, prefix);
+}
+
+function evaluate(text: string, parameters: Parameters, prefix: string): bigint {
+  try {
+    return evaluateArithmetic(text, parameters);
+  } catch (error) {
+    if (error instanceof ArithmeticError) {
+      if (error.unbound) throw new ExpansionFailure(error.message);
+      throw new ExpansionFailure(prefix + error.message, 1);
+    }
+    if (error instanceof ArithmeticRefusal) {
+      throw new ShellSyntaxError("arithmetic expansion", error.message, 0);
+    }
+    throw error;
+  }
+}
+
+export function utf8Locale(parameters: Parameters): boolean {
   const locale = [
     parameters.value("LC_ALL"),
     parameters.value("LC_CTYPE"),
     parameters.value("LANG"),
   ].find((candidate) => candidate !== undefined && candidate !== "");
-  if (locale !== undefined && /utf-?8/i.test(locale)) {
-    let characters = 0;
-    for (const _character of value) characters++;
-    return characters;
-  }
-  return utf8Bytes(value);
+  return locale !== undefined && /utf-?8/i.test(locale);
+}
+
+/** Characters under a UTF-8 locale, bytes under any other, as Bash counts `${#NAME}`. */
+function length(value: string, parameters: Parameters): number {
+  if (!utf8Locale(parameters)) return utf8Bytes(value);
+  let characters = 0;
+  for (const _character of value) characters++;
+  return characters;
 }
 
 function expanded(value: string, quoted: boolean): Segment {

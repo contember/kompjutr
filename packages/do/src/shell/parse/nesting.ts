@@ -1,14 +1,22 @@
 // How deep source may nest. Parsing, planning, and execution each recurse
-// once per level of `( … )`, `{ …; }`, `if`, `for`, `$( … )`, backquotes, and
-// `${NAME:-word}` words, and a Worker's stack is small, so the nesting that
-// reaches them is bounded here, with a refusal naming the limit.
+// once per level of `( … )`, `{ …; }`, `if`, `for`, `case`, `$( … )`,
+// backquotes, `$(( … ))`, and `${…}` words, and a Worker's stack is small, so
+// the nesting that reaches them is bounded here, with a refusal naming the
+// limit.
 //
 // The word scanner parses a substitution while its word is read, before the
 // commands around it are parsed, so no single counter sees both. Each parser
 // bounds what it can see, and `checkNesting` walks the finished script with an
 // explicit stack to bound the combination.
 
-import { type Command, type Script, ShellSyntaxError, type Word, type WordPart } from "./ast.js";
+import {
+  type Command,
+  innerWords,
+  type Script,
+  ShellSyntaxError,
+  type Word,
+  type WordPart,
+} from "./ast.js";
 
 export const NESTING_MAX = 64;
 
@@ -22,6 +30,17 @@ export interface Nest {
   substitution(source: string, start: number): { readonly body: Script; readonly end: number };
   /** Parses the unescaped text of a backquoted command. */
   backquoted(text: string): Script;
+  /**
+   * Reads the `$((` at `start` of `source` once: a failed arithmetic reading
+   * falls back to a substitution, which reads the nested text again, so
+   * without this the cost doubles with each level. An error is remembered too.
+   */
+  once(source: string, start: number, quoted: boolean, read: () => PartScan): PartScan;
+}
+
+export interface PartScan {
+  readonly part: WordPart;
+  readonly end: number;
 }
 
 export function tooDeep(offset: number): ShellSyntaxError {
@@ -67,8 +86,10 @@ export function checkNesting(script: Script): void {
       for (const part of node.parts) {
         if (part.kind === "CommandSubstitution") {
           push({ kind: "script", script: part.body }, true, offset ?? part.offset);
-        } else if (part.kind === "ParameterOperation") {
-          push({ kind: "parts", parts: part.word }, true, offset ?? part.offset);
+        } else if (part.kind === "ParameterOperation" || part.kind === "Arithmetic") {
+          for (const word of innerWords(part)) {
+            push({ kind: "parts", parts: word }, true, offset ?? part.offset);
+          }
         }
       }
       continue;
@@ -100,6 +121,13 @@ export function checkNesting(script: Script): void {
       case "For":
         pushWords(command.words, false);
         body(command.body);
+        break;
+      case "Case":
+        pushWords([command.word], false);
+        for (const item of command.items) {
+          pushWords(item.patterns, false);
+          body(item.body);
+        }
         break;
     }
   }

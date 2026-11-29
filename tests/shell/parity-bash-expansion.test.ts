@@ -148,7 +148,7 @@ describe("named parameter expansion boundaries", () => {
 
   it.each([
     ["echo out 1>&$TARGET", "redirection targets"],
-    [`echo ${"$"}{NAME%fallback}`, "operator"],
+    [`echo ${"$"}{NAME@Q}`, "operator"],
   ])("rejects %s", async (source, message) => {
     const run = await shell.run(source, {
       env: { COMMAND: "echo", TARGET: "out", NAME: "set", VALUE: "value" },

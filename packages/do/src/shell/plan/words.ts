@@ -2,7 +2,7 @@
 // refusal inside it fails the script before anything runs; the planner is
 // passed in because it is the caller.
 
-import type { Script, Word, WordPart } from "../parse/ast.js";
+import type { ParameterOperation, Script, Word, WordPart } from "../parse/ast.js";
 import { markBraces } from "./braces.js";
 import { refuseNamedTildes } from "./tilde.js";
 import type { Argument, FlatPart, Plan } from "./types.js";
@@ -18,13 +18,9 @@ export function argumentPart(part: WordPart, plan: ListPlanner): FlatPart {
     case "ParameterLength":
       return { kind: "length", name: part.name, quoted: part.quoted };
     case "ParameterOperation":
-      return {
-        kind: "conditional",
-        name: part.name,
-        operator: part.operator,
-        word: part.word.map((inner) => argumentPart(inner, plan)),
-        quoted: part.quoted,
-      };
+      return operationPart(part, plan);
+    case "Arithmetic":
+      return { kind: "arithmetic", parts: flat(part.parts, plan), quoted: part.quoted };
     case "CommandSubstitution":
       return { kind: "substitution", body: plan(part.body), quoted: part.quoted };
     case "Glob":
@@ -32,6 +28,66 @@ export function argumentPart(part: WordPart, plan: ListPlanner): FlatPart {
     default:
       return { kind: "literal", value: part.value, quoted: part.kind !== "Literal" };
   }
+}
+
+function operationPart(part: ParameterOperation, plan: ListPlanner): FlatPart {
+  const { name, quoted } = part;
+  switch (part.operator) {
+    case ":":
+      return {
+        kind: "substring",
+        name,
+        offset: flat(part.word, plan),
+        length: part.length === null ? null : flat(part.length, plan),
+        quoted,
+      };
+    case "/":
+    case "//":
+    case "/#":
+    case "/%":
+      return {
+        kind: "replace",
+        name,
+        operator: part.operator,
+        pattern: flat(part.word, plan),
+        replacement: part.replacement === null ? null : flat(part.replacement, plan),
+        quoted,
+      };
+    case "#":
+    case "##":
+    case "%":
+    case "%%":
+      return {
+        kind: "trim",
+        name,
+        operator: part.operator,
+        pattern: flat(part.word, plan),
+        quoted,
+      };
+    case "^":
+    case "^^":
+    case ",":
+    case ",,":
+      return {
+        kind: "case",
+        name,
+        operator: part.operator,
+        pattern: flat(part.word, plan),
+        quoted,
+      };
+    default:
+      return {
+        kind: "conditional",
+        name,
+        operator: part.operator,
+        word: flat(part.word, plan),
+        quoted,
+      };
+  }
+}
+
+function flat(parts: readonly WordPart[], plan: ListPlanner): FlatPart[] {
+  return parts.map((inner) => argumentPart(inner, plan));
 }
 
 /**
@@ -49,6 +105,13 @@ export function toArgument(word: Word, plan: ListPlanner, declaration = false): 
   const parts = word.parts.map((part) => argumentPart(part, plan));
   refuseNamedTildes(parts, kind);
   return { kind, parts };
+}
+
+/** A `case` subject or pattern: tilde at the start only, no brace expansion. */
+export function caseArgument(word: Word, plan: ListPlanner): Argument {
+  const parts = flat(word.parts, plan);
+  refuseNamedTildes(parts, "word");
+  return { kind: "word", parts };
 }
 
 /** An assignment's whole word: no brace expansion, tilde after `=` and each `:`. */

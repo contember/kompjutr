@@ -11,6 +11,7 @@ import {
 } from "./ast.js";
 import type { TokenCursor } from "./cursor.js";
 import type { Operator } from "./lexer.js";
+import { REDIRECTION_OPERATORS } from "./operators.js";
 
 /** Words and redirections in any order, up to an operator that ends the command. */
 export function parseSimpleCommand(cursor: TokenCursor): SimpleCommand {
@@ -163,12 +164,5 @@ function isFileTarget(word: Word): boolean {
 }
 
 function isRedirectionOperator(value: Operator): boolean {
-  return (
-    value !== "|" &&
-    value !== "||" &&
-    value !== "&&" &&
-    value !== ";" &&
-    value !== "(" &&
-    value !== ")"
-  );
+  return REDIRECTION_OPERATORS.has(value);
 }

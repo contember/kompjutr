@@ -70,7 +70,7 @@ export interface StartedStage {
   readonly settlement: StageSettlement;
 }
 
-const OPENING_WORDS = { subshell: "(", group: "{", if: "if", for: "for" } as const;
+const OPENING_WORDS = { subshell: "(", group: "{", if: "if", for: "for", case: "case" } as const;
 
 const NO_ARGUMENTS: ExpandedArguments = { argv: [], release: () => {} };
 
@@ -95,7 +95,7 @@ export async function prepareStage(
   const failed = (error: ExpansionFailure, exit: boolean): Preparation => {
     // An unexpandable word ends the stage's shell; Bash reports it on the shell's stderr.
     reportUnbound(frame, planned.line, error);
-    return { kind: "failed", status: fatalStatus(frame), exit };
+    return { kind: "failed", status: fatalStatus(frame, error), exit };
   };
 
   let name: string | null = null;
