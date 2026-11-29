@@ -14,7 +14,15 @@ const NOT_FOUND = 127;
 const SHEBANG_HINT = "env: use -[v]S to pass options in shebang lines\n";
 
 // Bash builtins with no binary on PATH: the reference `env` cannot run them.
-const SHELL_ONLY = new Set(["cd", "exit", "type", "command", "export", "unset", "set"]);
+export const SHELL_ONLY: ReadonlySet<string> = new Set([
+  "cd",
+  "exit",
+  "type",
+  "command",
+  "export",
+  "unset",
+  "set",
+]);
 
 // JavaScript orders integer-like keys first, so the environment record could
 // not keep such a name where it was written. uutils would.
@@ -118,18 +126,9 @@ async function run(
   args: readonly string[],
   environment: Readonly<Record<string, string>>,
 ): Promise<ReturnType<Command>> {
-  // The seam hands a sub-invocation no stdin, so a command that would read
-  // this stage's input would silently see none.
-  if (context.stdin !== null) {
-    return fail(
-      context,
-      `cannot run '${name}' with standard input: the invoked command cannot read it`,
-      ENV_FAILED,
-    );
-  }
   const produced = SHELL_ONLY.has(name)
     ? null
-    : await context.invoke(name, args, { env: environment });
+    : await context.invoke(name, args, { env: environment, stdin: context.stdin });
   if (produced === null) {
     context.warn(`'${name}': No such file or directory`);
     context.diagnostic(encode(SHEBANG_HINT));

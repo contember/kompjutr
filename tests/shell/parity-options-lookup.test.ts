@@ -91,7 +91,10 @@ describe("type and command over the registry", () => {
     ["type -a echo", "type: -a is not supported: there is no PATH to search\n"],
     ["command -p ls", "command: -p is not supported: there is no PATH to search\n"],
     ["command -pv ls", "command: -p is not supported: there is no PATH to search\n"],
-    ["command ls /repo", "command: running ls through command is not supported; run ls directly\n"],
+    [
+      "command export X=1",
+      "command: running export through command is not supported; run export directly\n",
+    ],
   ])("refuses %s", async (source, stderr) => {
     expect(await shell.run(source)).toMatchObject({ exitCode: 2, stdout: "", stderr });
   });

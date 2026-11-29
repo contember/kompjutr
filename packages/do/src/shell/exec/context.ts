@@ -352,6 +352,8 @@ export interface CommandContext {
 export interface InvokeOptions {
   /** Replaces the environment the sub-invocation sees, as `env NAME=value cmd` does. */
   readonly env?: Readonly<Record<string, string>>;
+  /** What the sub-invocation reads; none by default, as `xargs` gives its commands. */
+  readonly stdin?: ByteStream | null;
 }
 
 export interface CommandOutput {

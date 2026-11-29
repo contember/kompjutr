@@ -19,7 +19,7 @@ import {
 import { compileGlob, escapeGlob, literalPrefix, sqlGlobFor } from "./glob.js";
 import { utf8Bytes } from "./utf8.js";
 
-const ARGUMENT_COUNT_MAX = 10_000;
+export const ARGUMENT_COUNT_MAX = 10_000;
 // Nested loops multiply their word lists; one run-wide count keeps a run
 // inside the Worker's CPU-time limit, sized by the same ceiling as argv.
 const LOOP_ITERATION_MAX = ARGUMENT_COUNT_MAX;

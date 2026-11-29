@@ -39,6 +39,12 @@ export function commandContext(
     }
   };
   const shell = frame.shell;
+  const warnAs =
+    (name: string) =>
+    (message: string): void => {
+      if (redirections.stderr.kind === "drop") return;
+      diagnostic(line(`${name}: ${message}`));
+    };
   const context: CommandContext = {
     fs: runtime.fs,
     cwd: shell.cwd,
@@ -52,11 +58,7 @@ export function commandContext(
     limitHint,
     output,
     diagnostic,
-    warn: (message: string) => {
-      if (redirections.stderr.kind === "drop") return;
-      const bytes = line(`${label.name}: ${message}`);
-      diagnostic(bytes);
-    },
+    warn: warnAs(label.name),
     chdir: (path: string) => {
       shell.variables.set("OLDPWD", shell.cwd);
       shell.cwd = path;
@@ -69,15 +71,16 @@ export function commandContext(
     ): Promise<CommandResult | null> => {
       const command = runtime.commands.get(name);
       if (command === undefined) return null;
-      // No stdin and no demand hint: the sub-invocation's arguments already
-      // carry everything it is meant to see.
+      // No demand hint: the caller consumes the output on its own terms. The
+      // diagnostics carry the invoked name, as a child process's would.
       return command({
         ...context,
         argv: subArgv,
         env: options?.env ?? context.env,
-        stdin: null,
+        stdin: options?.stdin ?? null,
         limitHint: null,
         mayExitRun: false,
+        warn: warnAs(name),
       });
     },
   };

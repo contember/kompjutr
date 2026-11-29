@@ -1,9 +1,9 @@
 // Bash's `type` and `command -v`/`-V`, over the registry (see known.ts).
 // Both follow Bash 5.2's `describe_command`: the last of -t/-p/-P wins, -P
 // keeps forcing a file lookup, and only the verbose forms report a missing
-// name. `type -a` and `command -p` enumerate the host PATH and are refused;
-// so is `command NAME ARGS`, which would run NAME with `command`'s stdin and
-// diagnostics rather than its own.
+// name. `type -a` and `command -p` enumerate the host PATH and are refused.
+// `command NAME ARGS` runs a registered NAME through the invoke seam, with
+// this stage's stdin; a keyword or executor builtin is refused.
 
 import { type ByteStream, encode } from "../../exec/bytes.js";
 import { type Command, type CommandContext, result } from "../../exec/context.js";
@@ -58,7 +58,7 @@ export const type: Command = (context) => {
   return { stdout: stream, status: () => (missing ? 1 : 0), truncated: () => false };
 };
 
-export const command: Command = (context) => {
+export const command: Command = async (context) => {
   const parsed = builtinOptions(context.argv, "pvV");
   if (typeof parsed === "string") {
     return usage(context, "command", parsed, "command [-pVv] command [arg ...]");
@@ -68,12 +68,19 @@ export const command: Command = (context) => {
     if (letter === "p") throw new UsageError("-p is not supported: there is no PATH to search");
     mode = letter === "v" ? "reusable" : "verbose";
   }
-  const first = parsed.names[0];
+  const [first, ...args] = parsed.names;
   if (mode === "run") {
     if (first === undefined) return result((function* (): ByteStream {})());
-    throw new UsageError(
-      `running ${first} through command is not supported; run ${first} directly`,
-    );
+    const produced = await context.invoke(first, args, { stdin: context.stdin });
+    if (produced !== null) return produced;
+    // Keywords and the executor's own builtins are not in the registry.
+    if (resolveName(first, false) !== null) {
+      throw new UsageError(
+        `running ${first} through command is not supported; run ${first} directly`,
+      );
+    }
+    context.diagnostic(encode(`bash: line ${context.line}: ${first}: command not found\n`));
+    return result((function* (): ByteStream {})(), 127);
   }
   const describe: Describe = {
     type: false,

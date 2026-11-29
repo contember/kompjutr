@@ -6,14 +6,13 @@
 // 0. `-exec … {} +` gathers paths and runs when a batch is full or the walk
 // ends; it is always true, and a failed batch makes find exit 1.
 
+import { ARGUMENT_COUNT_MAX } from "../../exec/arguments.js";
 import { close, encode } from "../../exec/bytes.js";
 import type { CommandContext } from "../../exec/context.js";
 import type { Expression } from "./types.js";
 
 /** GNU's default command buffer: every argument's bytes plus its NUL. */
 const BATCH_BYTES = 131_072;
-/** The shell's expanded-argv ceiling, which a batch must fit as a whole. */
-const BATCH_ARGUMENTS = 10_000;
 
 type ExecNode = Extract<Expression, { readonly kind: "exec" }>;
 
@@ -82,7 +81,7 @@ export class ExecRunner {
     const bytes = byteLength(display) + 1;
     const full =
       batch.fixedBytes + batch.bytes + bytes > BATCH_BYTES ||
-      batch.argv.length + batch.paths.length + 1 > BATCH_ARGUMENTS;
+      batch.argv.length + batch.paths.length + 1 > ARGUMENT_COUNT_MAX;
     if (batch.paths.length > 0 && full) yield* this.#runBatch(batch);
     batch.releases.push(this.context.fs.retained.retain(display.length * 2, "find -exec batch"));
     batch.paths.push(display);
