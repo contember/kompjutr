@@ -4,7 +4,7 @@ import { normalize } from "../../fs/path.js";
 import { type ByteStream, decode, encode, lines } from "../exec/bytes.js";
 import { type Command, fail, result } from "../exec/context.js";
 import { resolve } from "../exec/execute.js";
-import { parseFlags } from "./flags.js";
+import { count, parseFlags } from "./flags.js";
 import { isKnown } from "./lookup/known.js";
 import { command, type } from "./lookup/type.js";
 import { sort } from "./sort/sort.js";
@@ -58,19 +58,46 @@ export const which: Command = (context) => {
 
 export const uniq: Command = (context) => {
   const parsed = parseFlags(context.argv, {
-    boolean: new Set(["-c", "-d", "-u", "--count"]),
-    valued: new Set(),
+    boolean: new Set(["-c", "-d", "-u", "-i", "--count", "--ignore-case"]),
+    valued: new Set(["-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"]),
   });
-  const flags = new Set(parsed.flags.map((flag) => flag.name));
-  const withCount = flags.has("-c") || flags.has("--count");
-  const onlyRepeated = flags.has("-d");
-  const onlyUnique = flags.has("-u");
+  let withCount = false;
+  let onlyRepeated = false;
+  let onlyUnique = false;
+  let ignoreCase = false;
+  let skipFields = 0;
+  let skipChars = 0;
+  let checkChars: number | null = null;
+  for (const flag of parsed.flags) {
+    if (flag.name === "-c" || flag.name === "--count") withCount = true;
+    else if (flag.name === "-d") onlyRepeated = true;
+    else if (flag.name === "-u") onlyUnique = true;
+    else if (flag.name === "-i" || flag.name === "--ignore-case") ignoreCase = true;
+    else if (flag.name === "-f" || flag.name === "--skip-fields")
+      skipFields = count(flag.value ?? "", "-f");
+    else if (flag.name === "-s" || flag.name === "--skip-chars")
+      skipChars = count(flag.value ?? "", "-s");
+    else checkChars = count(flag.value ?? "", "-w");
+  }
+  if (parsed.operands.length > 1) {
+    return fail(context, "an OUTPUT operand is not supported; redirect stdout instead", 2);
+  }
+  // The part of a line uniq compares: `-f` fields (blanks, then non-blanks)
+  // and `-s` characters skipped, at most `-w` characters kept.
+  const keyOf = (line: string): string => {
+    let rest = line;
+    for (let field = 0; field < skipFields; field++) rest = rest.replace(/^[ \t]*[^ \t]*/, "");
+    rest = rest.slice(skipChars);
+    if (checkChars !== null) rest = rest.slice(0, checkChars);
+    return ignoreCase ? rest.toLowerCase() : rest;
+  };
 
   const source = sourceFor(context, parsed.operands);
   if (source === null) return result(nothing());
 
   const stream = (async function* (): ByteStream {
     let previous: string | null = null;
+    let previousKey: string | null = null;
     let releasePrevious: (() => void) | null = null;
     let run = 0;
     const flush = function* (): ByteStream {
@@ -81,9 +108,10 @@ export const uniq: Command = (context) => {
     };
     try {
       for await (const text of lines(source, context.fs.retained)) {
-        const release = context.fs.retained.retain(text.length * 2, "uniq line");
+        const release = context.fs.retained.retain(text.length * 4, "uniq line");
         const value = decode(text);
-        if (value === previous) {
+        const key = keyOf(value);
+        if (key === previousKey) {
           release();
           run++;
           continue;
@@ -91,6 +119,7 @@ export const uniq: Command = (context) => {
         yield* flush();
         releasePrevious?.();
         previous = value;
+        previousKey = key;
         releasePrevious = release;
         run = 1;
       }
