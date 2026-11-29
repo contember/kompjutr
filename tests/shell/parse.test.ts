@@ -201,6 +201,7 @@ describe("rejections name the construct", () => {
     [`echo \${HOME@Q}`, "parameter expansion operator"],
     ["diff <(ls a) <(ls b)", "process substitution"],
     ["[[ -f x ]]", "conditional expression"],
+    ["[[\\\n -f x ]]", "conditional expression"],
     ["for f; do echo x; done", "`for`"],
     ["until true; do ls; done", "`until`"],
     ["while true; do ls; done", "`while`"],
@@ -221,6 +222,7 @@ describe("rejections name the construct", () => {
   it("does not mistake a lone $ for an expansion", () => {
     expect(commands("grep 'a$' f")).toEqual([["grep", "a$", "f"]]);
     expect(commands("echo 100$")).toEqual([["echo", "100$"]]);
+    expect(commands("echo [[\\\nx")).toEqual([["echo", "[[x"]]);
   });
 });
 

@@ -230,6 +230,16 @@ function translateBracket(
         continue;
       }
     }
+    const marker = chars[index + 1];
+    if (dialect === "fnmatch" && char === "[" && (marker === "=" || marker === ".")) {
+      // An equivalence class or collating symbol of one character is that character.
+      const member = chars[index + 2];
+      if (member !== undefined && chars[index + 3] === marker && chars[index + 4] === "]") {
+        members += classMember(member);
+        for (let skip = 0; skip < 5; skip++) take();
+        continue;
+      }
+    }
     // rg's globs take a backslash in a class as itself.
     const quotes = dialect === "fnmatch";
     let low = take();

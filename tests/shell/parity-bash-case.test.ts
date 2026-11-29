@@ -63,7 +63,14 @@ describe.skipIf(!REAL_BASH)("case matches Bash", () => {
     await compare(`echo $( ( case b in b) echo q;; esac ) ) "$( (case b in (b) echo r;; esac) )"`);
   });
 
+  it("ends a pattern class at an unquoted parenthesis or blank only", async () => {
+    await compare(
+      'case "a)b" in a[\\)]b) echo paren;; esac; case "a b" in a[\\ ]b) echo blank;; esac',
+    );
+  });
+
   it("treats its reserved words as ordinary words elsewhere", async () => {
     await compare("echo case esac in");
+    await compare("echo $(echo hi > case; cat case) $(echo ho >esac; cat esac)");
   });
 });

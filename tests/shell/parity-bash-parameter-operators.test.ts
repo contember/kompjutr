@@ -79,6 +79,22 @@ describe.skipIf(!REAL_BASH)("bracket classes in patterns match Bash", () => {
       y: "",
     });
     await compare("y=b; echo [$y].txt [!$y]1.txt [$y [a$y]*", { ...ENV, y: "" });
+    await compare("echo [$(echo a)]1.txt [\\a]1.txt");
+  });
+
+  it("ends a class at an unquoted closing character only", async () => {
+    await compare(`s="a}b"; echo \${s//[\\}]/_} "\${s//["}"]/-}"; echo \${z//[\\/]/_}`, {
+      ...ENV,
+      s: "",
+    });
+  });
+
+  it("splits a default word at a blank inside a class", async () => {
+    await compare(`echo \${e:-[a b].txt} "\${e:-[a b].txt}"`);
+  });
+
+  it("reads one-character equivalence classes and collating symbols", async () => {
+    await compare("echo [[=a=]]1.txt [[.b.]].txt; case c in [[=a=]]) echo bad;; *) echo no;; esac");
   });
 });
 

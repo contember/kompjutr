@@ -62,6 +62,17 @@ describe.skipIf(!REAL_BASH)("arithmetic expansion matches Bash", () => {
     await compare("x=x; echo $((x)); echo after", ENV);
   });
 
+  it("names the last token read when a compound division fails", async () => {
+    await compare("x=5; echo $((x /= 0 + 0)); echo after", ENV);
+    await compare("x=5; echo $((x %= 2 - 2)); echo after", ENV);
+  });
+
+  it("keeps an escaped character inside the expression", async () => {
+    await compare("echo $(( 1 \\) )); echo after");
+    await compare("echo $(( 2 \\* 3 )); echo after");
+    await compare("echo $(( (1 + 2\\\n) * 3 ))");
+  });
+
   it("reads a compound assignment's variable before its right-hand side", async () => {
     await compare("x=1; echo $((x += x += 2)) $x", ENV);
     await compare("x=1; echo $((x += x++)) $x; x=2; echo $((x *= x--)) $x", ENV);

@@ -19,6 +19,7 @@ import {
   type Scanners,
   type WordScan,
 } from "./braced.js";
+import { classAt } from "./class.js";
 import type { Nest } from "./nesting.js";
 import { readOperator } from "./operators.js";
 
@@ -47,9 +48,16 @@ function reject(construct: string, at: number): never {
 /**
  * An unquoted word up to a blank or an operator, or with `stops` a word inside
  * `${…}` up to an unquoted character of `stops`, where blanks and operators
- * are ordinary characters.
+ * are ordinary characters. A `pattern` word (`${NAME#…}`, `${NAME/…}`) does
+ * not split, so a class in it may hold a blank.
  */
-export function readWord(source: string, start: number, nest: Nest, stops = ""): WordScan {
+export function readWord(
+  source: string,
+  start: number,
+  nest: Nest,
+  stops = "",
+  pattern = false,
+): WordScan {
   const operand = stops !== "";
   const parts: WordPart[] = [];
   let literal = "";
@@ -132,7 +140,7 @@ export function readWord(source: string, start: number, nest: Nest, stops = ""):
       continue;
     }
     if (char === "[") {
-      const found = classAt(source, index, stops);
+      const found = classAt(source, index, stops, pattern);
       if (found !== null) {
         // Bash forms a class after expansion: with one inside, only `[` is marked.
         const end = found.whole ? found.close + 1 : index + 1;
@@ -401,6 +409,13 @@ function readArithmetic(source: string, start: number, nest: Nest, ends: string)
       index++;
       continue;
     }
+    if (char === "\\") {
+      // An escaped character neither ends the text nor counts as a parenthesis.
+      const escaped = source.charAt(index + 1);
+      if (escaped !== "\n") value += ESCAPES.double.includes(escaped) ? escaped : char + escaped;
+      index += escaped === "" ? 1 : 2;
+      continue;
+    }
     if (quote === null) {
       if (depth === 0 && (char === ")" ? ends === "))" : ends.includes(char))) {
         if (char !== ":" || ternaries === 0) {
@@ -417,18 +432,6 @@ function readArithmetic(source: string, start: number, nest: Nest, ends: string)
         quote = "'";
         value += char;
         index++;
-        continue;
-      }
-    }
-    if (char === "\\") {
-      const escaped = source.charAt(index + 1);
-      if (escaped === "\n") {
-        index += 2;
-        continue;
-      }
-      if (escaped !== "" && ESCAPES.double.includes(escaped)) {
-        value += escaped;
-        index += 2;
         continue;
       }
     }
@@ -450,47 +453,6 @@ function readArithmetic(source: string, start: number, nest: Nest, ends: string)
       }
     }
     value += char;
-    index++;
-  }
-  return null;
-}
-
-/**
- * Where the `[...]` class opened at `open` closes, or null when it does not
- * close within the word. `whole` is false when the class holds an expansion,
- * a quote, or an escape. A class skips `[:name:]`, `[=c=]`, and `[.c.]`, and
- * never spans a path separator, nor in a plain word a blank or an operator;
- * inside `${…}` it stops only at a character of `stops`.
- */
-function classAt(
-  source: string,
-  open: number,
-  stops: string,
-): { readonly close: number; readonly whole: boolean } | null {
-  let index = open + 1;
-  if (source.charAt(index) === "!" || source.charAt(index) === "^") index++;
-  if (source.charAt(index) === "]") index++; // A leading `]` is a literal member.
-  let whole = true;
-  const ends = (at: number): boolean => {
-    const char = source.charAt(at);
-    if (stops !== "") return stops.includes(char);
-    return char === "/" || WORD_END.has(char) || readOperator(source, at) !== null;
-  };
-  while (index < source.length) {
-    const char = source.charAt(index);
-    if (char === "]") return { close: index, whole };
-    if (ends(index)) return null;
-    const kind = source.charAt(index + 1);
-    if (char === "[" && kind !== "" && ":=.".includes(kind)) {
-      const close = source.indexOf(`${kind}]`, index + 2);
-      let at = index + 2;
-      while (at < close && !ends(at)) at++;
-      if (close !== -1 && at === close) {
-        index = close + 2;
-        continue;
-      }
-    }
-    if ("$`'\"\\".includes(char)) whole = false;
     index++;
   }
   return null;

@@ -23,7 +23,7 @@ import {
   unterminatedHereDocument,
 } from "./here-document.js";
 import type { Nest } from "./nesting.js";
-import { type Operator, readOperator } from "./operators.js";
+import { type Operator, REDIRECTION_OPERATORS, readOperator } from "./operators.js";
 import { readWord } from "./word.js";
 
 export type { Operator } from "./operators.js";
@@ -189,7 +189,10 @@ function scan(
   return { tokens, end: index };
 }
 
-function endsWord(source: string, at: number): boolean {
+function endsWord(source: string, start: number): boolean {
+  // A line continuation joins the lines, so the word goes on after it.
+  let at = start;
+  while (source.startsWith("\\\n", at)) at += 2;
   return (
     at >= source.length ||
     BLANK.has(source.charAt(at)) ||
@@ -210,6 +213,8 @@ function reservedWord(parts: readonly WordPart[], previous: Token | undefined): 
   const [only, ...rest] = parts;
   if (only?.kind !== "Literal" || rest.length > 0) return null;
   if (only.value !== "case" && only.value !== "esac") return null;
+  // After a redirection operator the word is its target, never a keyword.
+  if (previous?.type === "op" && REDIRECTION_OPERATORS.has(previous.value)) return null;
   if (previous === undefined || previous.type === "newline" || previous.type === "op") {
     return only.value;
   }

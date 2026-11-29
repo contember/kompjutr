@@ -141,11 +141,11 @@ class Evaluator {
       refuseComputedName(target.text);
       // Bash reads the variable before it evaluates the right-hand side.
       const current = operator.text === "=" ? 0n : this.#variable(target.text);
-      const rightAt = this.#errorAt;
       const right = this.#nested(() => this.#assignment());
       let value = right;
       if (operator.text !== "=") {
-        value = this.#binary(operator.text.slice(0, -1), current, right, rightAt);
+        // Bash names the last token read, not the start of the right-hand side.
+        value = this.#binary(operator.text.slice(0, -1), current, right, this.#errorAt);
       }
       if (this.#noeval === 0) this.scope.assign(target.text, String(value));
       return value;

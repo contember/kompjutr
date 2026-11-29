@@ -21,6 +21,18 @@ export type Operator =
   | "("
   | ")";
 
+export const REDIRECTION_OPERATORS: ReadonlySet<Operator> = new Set([
+  ">",
+  ">>",
+  "<",
+  ">&",
+  "&>",
+  "&>>",
+  "<<",
+  "<<-",
+  "<<<",
+]);
+
 /** Longest first, so `>>` wins over `>` and `||` over `|`. */
 const OPERATORS: ReadonlyArray<Operator | "&"> = [
   ";;&",

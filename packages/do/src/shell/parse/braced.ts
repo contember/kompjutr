@@ -20,8 +20,11 @@ export interface WordScan {
 
 /** The scanners an operator's words are read with. */
 export interface Scanners {
-  /** Unquoted text up to an unquoted character of `stops`, not consumed. */
-  word(source: string, start: number, nest: Nest, stops: string): WordScan;
+  /**
+   * Unquoted text up to an unquoted character of `stops`, not consumed. A
+   * `pattern` word does not split, so a bracket class in it may hold a blank.
+   */
+  word(source: string, start: number, nest: Nest, stops: string, pattern: boolean): WordScan;
   /** The word of a double-quoted `${NAME:-word}`, up to its `}`. */
   operand(source: string, start: number, nest: Nest): WordScan;
   /** Arithmetic text up to a `:` (with `colon`) or a `}`, not consumed. */
@@ -74,12 +77,14 @@ export function readBraced(
     }
     return { part, end: end + 1 };
   };
-  const pattern = (from: number, stops = "}") => scanners.word(source, from, inner, stops);
+  const pattern = (from: number, stops = "}") => scanners.word(source, from, inner, stops, true);
 
   const defaulted = DEFAULTS.find((candidate) => source.startsWith(candidate, index));
   if (defaulted !== undefined) {
     const from = index + defaulted.length;
-    const scan = quoted ? scanners.operand(source, from, inner) : pattern(from);
+    const scan = quoted
+      ? scanners.operand(source, from, inner)
+      : scanners.word(source, from, inner, "}", false);
     return close({ ...base, operator: defaulted, word: scan.parts }, scan.end);
   }
   if (source.charAt(index) === ":") {
