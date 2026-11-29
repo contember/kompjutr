@@ -82,6 +82,40 @@ describe("env", () => {
   });
 });
 
+describe("whoami and nproc answer for the isolate, not the host", () => {
+  it("whoami names the user the run environment names", async () => {
+    const { shell } = subject();
+    expect(await shell.run("whoami", { env: { USER: "ada" } })).toMatchObject({
+      stdout: "ada\n",
+      exitCode: 0,
+    });
+    expect((await shell.run("whoami", { env: { LOGNAME: "bob" } })).stdout).toBe("bob\n");
+  });
+
+  it("whoami fails when the environment names no user", async () => {
+    const { shell } = subject();
+    expect(await shell.run("whoami")).toMatchObject({
+      stdout: "",
+      stderr: "whoami: the environment names no user (USER or LOGNAME)\n",
+      exitCode: 1,
+    });
+  });
+
+  it("nproc is one processor, whatever --ignore asks", async () => {
+    const { shell } = subject();
+    expect((await shell.run("nproc; nproc --all; nproc --ignore=4")).stdout).toBe("1\n1\n1\n");
+  });
+
+  it("nproc rejects a count that is not a number", async () => {
+    const { shell } = subject();
+    expect(await shell.run("nproc --ignore=x")).toMatchObject({
+      stdout: "",
+      stderr: "nproc: 'x' is not a valid number: invalid digit found in string\n",
+      exitCode: 1,
+    });
+  });
+});
+
 describe("date", () => {
   it.each([
     ["date", "Tue Mar  5 07:08:09 UTC 2024\n"],

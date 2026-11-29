@@ -1,16 +1,22 @@
-// Process-environment commands: env, date, sleep, timeout, mktemp, md5sum, sha*sum, base64.
+// Process-environment commands: env, printenv, uname, whoami, nproc, date, sleep,
+// timeout, mktemp, md5sum, sha*sum, base64.
 
 import type { Command } from "../../exec/context.js";
 import { base64 } from "./base64.js";
 import { checksumCommand } from "./checksum.js";
 import { date } from "./date.js";
 import { env } from "./env.js";
+import { nproc, printenv, uname, whoami } from "./host.js";
 import { mktemp } from "./mktemp.js";
 import { sleep } from "./sleep.js";
 import { timeout } from "./timeout.js";
 
 export const systemCommands: ReadonlyMap<string, Command> = new Map([
   ["env", env],
+  ["printenv", printenv],
+  ["uname", uname],
+  ["whoami", whoami],
+  ["nproc", nproc],
   ["date", date],
   ["sleep", sleep],
   ["timeout", timeout],
