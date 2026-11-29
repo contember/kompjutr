@@ -5,6 +5,16 @@
 
 import { compilePattern, PatternError } from "../search/regex.js";
 
+/** The escapes GNU sed converts in `a`, `i`, and `c` text. */
+const TEXT_ESCAPES = new Map([
+  ["a", "\x07"],
+  ["f", "\f"],
+  ["n", "\n"],
+  ["r", "\r"],
+  ["t", "\t"],
+  ["v", "\v"],
+]);
+
 export type Address =
   | { readonly kind: "line"; readonly line: number }
   /** `+N` as a range end: the N lines after the start. */
@@ -27,7 +37,8 @@ export type Action =
   | { readonly kind: "d" }
   | { readonly kind: "=" }
   | { readonly kind: "q"; readonly status: number }
-  | { readonly kind: "a" | "i" | "c"; readonly text: string }
+  /** `text` is null for `a\` at the end of the script, which writes nothing. */
+  | { readonly kind: "a" | "i" | "c"; readonly text: string | null }
   | { readonly kind: "block"; readonly commands: readonly SedCommand[] };
 
 export type ReplacementPart =
@@ -240,16 +251,32 @@ class ScriptParser {
     };
   }
 
-  /** GNU's one-line form: `a text`, with leading blanks and one `\` skipped. */
-  #text(): string {
+  /**
+   * `a`, `i`, `c` text, GNU's way: leading blanks and one `\` (with a newline
+   * after it) are skipped; then up to an unescaped newline, where `\` before a
+   * newline continues the text, `\t`-style escapes are converted, and any other
+   * `\x` is `x`.
+   */
+  #text(): string | null {
     this.#skip(" \t");
     if (this.#peek() === "\\") {
       this.#at++;
       if (this.#peek() === "\n") this.#at++;
+      else if (this.#at === this.source.length) return null;
     }
-    const end = this.source.indexOf("\n", this.#at);
-    const text = this.source.slice(this.#at, end === -1 ? this.source.length : end);
-    this.#at = end === -1 ? this.source.length : end;
+    let text = "";
+    while (this.#at < this.source.length) {
+      const char = this.source.charAt(this.#at);
+      if (char === "\n") break;
+      this.#at++;
+      if (char !== "\\") {
+        text += char;
+        continue;
+      }
+      const next = this.source.charAt(this.#at);
+      this.#at++;
+      text += TEXT_ESCAPES.get(next) ?? next;
+    }
     return text;
   }
 
