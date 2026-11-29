@@ -29,9 +29,13 @@ export const pwd: Command = (context) => result(one(encode(`${context.cwd}\n`)))
  * must never hold a `cwd` that is not there.
  */
 export const cd: Command = (context) => {
-  const target = context.argv[0];
-  if (target === undefined) return fail(context, "no target directory", 2);
+  const operand = context.argv[0];
+  if (operand === undefined) return fail(context, "no target directory", 2);
   if (context.argv.length > 1) return fail(context, "too many arguments", 2);
+  // `cd -` goes to `$OLDPWD` and prints where it landed, as Bash does.
+  const back = operand === "-";
+  const target = back ? context.oldpwd : operand;
+  if (target === undefined) return fail(context, "OLDPWD not set");
 
   const path = normalize(resolve(context.cwd, target));
   const stat = context.fs.statTarget(path);
@@ -39,7 +43,7 @@ export const cd: Command = (context) => {
   if (stat.type !== "dir") return fail(context, `${target}: Not a directory`);
 
   context.chdir(path);
-  return result(nothing());
+  return result(back ? one(encode(`${path}\n`)) : nothing());
 };
 
 export const yes: Command = () => result(nothing(), 0);

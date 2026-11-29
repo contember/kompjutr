@@ -58,8 +58,10 @@ export function commandContext(
       diagnostic(bytes);
     },
     chdir: (path: string) => {
+      shell.variables.set("OLDPWD", shell.cwd);
       shell.cwd = path;
     },
+    oldpwd: shell.variables.get("OLDPWD"),
     invoke: async (
       name: string,
       subArgv: readonly string[],

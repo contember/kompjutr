@@ -327,8 +327,10 @@ export interface CommandContext {
   diagnostic(bytes: Uint8Array): void;
   /** Write a diagnostic. Already honours `2>/dev/null` and `2>&1`. */
   warn(message: string): void;
-  /** Change the session's working directory. Only `cd` uses it. */
+  /** Change the session's working directory, recording `OLDPWD`. Only `cd` uses it. */
   chdir(path: string): void;
+  /** `$OLDPWD`, for `cd -`. */
+  readonly oldpwd: string | undefined;
   /**
    * Run another registered command. `xargs`, `find -exec`, and `env` use it; it exists as
    * a named seam rather than a registry handed to every command so that the
