@@ -23,7 +23,14 @@ import { fileURLToPath } from "node:url";
 import type { WriteEntry } from "../../packages/do/src/fs/types.js";
 import type { SuiteResult } from "./baseline.js";
 import { busyboxPath } from "./busybox-ash.js";
-import { type CaseInput, describeFailure, runCase, type SeedSymlink, sameBytes } from "./shell.js";
+import {
+  type CaseInput,
+  type CaseRun,
+  describeFailure,
+  runCase,
+  type SeedSymlink,
+  sameBytes,
+} from "./shell.js";
 
 /** The applets an agent uses, plus neighbours kompjutr lacks so their arrival counts. */
 export const APPLETS = [
@@ -106,7 +113,7 @@ export async function runBusyboxApplets(
       const recorded = join(out, "cases", id);
       const expected = readFileSync(join(recorded, "expected"));
       const outcome = await runCase(replayInput(out, recorded));
-      if (outcome.kind === "ran" && sameBytes(outcome.run.stdout, expected)) passed.push(id);
+      if (outcome.kind === "ran" && sameBytes(produced(outcome.run), expected)) passed.push(id);
       else
         failures.set(
           id,
@@ -161,6 +168,15 @@ function hostPass(
   }
 }
 
+/**
+ * What the host compared. testing.sh runs `( COMMAND ) > actual`, and a case
+ * may name `actual` as its own output file (`uniq - actual`), so a run that
+ * printed nothing is judged by the file it wrote.
+ */
+function produced(run: CaseRun): Uint8Array {
+  return run.stdout.length === 0 && run.outputFile !== null ? run.outputFile : run.stdout;
+}
+
 function replayInput(out: string, recorded: string): CaseInput {
   const cwd = readFileSync(join(recorded, "cwd"), "utf8");
   const hashes = new Map<string, string>();
@@ -199,6 +215,7 @@ function replayInput(out: string, recorded: string): CaseInput {
     source: readFileSync(join(recorded, "cmd"), "utf8").replace(/\bbusybox\s+(?=[a-z])/g, ""),
     stdin: readFileSync(join(recorded, "stdin")),
     env,
+    outputFile: "actual",
   };
 }
 

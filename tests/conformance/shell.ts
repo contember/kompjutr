@@ -1,6 +1,8 @@
 // One kompjutr shell per case, over a fresh SQLite filesystem seeded from a
 // host directory snapshot.
 
+import { join } from "node:path";
+
 import { createFilesystem } from "../../packages/do/src/fs/filesystem.js";
 import type { WriteEntry } from "../../packages/do/src/fs/types.js";
 import { createShell } from "../../packages/do/src/shell/index.js";
@@ -18,6 +20,8 @@ export interface CaseRun {
   readonly stdout: Uint8Array;
   readonly stderr: Uint8Array;
   readonly exitCode: number;
+  /** The bytes of `CaseInput.outputFile` after the run, or null when it was not written. */
+  readonly outputFile: Uint8Array | null;
 }
 
 export type CaseOutcome =
@@ -33,6 +37,8 @@ export interface CaseInput {
   readonly source: string;
   readonly stdin?: Uint8Array;
   readonly env: Readonly<Record<string, string>>;
+  /** A file, relative to `cwd`, that the case may write in place of stdout. */
+  readonly outputFile?: string;
 }
 
 export async function runCase(input: CaseInput): Promise<CaseOutcome> {
@@ -56,9 +62,17 @@ export async function runCase(input: CaseInput): Promise<CaseOutcome> {
         timeout,
       ]);
       if (run === null) return { kind: "timeout" };
+      const outputPath = input.outputFile === undefined ? null : join(input.cwd, input.outputFile);
+      const written = outputPath === null ? null : fs.stat(outputPath);
       return {
         kind: "ran",
-        run: { stdout: run.stdout, stderr: run.stderr, exitCode: run.exitCode },
+        run: {
+          stdout: run.stdout,
+          stderr: run.stderr,
+          exitCode: run.exitCode,
+          outputFile:
+            outputPath !== null && written?.type === "file" ? fs.readFile(outputPath) : null,
+        },
       };
     } finally {
       clearTimeout(timer);

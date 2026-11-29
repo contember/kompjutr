@@ -356,10 +356,31 @@ describe("retained-memory bounds", () => {
       },
     });
     expect(await headBounded.run("head -1 probe")).toMatchObject({ stdout: "xxxx", exitCode: 0 });
-    expect(await tailBounded.run("tail -1 probe")).toMatchObject({ stdout: "xxxx\n", exitCode: 0 });
+    expect(await tailBounded.run("tail -1 probe")).toMatchObject({ stdout: "xxxx", exitCode: 0 });
     fs.writeFile("/repo/probe", ENCODER.encode("xxxxx"));
     expect((await headBounded.run("head -1 probe")).exitCode).toBe(2);
     expect((await tailBounded.run("tail -1 probe")).exitCode).toBe(2);
+  });
+  it("releases what paste and tail hold when their consumer stops early", async () => {
+    const WIDE = { maxOutputBytes: 1_000_000, maxOperations: 10_000, readBudget: 1_500_000 };
+    // Each iteration abandons the command after one byte. A reservation that
+    // outlived its command would accumulate until the budget failed.
+    fs.writeFiles([
+      { path: "/repo/huge", bytes: ENCODER.encode(`${"x".repeat(99)}\n`.repeat(1200)) },
+      { path: "/repo/big", bytes: ENCODER.encode(`${"x".repeat(299)}\n`.repeat(30)) },
+    ]);
+    const paste = createShell({ fs, cwd: "/repo", limits: { ...WIDE, maxRetainedBytes: 400_000 } });
+    const run = await paste.run(
+      "for i in 1 2 3 4 5 6 7 8 9 10; do paste huge huge | head -c 1; done",
+    );
+    expect(run).toMatchObject({ stdout: "x".repeat(10), exitCode: 0 });
+    const tail = createShell({
+      fs,
+      cwd: "/repo",
+      limits: { ...WIDE, readBudget: 512, maxRetainedBytes: 6000 },
+    });
+    const tailed = await tail.run("for i in $(seq 22); do cat big | tail -n 2 | head -c 1; done");
+    expect(tailed).toMatchObject({ stdout: "x".repeat(22), exitCode: 0 });
   });
   it("rolls a redirect back when an upstream retained limit fails", async () => {
     fs.writeFiles([{ path: "/repo/target", bytes: ENCODER.encode("old") }]);

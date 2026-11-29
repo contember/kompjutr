@@ -67,6 +67,20 @@ export class ShellLimitError extends Error {
   }
 }
 
+/**
+ * Raised by a filesystem call made after the command's stop signal fired, as
+ * when `timeout` gave up on it: the work it would do no longer belongs to the run.
+ */
+export class CommandStoppedError extends Error {
+  // Not an `E…` errno, so no command mistakes it for a filesystem error and carries on.
+  readonly code = "COMMAND_STOPPED";
+
+  constructor() {
+    super("the command was stopped");
+    this.name = "CommandStoppedError";
+  }
+}
+
 /** Tracks live intermediate bytes. Callers release reservations as buffers leave scope. */
 export class RetainedBudget {
   #held = 0;
@@ -107,26 +121,62 @@ export class RetainedBudget {
   }
 }
 
+/** Read as an empty, read-only file; writing it as an operand still fails. */
+export const DEV_NULL = "/dev/null";
+
+function devNullStat(): Stat {
+  return {
+    type: "file",
+    mode: 0o666,
+    size: 0,
+    mtime: 0,
+    ino: 0,
+    nlink: 1,
+    rev: 0,
+    target: null,
+    contentId: null,
+  };
+}
+
 /**
  * The filesystem, with every call counted against `maxOperations`.
  *
  * Only the surface commands actually use is exposed. A command that wants
  * something else has to be given it here, which is the point: the set of
  * things a command can do to the database stays visible in one file.
+ * `/dev/null` is served here, without a query, so every command reads it.
  */
 export class BoundedFs {
-  #operations = 0;
+  readonly #ledger: { operations: number };
+  readonly #signal: AbortSignal | null;
   readonly retained: RetainedBudget;
 
   constructor(
     private readonly fs: Filesystem,
     private readonly limits: Limits,
+    shared?: {
+      readonly retained: RetainedBudget;
+      readonly ledger: { operations: number };
+      readonly signal: AbortSignal;
+    },
   ) {
-    this.retained = new RetainedBudget(limits.maxRetainedBytes ?? DEFAULT_RETAINED_BYTES);
+    this.retained =
+      shared?.retained ?? new RetainedBudget(limits.maxRetainedBytes ?? DEFAULT_RETAINED_BYTES);
+    this.#ledger = shared?.ledger ?? { operations: 0 };
+    this.#signal = shared?.signal ?? null;
+  }
+
+  /** The same budgets through a view whose every call fails once `signal` aborts. */
+  until(signal: AbortSignal): BoundedFs {
+    return new BoundedFs(this.fs, this.limits, {
+      retained: this.retained,
+      ledger: this.#ledger,
+      signal: this.#signal === null ? signal : AbortSignal.any([this.#signal, signal]),
+    });
   }
 
   get operations(): number {
-    return this.#operations;
+    return this.#ledger.operations;
   }
 
   get readBudget(): number {
@@ -138,8 +188,9 @@ export class BoundedFs {
   }
 
   #charge(): void {
-    this.#operations++;
-    if (this.#operations > this.limits.maxOperations) {
+    if (this.#signal?.aborted === true) throw new CommandStoppedError();
+    this.#ledger.operations++;
+    if (this.#ledger.operations > this.limits.maxOperations) {
       throw new ShellLimitError(
         "operations",
         `exceeded ${this.limits.maxOperations} filesystem operations`,
@@ -153,21 +204,25 @@ export class BoundedFs {
   }
 
   stat(path: string): Stat | null {
+    if (path === DEV_NULL) return devNullStat();
     this.#charge();
     return this.fs.stat(path);
   }
 
   statTarget(path: string): Stat | null {
+    if (path === DEV_NULL) return devNullStat();
     this.#charge();
     return this.fs.statTarget(path);
   }
 
   readFile(path: string): Uint8Array {
+    if (path === DEV_NULL) return new Uint8Array();
     this.#charge();
     return this.fs.readFile(path);
   }
 
   readRange(path: string, offset: number, length: number): Uint8Array {
+    if (path === DEV_NULL) return new Uint8Array();
     this.#charge();
     return this.fs.readRange(path, offset, length);
   }
@@ -210,8 +265,15 @@ export class BoundedFs {
   }
 
   readFiles(paths: readonly string[], options?: ReadOptions): ReadBatch {
-    this.#charge();
-    return this.fs.readFiles(paths, options);
+    if (!paths.includes(DEV_NULL)) {
+      this.#charge();
+      return this.fs.readFiles(paths, options);
+    }
+    const others = paths.filter((path) => path !== DEV_NULL);
+    const batch: ReadBatch =
+      others.length === 0 ? { files: new Map(), remaining: [] } : this.readFiles(others, options);
+    batch.files.set(DEV_NULL, new Uint8Array());
+    return batch;
   }
 
   glob(root: string, pattern: string, options?: { limit?: number }): string[] {
@@ -235,8 +297,19 @@ export class BoundedFs {
   }
 
   copyFiles(entries: readonly CopyEntry[], options?: CopyOptions): CopyBatch {
-    this.#charge();
-    return this.fs.copyFiles(entries, options);
+    // Copying /dev/null reads it: the destination becomes an empty file.
+    const fromNull = entries.filter((entry) => entry.source === DEV_NULL);
+    if (fromNull.length === 0) {
+      this.#charge();
+      return this.fs.copyFiles(entries, options);
+    }
+    this.writeFiles(
+      fromNull.map((entry) => ({ path: entry.destination, bytes: new Uint8Array() })),
+    );
+    return {
+      copied: fromNull.length,
+      remaining: entries.filter((entry) => entry.source !== DEV_NULL),
+    };
   }
 
   touchFiles(paths: readonly string[], options?: TouchOptions): void {
@@ -300,6 +373,8 @@ export class BoundedFs {
 
 export interface CommandContext {
   readonly fs: BoundedFs;
+  /** Fires when whoever invoked this command stopped waiting for it. */
+  readonly signal?: AbortSignal;
   /** Absolute, already resolved against the session. */
   readonly cwd: string;
   /** Arguments after the command name, globs already expanded. */
@@ -327,8 +402,10 @@ export interface CommandContext {
   diagnostic(bytes: Uint8Array): void;
   /** Write a diagnostic. Already honours `2>/dev/null` and `2>&1`. */
   warn(message: string): void;
-  /** Change the session's working directory. Only `cd` uses it. */
+  /** Change the session's working directory, recording `OLDPWD`. Only `cd` uses it. */
   chdir(path: string): void;
+  /** `$OLDPWD`, for `cd -`. */
+  readonly oldpwd: string | undefined;
   /**
    * Run another registered command. `xargs`, `find -exec`, and `env` use it; it exists as
    * a named seam rather than a registry handed to every command so that the
@@ -350,6 +427,10 @@ export interface CommandContext {
 export interface InvokeOptions {
   /** Replaces the environment the sub-invocation sees, as `env NAME=value cmd` does. */
   readonly env?: Readonly<Record<string, string>>;
+  /** What the sub-invocation reads; none by default, as `xargs` gives its commands. */
+  readonly stdin?: ByteStream | null;
+  /** Stops the sub-invocation: its filesystem calls fail and a `sleep` ends. */
+  readonly signal?: AbortSignal;
 }
 
 export interface CommandOutput {

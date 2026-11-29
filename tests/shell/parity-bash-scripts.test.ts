@@ -263,10 +263,7 @@ describe("script refusals and located diagnostics", () => {
   it.each([
     ["test -p x", "bash: line 1: test: -p is not supported\n"],
     ["test a -nt b", "bash: line 1: test: -nt is not supported\n"],
-    [
-      "true\ntest a = a -a b = b",
-      "bash: line 2: test: expressions with more than four arguments are not supported\n",
-    ],
+    ["true\ntest a = a -a b -nt c", "bash: line 2: test: -nt is not supported\n"],
   ])("refuses %j by name", async (source, stderr) => {
     const run = await shell.run(source);
     expect(run.exitCode).toBe(2);

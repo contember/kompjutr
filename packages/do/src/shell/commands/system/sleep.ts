@@ -23,6 +23,15 @@ const SPEC: CommandSpec = {
   ],
 };
 
+/** `NUMBER[SUFFIX]` in seconds, `inf` as infinity, or null when malformed. */
+export function intervalSeconds(operand: string): number | null {
+  if (INFINITE.test(operand)) return Number.POSITIVE_INFINITY;
+  const match = INTERVAL.exec(operand);
+  if (match === null) return null;
+  const [, mantissa = "0", exponent = "", unit = ""] = match;
+  return Number(`${mantissa}${exponent}`) * (UNIT_SECONDS[unit] ?? 1);
+}
+
 export const sleep: Command = async (context) => {
   let operands: readonly string[];
   try {
@@ -45,17 +54,9 @@ export const sleep: Command = async (context) => {
       context.warn(`hexadecimal interval '${operand}' is not supported`);
       return result(empty(), FAILED);
     }
-    if (INFINITE.test(operand)) {
-      total = Number.POSITIVE_INFINITY;
-      continue;
-    }
-    const match = INTERVAL.exec(operand);
-    if (match === null) {
-      invalid.push(operand);
-      continue;
-    }
-    const [, mantissa = "0", exponent = "", unit = ""] = match;
-    total += Number(`${mantissa}${exponent}`) * (UNIT_SECONDS[unit] ?? 1);
+    const interval = intervalSeconds(operand);
+    if (interval === null) invalid.push(operand);
+    else total += interval;
   }
   if (invalid.length > 0) {
     for (const operand of invalid) context.warn(`invalid time interval '${operand}'`);
@@ -69,6 +70,19 @@ export const sleep: Command = async (context) => {
     return result(empty(), FAILED);
   }
 
-  await new Promise<void>((resolve) => setTimeout(resolve, total * 1000));
+  // A stopped sleep clears its timer, so nothing outlives the run that gave up on it.
+  const signal = context.signal;
+  await new Promise<void>((resolve) => {
+    if (signal?.aborted === true) return resolve();
+    const timer = setTimeout(resolve, total * 1000);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
   return result(empty());
 };

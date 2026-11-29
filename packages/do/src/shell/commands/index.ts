@@ -10,6 +10,7 @@ import { type Command, type CommandResult, fail } from "../exec/context.js";
 import { awkCommands } from "./awk/index.js";
 import { columnCommands } from "./columns/index.js";
 import { exit } from "./control.js";
+import { cmp } from "./diff/cmp.js";
 import { diff } from "./diff/diff.js";
 import { echo } from "./echo.js";
 import { fileCommands } from "./files.js";
@@ -20,9 +21,9 @@ import { linkCommands } from "./links/index.js";
 import { listCommands } from "./list.js";
 import { basename, dirname } from "./names.js";
 import { patchCommands } from "./patch/index.js";
-import { printf } from "./printf.js";
+import { printf } from "./printf/printf.js";
 import { readCommands } from "./read.js";
-import { grep } from "./search/grep.js";
+import { egrep, fgrep, grep } from "./search/grep.js";
 import { rg } from "./search/rg.js";
 import { sed } from "./sed/sed.js";
 import { systemCommands } from "./system/index.js";
@@ -37,10 +38,13 @@ import { xargs } from "./xargs.js";
 export function builtinCommands(): Map<string, Command> {
   const raw = new Map<string, Command>([
     ["grep", grep],
+    ["egrep", egrep],
+    ["fgrep", fgrep],
     ["rg", rg],
     ["printf", printf],
     ["exit", exit],
     ["echo", echo],
+    ["cmp", cmp],
     ["diff", diff],
     ["find", find],
     ["xargs", xargs],

@@ -55,6 +55,17 @@ export const xargs: Command = async (context) => {
         case "--no-run-if-empty":
           skipWhenEmpty = true;
           break;
+        case "-P":
+        case "--max-procs":
+          // Commands run one after another in one isolate; a parallelism
+          // request is valid and changes only the order output could interleave in.
+          if (!/^[0-9]+$/.test(flag.value ?? "")) {
+            return fail(
+              context,
+              `invalid number "${flag.value ?? ""}" for -P option\nTry 'xargs --help' for more information.`,
+            );
+          }
+          break;
         default:
           throw new UsageError(`unrecognized option '${flag.name}'`);
       }
@@ -193,7 +204,16 @@ function runGroups(
   return { stdout, status: () => status, truncated: () => truncated };
 }
 
-const VALUED = new Set(["-n", "-I", "-d", "--max-args", "--replace", "--delimiter"]);
+const VALUED = new Set([
+  "-n",
+  "-I",
+  "-d",
+  "-P",
+  "--max-args",
+  "--replace",
+  "--delimiter",
+  "--max-procs",
+]);
 const BOOLEAN = new Set(["-0", "-r", "--null", "--no-run-if-empty"]);
 
 /** xargs's own flags, up to the command name. Everything after is the command's. */

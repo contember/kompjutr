@@ -1,16 +1,46 @@
 // `pwd`, `cd`, `true`, `:`, `false`, `which`, `type`, `command`, `sort`, `uniq`.
 
 import { normalize } from "../../fs/path.js";
-import { type ByteStream, decode, encode, lines } from "../exec/bytes.js";
-import { type Command, fail, result } from "../exec/context.js";
+import { type ByteStream, concat, drainBounded, encode, lines } from "../exec/bytes.js";
+import { type Command, type CommandResult, fail, result } from "../exec/context.js";
+import { strerror } from "../exec/errno.js";
 import { resolve } from "../exec/execute.js";
-import { parseFlags } from "./flags.js";
+import { isFilesystemError } from "../exec/redirections.js";
+import { count, parseFlags } from "./flags.js";
 import { isKnown } from "./lookup/known.js";
 import { command, type } from "./lookup/type.js";
 import { sort } from "./sort/sort.js";
 
 export { registerKnownCommands } from "./lookup/known.js";
 export { sort };
+
+const NEWLINE_BYTES = Uint8Array.of(0x0a);
+const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
+
+/** One char per byte, so string offsets are byte offsets. */
+function byteString(bytes: Uint8Array): string {
+  let text = "";
+  for (let start = 0; start < bytes.length; start += 8192) {
+    text += String.fromCharCode(...bytes.subarray(start, start + 8192));
+  }
+  return text;
+}
+
+/** The first `count` UTF-8 characters of a byte string; all of it when it is not UTF-8. */
+function firstCharacters(text: string, count: number): string {
+  const bytes = Uint8Array.from(text, (char) => char.charCodeAt(0));
+  try {
+    STRICT_UTF8.decode(bytes);
+  } catch {
+    return text;
+  }
+  let seen = 0;
+  for (let index = 0; index < text.length; index++) {
+    // A byte that is not a continuation byte starts a character.
+    if ((text.charCodeAt(index) & 0xc0) !== 0x80 && seen++ === count) return text.slice(0, index);
+  }
+  return text;
+}
 
 function* nothing(): ByteStream {
   // Nothing.
@@ -29,9 +59,13 @@ export const pwd: Command = (context) => result(one(encode(`${context.cwd}\n`)))
  * must never hold a `cwd` that is not there.
  */
 export const cd: Command = (context) => {
-  const target = context.argv[0];
-  if (target === undefined) return fail(context, "no target directory", 2);
+  const operand = context.argv[0];
+  if (operand === undefined) return fail(context, "no target directory", 2);
   if (context.argv.length > 1) return fail(context, "too many arguments", 2);
+  // `cd -` goes to `$OLDPWD` and prints where it landed, as Bash does.
+  const back = operand === "-";
+  const target = back ? context.oldpwd : operand;
+  if (target === undefined) return fail(context, "OLDPWD not set");
 
   const path = normalize(resolve(context.cwd, target));
   const stat = context.fs.statTarget(path);
@@ -39,7 +73,7 @@ export const cd: Command = (context) => {
   if (stat.type !== "dir") return fail(context, `${target}: Not a directory`);
 
   context.chdir(path);
-  return result(nothing());
+  return result(back ? one(encode(`${path}\n`)) : nothing());
 };
 
 export const yes: Command = () => result(nothing(), 0);
@@ -58,32 +92,79 @@ export const which: Command = (context) => {
 
 export const uniq: Command = (context) => {
   const parsed = parseFlags(context.argv, {
-    boolean: new Set(["-c", "-d", "-u", "--count"]),
-    valued: new Set(),
+    boolean: new Set(["-c", "-d", "-u", "-i", "--count", "--ignore-case"]),
+    valued: new Set(["-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars"]),
   });
-  const flags = new Set(parsed.flags.map((flag) => flag.name));
-  const withCount = flags.has("-c") || flags.has("--count");
-  const onlyRepeated = flags.has("-d");
-  const onlyUnique = flags.has("-u");
+  let withCount = false;
+  let onlyRepeated = false;
+  let onlyUnique = false;
+  let ignoreCase = false;
+  let skipFields = 0;
+  let skipChars = 0;
+  let checkChars: number | null = null;
+  for (const flag of parsed.flags) {
+    if (flag.name === "-c" || flag.name === "--count") withCount = true;
+    else if (flag.name === "-d") onlyRepeated = true;
+    else if (flag.name === "-u") onlyUnique = true;
+    else if (flag.name === "-i" || flag.name === "--ignore-case") ignoreCase = true;
+    else if (flag.name === "-f" || flag.name === "--skip-fields")
+      skipFields = count(flag.value ?? "", "-f");
+    else if (flag.name === "-s" || flag.name === "--skip-chars")
+      skipChars = count(flag.value ?? "", "-s");
+    else checkChars = count(flag.value ?? "", "-w");
+  }
+  if (parsed.operands.length > 2) {
+    context.diagnostic(
+      encode(
+        `error: unexpected value '${parsed.operands[2] ?? ""}' for '[files]...' found; no more were expected\n\nUsage: uniq [OPTION]... [INPUT [OUTPUT]]\n\nFor more information, try '--help'.\n`,
+      ),
+    );
+    return result(nothing(), 1);
+  }
+  const [input, output = "-"] = parsed.operands;
+  // The part of a line uniq compares, as uutils 0.2.2 cuts it: `-f` fields
+  // (blanks, then non-blanks) and `-s` bytes skipped, then at most `-w` UTF-8
+  // characters kept (all of an invalid line). `-i` folds ASCII only.
+  const keyOf = (line: Uint8Array): string => {
+    let rest = byteString(line);
+    for (let field = 0; field < skipFields; field++) rest = rest.replace(/^[ \t]*[^ \t]*/, "");
+    rest = rest.slice(skipChars);
+    if (checkChars !== null) rest = firstCharacters(rest, checkChars);
+    return ignoreCase ? rest.replace(/[A-Z]/g, (letter) => letter.toLowerCase()) : rest;
+  };
 
-  const source = sourceFor(context, parsed.operands);
+  if (input !== undefined && input !== "-") {
+    const path = resolve(context.cwd, input);
+    if (context.fs.statTarget(path) === null) {
+      return fail(context, `Could not open ${input}: No such file or directory`);
+    }
+    // uutils truncates OUTPUT before reading INPUT, so naming one file twice
+    // empties it; that loss is refused rather than reproduced.
+    if (output !== "-" && resolve(context.cwd, output) === path) {
+      return fail(context, `OUTPUT '${output}' is the INPUT; refusing to empty it`);
+    }
+  }
+  const source = sourceFor(context, input === undefined ? [] : [input]);
   if (source === null) return result(nothing());
 
   const stream = (async function* (): ByteStream {
-    let previous: string | null = null;
+    let previous: Uint8Array | null = null;
+    let previousKey: string | null = null;
     let releasePrevious: (() => void) | null = null;
     let run = 0;
     const flush = function* (): ByteStream {
       if (previous === null) return;
       if (onlyRepeated && run < 2) return;
       if (onlyUnique && run > 1) return;
-      yield encode(withCount ? `${String(run).padStart(7)} ${previous}\n` : `${previous}\n`);
+      if (withCount) yield encode(`${String(run).padStart(7)} `);
+      yield concat([previous, NEWLINE_BYTES]);
     };
     try {
       for await (const text of lines(source, context.fs.retained)) {
-        const release = context.fs.retained.retain(text.length * 2, "uniq line");
-        const value = decode(text);
-        if (value === previous) {
+        const release = context.fs.retained.retain(text.length * 3, "uniq line");
+        const value = text.slice();
+        const key = keyOf(value);
+        if (key === previousKey) {
           release();
           run++;
           continue;
@@ -91,6 +172,7 @@ export const uniq: Command = (context) => {
         yield* flush();
         releasePrevious?.();
         previous = value;
+        previousKey = key;
         releasePrevious = release;
         run = 1;
       }
@@ -99,8 +181,26 @@ export const uniq: Command = (context) => {
       releasePrevious?.();
     }
   })();
-  return result(stream);
+  return output === "-" ? result(stream) : publishTo(context, output, stream);
 };
+
+/** uniq's OUTPUT operand: the whole output, written once the input ends. */
+async function publishTo(
+  context: Parameters<Command>[0],
+  output: string,
+  stream: ByteStream,
+): Promise<CommandResult> {
+  const held = await drainBounded(stream, context.fs.retained, "uniq output");
+  try {
+    context.fs.writeFileStream(resolve(context.cwd, output), [held.bytes]);
+    return result(nothing());
+  } catch (error) {
+    if (!isFilesystemError(error)) throw error;
+    return fail(context, `Could not open ${output}: ${strerror(error)}`);
+  } finally {
+    held.release();
+  }
+}
 
 function sourceFor(
   context: Parameters<Command>[0],

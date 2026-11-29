@@ -2,8 +2,8 @@
 // searched, BRE unless `-E`. See docs/archive/plans/shell.md §5.1 for the six ways
 // this differs from `rg`, which shares the engine below it.
 
-import { empty } from "../../exec/bytes.js";
-import { type Command, fail } from "../../exec/context.js";
+import { decode, drainBounded, empty } from "../../exec/bytes.js";
+import { type Command, type CommandContext, type CommandResult, fail } from "../../exec/context.js";
 import { resolve } from "../../exec/execute.js";
 import { count, parseFlags, UsageError } from "../flags.js";
 import { compilePatternSet, type Dialect, literalNeedle, PatternError } from "./regex.js";
@@ -48,10 +48,25 @@ const SPEC = {
     "--no-filename",
     "--with-filename",
   ]),
-  valued: new Set(["-A", "-B", "-C", "-e", "-m", "--include", "--exclude", "--regexp"]),
+  valued: new Set([
+    "-A",
+    "-B",
+    "-C",
+    "-e",
+    "-f",
+    "-m",
+    "--include",
+    "--exclude",
+    "--regexp",
+    "--file",
+  ]),
 };
 
-export const grep: Command = (context) => {
+export const grep: Command = (context) => grepAs(context, "bre");
+export const egrep: Command = (context) => grepAs(context, "ere");
+export const fgrep: Command = (context) => grepAs(context, "fixed");
+
+async function grepAs(context: CommandContext, initial: Dialect): Promise<CommandResult> {
   try {
     const parsed = parseFlags(context.argv, SPEC);
 
@@ -59,7 +74,7 @@ export const grep: Command = (context) => {
     let ignoreCase = false;
     let lineNumbers = false;
     let invert = false;
-    let dialect: Dialect = "bre";
+    let dialect: Dialect = initial;
     let mode: SearchRequest["mode"] = "content";
     let wholeWord = false;
     let wholeLine = false;
@@ -73,6 +88,8 @@ export const grep: Command = (context) => {
     const include: string[] = [];
     const exclude: string[] = [];
     const patterns: string[] = [];
+    /** `-e` and `-f` both name the patterns, even when `-f` reads none. */
+    let patternsGiven = false;
 
     for (const flag of parsed.flags) {
       switch (flag.name) {
@@ -155,8 +172,17 @@ export const grep: Command = (context) => {
         }
         case "-e":
         case "--regexp":
+          patternsGiven = true;
           if (flag.value !== null) patterns.push(flag.value);
           break;
+        case "-f":
+        case "--file": {
+          patternsGiven = true;
+          const read = await patternFile(context, flag.value ?? "");
+          if (read.kind === "error") return fail(context, read.message, 2);
+          patterns.push(...read.patterns);
+          break;
+        }
         case "--include":
           if (flag.value !== null) include.push(flag.value);
           break;
@@ -171,7 +197,7 @@ export const grep: Command = (context) => {
     }
 
     let operands = parsed.operands;
-    if (patterns.length === 0) {
+    if (!patternsGiven) {
       const [first, ...rest] = operands;
       if (first === undefined) throw new UsageError("usage: grep [OPTION]... PATTERN [FILE]...");
       patterns.push(first);
@@ -185,7 +211,15 @@ export const grep: Command = (context) => {
       path: resolve(context.cwd, operand),
       operand,
     }));
-    const compiled = compilePatternSet(patterns, { dialect, ignoreCase, wholeWord, wholeLine });
+    // GNU grep with no pattern at all (an empty `-f` file) selects nothing
+    // and reads nothing; `-v` then selects every line.
+    if (patterns.length === 0 && !invert && mode !== "files-without-match") {
+      return { stdout: empty(), status: () => 1, truncated: () => false };
+    }
+    const compiled =
+      patterns.length === 0
+        ? NEVER
+        : compilePatternSet(patterns, { dialect, ignoreCase, wholeWord, wholeLine });
     // The SQL content predicate only answers a case-sensitive, positive
     // substring search: `instr` has no case folding and cannot prove the
     // absence an inverted search asks about.
@@ -284,4 +318,36 @@ export const grep: Command = (context) => {
     }
     throw error;
   }
-};
+}
+
+const NEVER = /(?!)/gu;
+
+/** `-f FILE`: one pattern per line, no pattern for a final newline; `-` is stdin. */
+async function patternFile(
+  context: CommandContext,
+  name: string,
+): Promise<{ kind: "read"; patterns: string[] } | { kind: "error"; message: string }> {
+  let text: string;
+  if (name === "-") {
+    if (context.stdin === null) return { kind: "read", patterns: [] };
+    const held = await drainBounded(context.stdin, context.fs.retained, "grep -f input");
+    try {
+      text = decode(held.bytes);
+    } finally {
+      held.release();
+    }
+  } else {
+    const path = resolve(context.cwd, name);
+    const stat = context.fs.statTarget(path);
+    if (stat === null) return { kind: "error", message: `${name}: No such file or directory` };
+    if (stat.type !== "file") return { kind: "error", message: `${name}: Is a directory` };
+    const release = context.fs.retained.retain(stat.size, "grep -f file");
+    try {
+      text = decode(context.fs.readFile(path));
+    } finally {
+      release();
+    }
+  }
+  if (text === "") return { kind: "read", patterns: [] };
+  return { kind: "read", patterns: (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n") };
+}

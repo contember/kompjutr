@@ -66,14 +66,10 @@ describe("env", () => {
     });
   });
 
-  it("refuses to run a command that could not read this stage's input", async () => {
+  it("hands the command this stage's input", async () => {
     const { shell } = subject();
     const run = await shell.run("echo hi | env base64");
-    expect(run).toMatchObject({
-      stdout: "",
-      stderr: "env: cannot run 'base64' with standard input: the invoked command cannot read it\n",
-      exitCode: 125,
-    });
+    expect(run).toMatchObject({ stdout: "aGkK\n", stderr: "", exitCode: 0 });
   });
 
   it("refuses the options it does not implement", async () => {
@@ -82,6 +78,40 @@ describe("env", () => {
     expect(run).toMatchObject({
       stderr: "env: option '--chdir' is not supported\n",
       exitCode: 125,
+    });
+  });
+});
+
+describe("whoami and nproc answer for the isolate, not the host", () => {
+  it("whoami names the user the run environment names", async () => {
+    const { shell } = subject();
+    expect(await shell.run("whoami", { env: { USER: "ada" } })).toMatchObject({
+      stdout: "ada\n",
+      exitCode: 0,
+    });
+    expect((await shell.run("whoami", { env: { LOGNAME: "bob" } })).stdout).toBe("bob\n");
+  });
+
+  it("whoami fails when the environment names no user", async () => {
+    const { shell } = subject();
+    expect(await shell.run("whoami")).toMatchObject({
+      stdout: "",
+      stderr: "whoami: the environment names no user (USER or LOGNAME)\n",
+      exitCode: 1,
+    });
+  });
+
+  it("nproc is one processor, whatever --ignore asks", async () => {
+    const { shell } = subject();
+    expect((await shell.run("nproc; nproc --all; nproc --ignore=4")).stdout).toBe("1\n1\n1\n");
+  });
+
+  it("nproc rejects a count that is not a number", async () => {
+    const { shell } = subject();
+    expect(await shell.run("nproc --ignore=x")).toMatchObject({
+      stdout: "",
+      stderr: "nproc: 'x' is not a valid number: invalid digit found in string\n",
+      exitCode: 1,
     });
   });
 });
@@ -324,8 +354,11 @@ describe("checksums and base64 under the retained budget", () => {
     expect(run.peakRetainedBytes).toBeLessThanOrEqual(512 * 1024);
   });
 
-  it("does not register md5sum: crypto.subtle has no MD5", async () => {
-    const { shell } = subject();
-    expect((await shell.run("md5sum a.txt")).exitCode).toBe(127);
+  it("holds an md5sum input whole too, with its own digest", async () => {
+    const { shell, fs } = subject({ limits });
+    fs.writeFiles([{ path: "/repo/big.bin", bytes: new Uint8Array(600 * 1024), mode: 0o644 }]);
+    const run = await shell.run("md5sum big.bin");
+    expect(run.exitCode).not.toBe(0);
+    expect(run.stderr).toContain("retained-memory limit");
   });
 });

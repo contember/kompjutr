@@ -4,7 +4,7 @@
 // delete and costs what removing one file costs — the §7 target that makes
 // `rm -rf` on a 5,000-file tree O(1) rather than O(files).
 
-import { basename, join } from "../../fs/path.js";
+import { basename, dirname, join } from "../../fs/path.js";
 import type { CopyEntry } from "../../fs/types.js";
 import type { ByteStream } from "../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../exec/context.js";
@@ -33,9 +33,18 @@ export const cp: Command = (context) => {
 
     const destinationStat = context.fs.stat(destination);
     const intoDirectory = destinationStat?.type === "dir";
+    const destinationOperand = operands[paths.length] ?? "";
     if (paths.length > 1 && !intoDirectory) {
-      return fail(context, `target '${operands[paths.length] ?? ""}' is not a directory`, 2);
+      return fail(context, `target '${destinationOperand}' is not a directory`, 2);
     }
+    // A new file needs an existing directory to land in; the copy never creates one.
+    const parent = intoDirectory ? null : context.fs.statTarget(dirname(destination));
+    const missingParent =
+      intoDirectory || parent?.type === "dir"
+        ? null
+        : parent === null
+          ? "No such file or directory (os error 2)"
+          : "Not a directory (os error 20)";
 
     // As GNU cp: a source that cannot be copied is reported and skipped, the
     // rest are copied, and the exit status is 1.
@@ -45,6 +54,11 @@ export const cp: Command = (context) => {
       const stat = context.fs.stat(source);
       if (stat === null) {
         context.warn(`cannot stat '${operand}': No such file or directory`);
+        status = 1;
+        continue;
+      }
+      if (missingParent !== null) {
+        context.warn(`'${operand}' -> '${destinationOperand}': ${missingParent}`);
         status = 1;
         continue;
       }

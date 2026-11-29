@@ -13,6 +13,7 @@ import {
   result,
 } from "../exec/context.js";
 import { resolve } from "../exec/execute.js";
+import { allButLastBytes, allButLastLines } from "./all-but.js";
 import { type CatArguments, parseCatArguments } from "./cat/options.js";
 import { CatRenderer } from "./cat/render.js";
 import { count, parseFlags, UsageError } from "./flags.js";
@@ -161,14 +162,20 @@ export const head: Command = (context) => {
       valued: new Set(["-n", "-c", "--lines", "--bytes"]),
     });
     let wanted = shorthand ?? 10;
+    /** `-n -N`, `-c -N`: all but the last N. */
+    let allBut = false;
     let unit: "lines" | "bytes" = "lines";
     let headings: "auto" | "always" | "never" = "auto";
     for (const flag of parsed.flags) {
       if (flag.name === "-n" || flag.name === "--lines") {
-        wanted = count(flag.value ?? "", "-n");
+        const value = flag.value ?? "";
+        allBut = value.startsWith("-");
+        wanted = count(allBut ? value.slice(1) : value, "-n");
         unit = "lines";
       } else if (flag.name === "-c" || flag.name === "--bytes") {
-        wanted = count(flag.value ?? "", "-c");
+        const value = flag.value ?? "";
+        allBut = value.startsWith("-");
+        wanted = count(allBut ? value.slice(1) : value, "-c");
         unit = "bytes";
       } else if (flag.name === "-q") {
         headings = "never";
@@ -177,18 +184,37 @@ export const head: Command = (context) => {
       }
     }
     const operands = parsed.operands;
+    const selectStream = (source: ByteStream): ByteStream =>
+      allBut
+        ? allButLast(context, source, unit, wanted)
+        : unit === "bytes"
+          ? takeBytes(source, wanted)
+          : takeLines(source, wanted);
 
     if (operands.length > 0) {
       let status = 0;
-      const stdout = headFiles(context, operands, wanted, unit, headings, () => {
-        status = 1;
-      });
+      const select = allBut
+        ? (path: string, stat: Stat) =>
+            allButLast(context, streamFile(context, path, stat.size, "head input"), unit, wanted)
+        : null;
+      const stdout = headFiles(
+        context,
+        operands,
+        wanted,
+        unit,
+        headings,
+        select,
+        selectStream,
+        () => {
+          status = 1;
+        },
+      );
       return { stdout, status: () => status, truncated: () => false };
     }
 
     const source = context.stdin;
     if (source === null) return result(empty());
-    const selected = unit === "bytes" ? takeBytes(source, wanted) : takeLines(source, wanted);
+    const selected = selectStream(source);
     return result(headings === "always" ? headed("standard input", selected) : selected);
   } catch (error) {
     if (error instanceof UsageError) return fail(context, error.message, 2);
@@ -196,17 +222,42 @@ export const head: Command = (context) => {
   }
 };
 
-function* headFiles(
+function allButLast(
+  context: CommandContext,
+  source: ByteStream,
+  unit: "lines" | "bytes",
+  dropped: number,
+): ByteStream {
+  return unit === "lines"
+    ? allButLastLines(source, dropped, context.fs.retained)
+    : allButLastBytes(source, dropped, context.fs.retained);
+}
+
+async function* headFiles(
   context: CommandContext,
   operands: readonly string[],
   wanted: number,
   unit: "lines" | "bytes",
   headings: "auto" | "always" | "never",
+  select: ((path: string, stat: Stat) => ByteStream) | null,
+  selectStream: (source: ByteStream) => ByteStream,
   failed: () => void,
 ): ByteStream {
   const showHeadings = headings === "always" || (headings === "auto" && operands.length > 1);
   let emittedSection = false;
+  // `-` reads standard input; a second `-` finds it already drained.
+  let stdin = context.stdin;
   for (const operand of operands) {
+    if (operand === "-") {
+      if (showHeadings) {
+        if (emittedSection) yield encode("\n");
+        yield encode("==> standard input <==\n");
+        emittedSection = true;
+      }
+      yield* selectStream(stdin ?? empty());
+      stdin = null;
+      continue;
+    }
     const path = resolve(context.cwd, operand);
     const stat = context.fs.stat(path);
     if (stat === null) {
@@ -219,7 +270,9 @@ function* headFiles(
       yield encode(`==> ${operand} <==\n`);
       emittedSection = true;
     }
-    if (unit === "lines") {
+    if (select !== null) {
+      yield* select(path, stat);
+    } else if (unit === "lines") {
       yield* headOfFile(context, path, stat.size, wanted);
     } else if (wanted > 0) {
       yield context.fs.readRange(path, 0, Math.min(stat.size, wanted));
@@ -239,8 +292,12 @@ function takeCountShorthand(argv: readonly string[]): {
 } {
   const rest: string[] = [];
   let shorthand: number | null = null;
-  for (const arg of argv) {
-    if (/^-[0-9]+$/.test(arg)) {
+  for (const [index, arg] of argv.entries()) {
+    // `-n -5`: the `-5` is the count's value, not the obsolete form.
+    const previous = argv[index - 1];
+    const isValue =
+      previous === "-n" || previous === "-c" || previous === "--lines" || previous === "--bytes";
+    if (/^-[0-9]+$/.test(arg) && !isValue) {
       shorthand = Number(arg.slice(1));
       continue;
     }
