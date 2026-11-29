@@ -311,7 +311,29 @@ export function readDollar(
   if (next === "{") return readBraced(source, start, quoted, nest);
   const name = identifierAt(source, start + 1);
   if (name === null) return null;
+  refuseComputed(name, start);
   return { part: { kind: "Parameter", name, quoted }, end: start + 1 + name.length };
+}
+
+/** Variables bash computes on every read; they would silently expand empty here. */
+const COMPUTED = new Set([
+  "RANDOM",
+  "SRANDOM",
+  "LINENO",
+  "PPID",
+  "BASHPID",
+  "SECONDS",
+  "EPOCHSECONDS",
+  "EPOCHREALTIME",
+]);
+
+function refuseComputed(name: string, start: number): void {
+  if (!COMPUTED.has(name)) return;
+  throw new ShellSyntaxError(
+    "parameter expansion",
+    `parameter expansion for $${name} is not supported: bash computes it`,
+    start,
+  );
 }
 
 function readBraced(
@@ -323,6 +345,7 @@ function readBraced(
   let index = start + 2;
   if (source.charAt(index) === "#") {
     const name = identifierAt(source, index + 1);
+    if (name !== null) refuseComputed(name, start);
     if (name !== null && source.charAt(index + 1 + name.length) === "}") {
       return {
         part: { kind: "ParameterLength", name, quoted },
@@ -336,6 +359,7 @@ function readBraced(
   }
   const name = identifierAt(source, index);
   if (name === null) throw unsupported(source, start, "parameter expansion");
+  refuseComputed(name, start);
   index += name.length;
   if (source.charAt(index) === "}") {
     return { part: { kind: "Parameter", name, quoted }, end: index + 1 };
