@@ -1,5 +1,5 @@
 import { type ByteStream, line } from "./bytes.js";
-import type { Frame, Runtime } from "./compound/frame.js";
+import { type Frame, nextDepth, type Runtime } from "./compound/frame.js";
 import type { CommandContext, CommandResult, InvokeOptions } from "./context.js";
 import type { HeldChunk, OutputDestination, ResolvedRedirections } from "./routing-types.js";
 import { diagnosticsFor } from "./stage-output.js";
@@ -8,6 +8,8 @@ import { diagnosticsFor } from "./stage-output.js";
 export interface StageLabel {
   readonly name: string;
   readonly line: number;
+  /** Bash's diagnostic prefix for this line: `bash: line N` or `environment: line N`. */
+  readonly location: string;
 }
 
 /**
@@ -53,8 +55,11 @@ export function commandContext(
     env,
     currentStatus: shell.status,
     now: runtime.now,
+    waits: runtime.waits,
+    definesFunction: (name) => shell.functions.has(name),
     mayExitRun: true,
     line: label.line,
+    location: label.location,
     limitHint,
     output,
     diagnostic,
@@ -65,18 +70,21 @@ export function commandContext(
       shell.cwd = path;
     },
     oldpwd: shell.variables.get("OLDPWD"),
-    invoke: (name, subArgv, options) => invokeFrom(context, name, subArgv, options),
+    invoke: (name, subArgv, options) => invokeFrom(context, frame.depth, name, subArgv, options),
   };
   // A sub-invocation derives from the context that invokes it, so a nested
   // one (`timeout 1 find -exec …`, `env A=1 xargs …`) keeps its stop signal and env.
+  // Each nesting is a stack level, so it counts toward the run's depth cap.
   const invokeFrom = async (
     caller: CommandContext,
+    callerDepth: number,
     name: string,
     subArgv: readonly string[],
     options?: InvokeOptions,
   ): Promise<CommandResult | null> => {
     const command = runtime.commands.get(name);
     if (command === undefined) return null;
+    const depth = nextDepth(callerDepth);
     const signal = options?.signal;
     const parent = caller.signal;
     // No demand hint: the caller consumes the output on its own terms. The
@@ -101,7 +109,8 @@ export function commandContext(
       diagnostic: (bytes) => {
         if (child.signal?.aborted !== true) caller.diagnostic(bytes);
       },
-      invoke: (next, nextArgv, nextOptions) => invokeFrom(child, next, nextArgv, nextOptions),
+      invoke: (next, nextArgv, nextOptions) =>
+        invokeFrom(child, depth, next, nextArgv, nextOptions),
     };
     return command(child);
   };

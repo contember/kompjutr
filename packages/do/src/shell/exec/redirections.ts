@@ -32,10 +32,10 @@ export class RedirectionFailure extends Error {
 /** Bash names a refused target as typed; other failures keep the command's prefix. */
 export function redirectionDiagnostic(
   error: Error & { readonly code: string },
-  label: { readonly name: string; readonly line: number },
+  label: { readonly name: string; readonly location: string },
 ): string {
   if (error instanceof RedirectionFailure) {
-    return `bash: line ${label.line}: ${error.operand}: ${strerror(error)}`;
+    return `${label.location}: ${error.operand}: ${strerror(error)}`;
   }
   return `${label.name}: ${error.message}`;
 }

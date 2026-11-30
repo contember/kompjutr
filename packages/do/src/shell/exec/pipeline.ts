@@ -8,6 +8,7 @@
 import type { PlannedPipeline, PlannedStage } from "../plan/types.js";
 import { type ByteStream, close, line } from "./bytes.js";
 import {
+  copiedCall,
   EXIT,
   type Flow,
   type Frame,
@@ -60,7 +61,12 @@ export async function* runPipeline(
       // The shell's input is borrowed only after the first stage's substitutions have read theirs.
       const pipe = index === 0 ? null : new PipeInput(stream, runtime.fs.retained);
       const prepared = await prepareStage(planned, stageFrame, runtime, pipe ?? frame.io.stdin);
-      stream = pipe === null ? (frame.io.stdin?.borrow() ?? null) : pipe.take();
+      // `read` takes stdin exactly, so the rest stays for the next reader.
+      const exact =
+        prepared.kind === "ready" &&
+        prepared.stage.target.kind === "command" &&
+        prepared.stage.label.name === "read";
+      stream = pipe === null ? (frame.io.stdin?.borrow(exact) ?? null) : pipe.take();
       if (prepared.kind === "abort") return finish(prepared.status, null);
       if (prepared.kind === "failed") {
         if (!multi) {
@@ -127,7 +133,12 @@ export async function* runPipeline(
 /** A compound stage and its body get no enclosing loops, as in Bash. */
 function stageCopy(frame: Frame, planned: PlannedStage): Frame {
   const compound = planned.kind !== "command";
-  return { ...frame, shell: frame.shell.clone(compound), loops: compound ? 0 : frame.loops };
+  return {
+    ...frame,
+    ...copiedCall(frame),
+    shell: frame.shell.clone(compound),
+    loops: compound ? 0 : frame.loops,
+  };
 }
 
 /** A stage whose shell ended before its command ran: no output, a fixed status. */

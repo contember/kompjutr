@@ -187,27 +187,20 @@ describe("redirections", () => {
 describe("rejections name the construct", () => {
   const cases: ReadonlyArray<[string, string]> = [
     ["((x = 1))", "arithmetic command"],
-    ["echo $1", "parameter expansion"],
-    ["echo $@", "parameter expansion"],
-    ["echo $*", "parameter expansion"],
-    ["echo $#", "parameter expansion"],
+    ["echo $0", "parameter expansion"],
     ["echo $!", "parameter expansion"],
     ["echo $-", "parameter expansion"],
     ["echo $$", "parameter expansion"],
-    ['echo "$*"', "parameter expansion"],
-    ['echo "$#"', "parameter expansion"],
     ['echo "$!"', "parameter expansion"],
     ['echo "$-"', "parameter expansion"],
     [`echo \${HOME@Q}`, "parameter expansion operator"],
     ["diff <(ls a) <(ls b)", "process substitution"],
     ["[[ -f x ]]", "conditional expression"],
     ["[[\\\n -f x ]]", "conditional expression"],
-    ["for f; do echo x; done", "`for`"],
-    ["until true; do ls; done", "`until`"],
-    ["while true; do ls; done", "`while`"],
+    ["select f in a; do echo x; done", "`select`"],
     ["ls &", "background execution"],
     ["((1))", "arithmetic command"],
-    ["f() { ls; }", "function definition"],
+    ["f() ls", "function definition"],
   ];
 
   for (const [source, construct] of cases) {

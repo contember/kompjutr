@@ -16,8 +16,10 @@ The grammar supports simple commands, quotes and escapes, parameters,
 arithmetic, and command substitution in words, unquoted path globs, tilde and
 brace expansion, pipelines, `!` negation, `&&`/`||`/`;` lists, and the compound
 commands `( list )`, `{ list; }`, `if … then … [elif … then …] [else …] fi`,
-`for NAME in WORDS; do … done`, and `case WORD in [(]PATTERN[|PATTERN]…) list
-;; … esac`. A newline separates statements as `;` does, and
+`for NAME [in WORDS]; do … done` (without `in`, over `"$@"`),
+`while LIST; do … done`, `until LIST; do … done`, and `case WORD in
+[(]PATTERN[|PATTERN]…) list ;; … esac`, and function definitions
+`NAME () COMPOUND` and `function NAME [()] COMPOUND`. A newline separates statements as `;` does, and
 a statement continues across newlines after `&&`, `||`, or `|`. `#` at the start
 of a word comments to the end of the line. Backslash-newline outside single
 quotes joins lines. Reserved words are recognized only in command position (and
@@ -26,7 +28,8 @@ elsewhere they are ordinary words.
 
 A compound command takes redirections after its closing word and can be any
 pipeline stage. `( … )` runs on a copy of the cwd, variables, and options;
-`{ …; }`, `if`, `for`, and `case` share the current shell. As in Bash, every stage of a
+`{ …; }`, `if`, `for`, `while`, `until`, `case`, and function calls share the
+current shell. As in Bash, every stage of a
 multi-stage pipeline runs on its own copy, so `cd x | cat` changes nothing and
 `exit` there ends only that stage. A compound stage runs lazily inside its
 stdout, so `{ …; } | head -1` stops the body. Commands in a compound body share
@@ -122,7 +125,8 @@ substitution, field splitting, and pathname expansion.
   here-documents do not.
 - **Parameters.** The caller's env is a frozen snapshot of its own enumerable
   properties; the run layers shell variables over it and never mutates it.
-  `$NAME`, `${NAME}`, `$?`, `${#NAME}`, and `${NAME:-word}`, `${NAME-word}`,
+  `$NAME`, `${NAME}`, `$?`, the positional parameters `$1`…`$9`, `${N}`,
+  `$#`, `$@`, and `$*` (empty outside a function call), `${#NAME}`, and `${NAME:-word}`, `${NAME-word}`,
   `${NAME:+word}`, `${NAME+word}`, `${NAME:=word}`, `${NAME=word}`,
   `${NAME:?word}`, `${NAME?word}` expand in arguments, command names,
   redirection targets, assignment values, `for` lists, `case` words, and
@@ -177,20 +181,46 @@ substitution, field splitting, and pathname expansion.
   work on copies. Variable bytes use the retained budget. Injected commands see
   the exported variables through `CommandContext.env`, including nested
   invocations.
+- **`read`.** `read [-r] [-s] [-d DELIM] [-n N|-N N] [-p PROMPT] [NAME…]`
+  reads one record from the stage's stdin and assigns it as Bash does: fields
+  split on `IFS`, the last name takes the rest, `REPLY` without names,
+  backslash escapes and continuation without `-r`, and NUL bytes dropped. It
+  takes only the record and hands the unread rest back, so a following reader
+  over a file, pipe, here-document, or caller stdin sees it. `IFS=… read` is the
+  one place `IFS` may change, for that command only. At end of input it
+  assigns what it read and returns 1. The record is held against
+  `maxRetainedBytes`; one that does not fit fails the run with exit 2.
 
 The [word](../../tests/shell/parity-bash-words.test.ts),
 [named-expansion](../../tests/shell/parity-bash-expansion.test.ts),
 [parameter-operator](../../tests/shell/parity-bash-parameter-operators.test.ts),
 [arithmetic](../../tests/shell/parity-bash-arithmetic.test.ts),
-[case](../../tests/shell/parity-bash-case.test.ts), and
-[substitution](../../tests/shell/parity-bash-substitution.test.ts) Bash parity
-suites pin these forms and their refusals.
+[case](../../tests/shell/parity-bash-case.test.ts),
+[substitution](../../tests/shell/parity-bash-substitution.test.ts), and
+[read](../../tests/shell/parity-bash-read.test.ts) Bash parity suites pin these
+forms and their refusals.
+
+### Functions
+
+A definition stores its compound body in the current shell; a later
+definition replaces it, and `unset -f NAME` (or `unset NAME` when no variable
+has that name) removes it. A call runs the body in the caller's shell with its
+own positional parameters, so assignments are global unless `local NAME[=value]`
+scopes them to the call. `return [N]` leaves the call with status N mod 256, or
+the last status. `shift [N]` drops positional parameters. The definition's
+redirections expand at every call. A function name is looked up before
+builtins and registered commands, so a function named `cat` shadows `cat`.
+`type -t` and `command -v` report functions; diagnostics inside a body name
+`environment: line N`, as Bash's do. The
+[functions](../../tests/shell/parity-bash-functions.test.ts) and
+[while](../../tests/shell/parity-bash-while.test.ts) parity suites compare these
+forms with Bash.
 
 ### Status and options
 
 `$?` and `${?}` expand to the most recent pipeline's status. A pipeline's status
 is its last stage's; with `set -o pipefail`, the rightmost non-zero stage's. An
-`if` with no branch taken, a `for` with no iterations, and a `case` with no
+`if` with no branch taken, a loop whose body never ran, and a `case` with no
 matching item or an empty body return 0. In `case`, patterns expand in order
 only until one matches, without splitting or pathname expansion; `;;` ends
 the command, `;&` runs the next body without testing it, and `;;&` tests the
@@ -203,13 +233,15 @@ still runs. A redirection target the filesystem refuses reports
 `set` is an executor builtin accepting `-e`/`+e`, `-u`/`+u`, and
 `-o`/`+o errexit|nounset|pipefail`, combined as in `set -euo pipefail`.
 `set -e` follows Bash's exceptions: not in `if`/`elif` conditions, not before
-`&&`/`||`, not under `!`, and not for a group, `if`, `for`, or `case` that
+`&&`/`||`, not under `!`, not in a `while` or `until` condition, and not for a
+group, `if`, loop, or `case` that
 fails only through an ignored command; a failed redirection on a compound still exits.
 Subshells and pipeline stages exit and their parent then sees the status.
 `set -u` reports `bash: line N: X: unbound variable` and ends the shell with
 Bash's status (127 at top level and in a simple pipeline stage, 1 in a
 subshell, a compound stage, or under `set -e`). `break [N]` and `continue [N]`
-leave N enclosing `for` loops, with Bash's diagnostics. A `for` loop variable
+leave N enclosing loops, with Bash's diagnostics; a function body starts outside
+every loop. A `for` loop variable
 is a shell variable: `$NAME` sees it during and after the loop, but
 `CommandContext.env` shows it only if the name is exported.
 
@@ -275,7 +307,7 @@ jq 1.8.1. A row names the reference where it differs from that list.
 | `printenv` | All exported variables, or the named ones with status 1 when one is missing; `-0`. |
 | `uname`, `whoami`, `nproc` | They answer for the isolate, not the host: `uname` prints `Linux` (`-s`) and `GNU/Linux` (`-o`) and refuses the fields that would describe a machine; `whoami` prints `$USER` or `$LOGNAME` and fails when the environment names neither; `nproc` prints 1, validating `--all` and `--ignore=N`. |
 | `date` | Reads `ShellOptions.now`; UTC is the only zone (another `TZ` is refused unless `-u`). `-u`, `-d @EPOCH[.frac]` or ISO-8601, `+FORMAT` with the uutils conversions and one flag of `- _ 0 ^ #` plus a width, `-I[FMT]`, `-R`, `--rfc-3339=FMT`. Refused: setting the clock, `-f`, `-r`, `-s`, relative `-d` strings, `%c`, `%x`, `%X`, `%r`, `%Q`, `%f`, and more than one output format. |
-| `sleep` | `N[smhd]…`, summed; fractions and exponents are allowed. It waits for real. A total above 60 seconds is refused, because one run is one Durable Object request. Hexadecimal intervals are refused. |
+| `sleep` | `N[smhd]…`, summed; fractions and exponents are allowed. It waits for real. A total above what is left of the run's 60-second allowance is refused, because one run is one Durable Object request. Hexadecimal intervals are refused. |
 | `timeout` | `DURATION COMMAND [ARG]…` in uutils' shape: `N[smhd]`, fractions, exponents, hexadecimal, `0` or `inf` for no limit; `-s SIG`, `-k DUR` (validated; the command is stopped, not signalled), `--preserve-status` (128 + the signal), `--foreground`, `-v`. The command runs through the `invoke` seam with this stage's stdin. The limit is wall-clock time checked against the command's start and each output chunk. At the deadline the command is stopped: a waiting `sleep` ends, and its next filesystem call fails silently, so nothing it does afterwards reaches the filesystem, including commands it runs itself (`find -exec`, `xargs`). A command injected through `ShellOptions.commands` is stopped only as far as it works through its context's `fs`; a handle of its own is not. A step that never yields or touches the filesystem finishes first, bounded by the operation budget. Exit 124 on timeout, 125 for its own errors, 127 for a command not registered or one only a shell runs. |
 | `mktemp` | `-d`, `-u`, `-q`, `-t`, `-p DIR`, `--tmpdir[=DIR]`, `--suffix=S`, `[TEMPLATE]`. The default is `$TMPDIR` or `/tmp` plus `tmp.XXXXXXXXXX`; random characters come from `crypto.getRandomValues`. It creates a 0600 file or a 0700 directory and never creates the parent. |
 | `md5sum`, `sha1sum`, `sha256sum`, `sha512sum` | `-b`, `-t`, `--tag`, `-z`, and `-c` with `--quiet`, `--status`, `-w`, `--strict`, `--ignore-missing`; uutils output and check grammar. Each input is held whole under the retained budget. WebCrypto has no MD5, so `md5sum` uses the shell's own RFC 1321 implementation. |
@@ -484,9 +516,16 @@ one logical filesystem revision per mutating call.
 | Caller stdin | 1 MiB | UTF-8 text is measured before encoding; binary input is copied only after the combined input reservation succeeds. |
 | Caller env | 256 own entries and 1 MiB cumulative UTF-8 key/value bytes | The frozen snapshot and stdin share one `maxRetainedBytes` reservation for the complete run. |
 | Expanded argv | 10,000 entries | The first excess entry fails with an `E2BIG`-shaped result before invocation. Generated UTF-8 bytes are reserved against the run's shared `maxRetainedBytes` ceiling until the command settles. |
-| Loop iterations | 10,000 per run | Every `for` iteration, in subshells and pipeline stages too, counts against one run-wide budget equal to the argv ceiling; the first excess fails the run with exit 2. |
-| Nesting | 64 levels | Compound commands, command substitutions, and `${…}` words nested deeper are refused before anything runs. |
+| Loop iterations and calls | 10,000 per run | Every `for` iteration, every return to a `while` or `until` condition after its first run, and every function call count against one run-wide budget equal to the argv ceiling, in subshells, substitutions, and pipeline stages too; the first excess fails the run with exit 2. |
+| Nesting | 64 levels | Compound commands, command substitutions, and `${…}` words nested deeper in the source are refused before anything runs. At run time one counter grows with each compound command entered, substitution, function call, and command run through `invoke`; reaching 64 fails the run with exit 2, so `f() { f; }` stops after about 32 calls. |
+| Sleep | 60 seconds per run | Every `sleep` of the run draws on one allowance of time actually waited; one that would pass it fails with status 1 and the script continues. |
 | Async redirect input | `maxRetainedBytes` | Input is pulled sequentially before atomic publication. Synchronous producers continue to stream incrementally without retaining the complete output. |
+
+A run's interpreter work is bounded by its shape: at most 10,000 loop passes
+and calls, each bounded by the operation, retained-byte, and output limits,
+at most 64 levels deep. `read` holds one record, and a loop pays for each
+pass that reads. Pure string and arithmetic work within one pass has no step
+count.
 
 `RunResult.truncated` is the OR of public sink truncation and every settled
 command's truncation signal. `RunResult.operations` reports the shell-visible filesystem call count.
@@ -524,17 +563,20 @@ after the workspace is reopened.
 
 ## Deliberate boundaries
 
-Positional and special parameters other than `$?`; the variables Bash computes
+`$0`, `$$`, `$!`, `$-`, `set --`, and operators on `$@` and `$*`; the variables Bash computes
 on every read; indirect, transformation, and toggle-case `${…}` operators
 (`${!NAME}`, `${NAME@…}`, `${NAME~}`) and `${NAME:}`; `$'…'` escapes above
 `\x7f`; `$"…"` and `$(< file)`; arrays, including `name[…]` in arithmetic;
-`readonly`, `local`, `declare`, and `typeset`; prefix assignments before
-`export` or `unset`; the listing forms of `export` and `unset`; and any change
-to `IFS` are rejected. So is a command substitution or unquoted expansion in a
+`readonly`, `declare`, `typeset`, `eval`, `source`, and `trap`; the options and
+listing form of `local`; prefix assignments before `export`, `unset`, or a
+function call; the listing forms of `export` and `unset`; and any change to
+`IFS` except `IFS=… read` are rejected. `read -a`, `-t`, `-u`, `-e`, and `-i`;
+function names that are reserved words or executor builtins; and `type f`,
+`command -V f`, `declare -f`, and `$FUNCNAME`, which need a function's source
+or Bash's call stack, are rejected too. So is a command substitution or unquoted expansion in a
 redirection target after a stderr redirection other than `2>/dev/null`. The
-arithmetic command `((…))`, `for ((…))`, process substitution, `while`,
-`until`, `select`, functions, `[[ ]]`, `time`, `coproc`, `for NAME` without
-`in`, and background jobs remain rejected. A
+arithmetic command `((…))`, `for ((…))`, process substitution, `select`,
+`[[ ]]`, `time`, `coproc`, and background jobs remain rejected. A
 malformed command is refused before anything runs, where Bash would first run
 the lines before the syntax error. There is no external-process fallback.
 

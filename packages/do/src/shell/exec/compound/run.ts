@@ -14,6 +14,7 @@ import type {
   PlannedCompound,
   PlannedFor,
   PlannedIf,
+  PlannedLoop,
   PlannedPipeline,
 } from "../../plan/types.js";
 import {
@@ -28,7 +29,10 @@ import { utf8Locale } from "../expansion/segments.js";
 import { ShellExpansion } from "../expansion/shell-expansion.js";
 import { runPipeline } from "../pipeline.js";
 import {
+  copiedCall,
+  deeper,
   EXIT,
+  type Flow,
   type Frame,
   fatalStatus,
   type Outcome,
@@ -69,9 +73,10 @@ export async function* runList(plan: Plan, frame: Frame, runtime: Runtime): Segm
 
 export async function* runCompound(
   stage: PlannedCompound,
-  frame: Frame,
+  outer: Frame,
   runtime: Runtime,
 ): Segments {
+  const frame = deeper(outer);
   switch (stage.kind) {
     case "group":
       return yield* runList(stage.body, frame, runtime);
@@ -81,8 +86,14 @@ export async function* runCompound(
       return yield* runIf(stage, frame, runtime);
     case "for":
       return yield* runFor(stage, frame, runtime);
+    case "while":
+    case "until":
+      return yield* runLoop(stage, frame, runtime);
     case "case":
       return yield* runCase(stage, frame, runtime);
+    case "define":
+      frame.shell.functions.set(stage.name, stage.body);
+      return { status: 0, flow: null };
   }
 }
 
@@ -92,7 +103,17 @@ async function* runSubshell(body: Plan, frame: Frame, runtime: Runtime): Segment
   try {
     const outcome = yield* runList(
       body,
-      { shell, io: frame.io, loops: 0, errexitIgnored: frame.errexitIgnored },
+      {
+        shell,
+        io: frame.io,
+        loops: 0,
+        depth: frame.depth,
+        errexitIgnored: frame.errexitIgnored,
+        ...(frame.substitutionLine === undefined
+          ? {}
+          : { substitutionLine: frame.substitutionLine }),
+        ...copiedCall(frame),
+      },
       runtime,
     );
     return { status: outcome.status, flow: null };
@@ -132,20 +153,53 @@ async function* runFor(stage: PlannedFor, frame: Frame, runtime: Runtime): Segme
     const body = { ...frame, loops: frame.loops + 1 };
     let status = 0;
     for (const value of values.argv) {
-      runtime.loops.charge();
+      runtime.loops.charge("for");
       frame.shell.variables.set(stage.name, value);
       const outcome: Outcome = yield* runList(stage.body, body, runtime);
       status = outcome.status;
-      const flow = outcome.flow;
-      if (flow === null) continue;
-      if (flow.kind === "exit") return outcome;
-      if (flow.levels > 1) return { status, flow: { kind: flow.kind, levels: flow.levels - 1 } };
-      if (flow.kind === "break") break;
+      const leaving = leaveLoop(outcome);
+      if (leaving !== null) return leaving;
+      if (outcome.flow?.kind === "break") break;
     }
     return { status, flow: null };
   } finally {
     values.release();
   }
+}
+
+/**
+ * Every return to the condition is charged, including one that `continue`
+ * in the condition forces without running the body (ADR-0027).
+ */
+async function* runLoop(stage: PlannedLoop, frame: Frame, runtime: Runtime): Segments {
+  const body = { ...frame, loops: frame.loops + 1 };
+  const condition = { ...body, errexitIgnored: true };
+  let status = 0;
+  for (let pass = 0; ; pass++) {
+    if (pass > 0) runtime.loops.charge(stage.kind);
+    const tested: Outcome = yield* runList(stage.condition, condition, runtime);
+    const left = leaveLoop(tested);
+    if (left !== null) return left;
+    if (tested.flow?.kind === "break") return { status: tested.status, flow: null };
+    if (tested.flow?.kind === "continue") continue;
+    if ((tested.status === 0) !== (stage.kind === "while")) return { status, flow: null };
+    const outcome: Outcome = yield* runList(stage.body, body, runtime);
+    status = outcome.status;
+    const leaving = leaveLoop(outcome);
+    if (leaving !== null) return leaving;
+    if (outcome.flow?.kind === "break") return { status, flow: null };
+  }
+}
+
+/** What leaves the loop and its enclosing constructs: `exit`, or `break N`/`continue N` past it. */
+function leaveLoop(outcome: Outcome): Outcome | null {
+  const flow: Flow | null = outcome.flow;
+  if (flow === null) return null;
+  if (flow.kind === "exit" || flow.kind === "return") return outcome;
+  if (flow.levels > 1) {
+    return { status: outcome.status, flow: { kind: flow.kind, levels: flow.levels - 1 } };
+  }
+  return null;
 }
 
 /**
@@ -208,7 +262,12 @@ function failsOnlyIgnored(pipeline: PlannedPipeline): boolean {
   return (
     rest.length === 0 &&
     only !== undefined &&
-    (only.kind === "group" || only.kind === "if" || only.kind === "for" || only.kind === "case")
+    (only.kind === "group" ||
+      only.kind === "if" ||
+      only.kind === "for" ||
+      only.kind === "while" ||
+      only.kind === "until" ||
+      only.kind === "case")
   );
 }
 

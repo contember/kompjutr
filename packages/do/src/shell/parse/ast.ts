@@ -5,12 +5,12 @@
 // them. Those 11 are below, plus here-documents, which agents use to write
 // files, word expansions (tilde, braces, command substitution, `$(( … ))`,
 // `$'…'`, the `${…}` operators), and the compound commands whose execution is
-// bounded: subshells, groups, `if`, `for … in`, and `case` (ADR-0027).
-// Everything else — `((…))`, `while`, process substitution, functions,
-// `[[ ]]` — is rejected by name rather than half-implemented, because a
-// construct that
-// parses and then means something slightly different is worse than one that
-// does not parse at all. See docs/archive/plans/shell.md §1.2.
+// bounded: subshells, groups, `if`, `for`, `while`, `until`, `case`, and
+// function definitions (ADR-0027). Everything else — `((…))`, process
+// substitution, `[[ ]]` — is rejected by name rather than half-implemented,
+// because a construct that parses and then means something slightly different
+// is worse than one that does not parse at all. See
+// docs/archive/plans/shell.md §1.2.
 
 /**
  * A word is a sequence of parts, not a string: `"a b"*.ts` is one word made
@@ -22,6 +22,7 @@ export type WordPart =
   | { readonly kind: "SingleQuoted"; readonly value: string }
   | { readonly kind: "DoubleQuoted"; readonly value: string }
   | { readonly kind: "Escaped"; readonly value: string }
+  /** `$NAME`, `$?`, a positional `$1` or `${10}`, `$#`, `$@`, or `$*`. */
   | { readonly kind: "Parameter"; readonly name: string; readonly quoted: boolean }
   /** `${#NAME}`. */
   | { readonly kind: "ParameterLength"; readonly name: string; readonly quoted: boolean }
@@ -186,6 +187,20 @@ export interface ForCommand extends CompoundBase {
   readonly body: readonly Statement[];
 }
 
+/** `while LIST; do …; done`, or `until`, which runs the body while the condition fails. */
+export interface LoopCommand extends CompoundBase {
+  readonly kind: "While" | "Until";
+  readonly condition: readonly Statement[];
+  readonly body: readonly Statement[];
+}
+
+/** `NAME() BODY` or `function NAME BODY`; the body's redirections apply at every call. */
+export interface FunctionDefinition extends CompoundBase {
+  readonly kind: "Function";
+  readonly name: string;
+  readonly body: CompoundCommand;
+}
+
 /** What follows a `case` item: stop, run the next body, or test the next patterns. */
 export type CaseTerminator = ";;" | ";&" | ";;&";
 
@@ -202,7 +217,14 @@ export interface CaseCommand extends CompoundBase {
   readonly items: readonly CaseItem[];
 }
 
-export type CompoundCommand = Subshell | Group | IfCommand | ForCommand | CaseCommand;
+export type CompoundCommand =
+  | Subshell
+  | Group
+  | IfCommand
+  | ForCommand
+  | LoopCommand
+  | CaseCommand
+  | FunctionDefinition;
 
 export type Command = SimpleCommand | CompoundCommand;
 

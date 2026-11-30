@@ -122,6 +122,20 @@ export function checkNesting(script: Script): void {
         pushWords(command.words, false);
         body(command.body);
         break;
+      case "While":
+      case "Until":
+        body(command.condition);
+        body(command.body);
+        break;
+      case "Function":
+        body([
+          {
+            kind: "Statement",
+            pipeline: { kind: "Pipeline", commands: [command.body], negated: false },
+            connector: null,
+          },
+        ]);
+        break;
       case "Case":
         pushWords([command.word], false);
         for (const item of command.items) {

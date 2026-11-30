@@ -42,15 +42,15 @@ function firstPipeline(source: string): PlannedPipeline {
 
 describe("compound refusals", () => {
   it.each([
-    ["while true; do echo x; done", "`while` is not supported"],
-    ["until false; do echo x; done", "`until` is not supported"],
     ["select x in a; do echo; done", "`select` is not supported"],
-    ["function f { echo; }", "`function` is not supported"],
-    ["f() { echo; }", "function definition is not supported"],
+    ["f() echo x", "function definition: the body must be a compound command"],
+    [
+      "function read { :; }",
+      "a function named `read' is not supported: it would shadow a shell builtin",
+    ],
+    ["f\\x() { :; }", "function name `f\\x' is not supported"],
     ["time ls", "`time` is not supported"],
     ["coproc cat", "`coproc` is not supported"],
-    ["for x; do echo; done", "`for` without `in` (over positional parameters) is not supported"],
-    ["for x do echo; done", "`for` without `in` (over positional parameters) is not supported"],
     ["for ((i=0; i<2; i++)); do echo; done", "arithmetic command is not supported"],
     ["((1 + 1))", "arithmetic command is not supported"],
     ["[[ -f x ]]", "conditional expression is not supported"],
@@ -128,7 +128,8 @@ describe("the loop iteration limit", () => {
     );
     expect(run).toMatchObject({
       stdout: "",
-      stderr: "kompjutr: for: exceeded the 10000-iteration loop iteration limit\n",
+      stderr:
+        "kompjutr: for: exceeded the run's limit of 10000 loop iterations and function calls\n",
       exitCode: 2,
     });
   });
@@ -138,7 +139,7 @@ describe("the loop iteration limit", () => {
       "(for i in {1..6000}; do true; done); for i in {1..6000}; do true; done | cat",
     );
     expect(run.exitCode).toBe(2);
-    expect(run.stderr).toContain("loop iteration limit");
+    expect(run.stderr).toContain("limit of 10000 loop iterations and function calls");
   });
 });
 

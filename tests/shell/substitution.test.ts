@@ -54,23 +54,23 @@ describe("refusals fail before anything runs", () => {
   it.each([
     ["(( x = 1 + 1 ))", "arithmetic command is not supported"],
     ["echo $(echo $'\\xff')", "an escape for a byte above \\x7f is not supported"],
-    ["echo $1", "positional parameter"],
-    ['echo "$(echo $@)"', "special parameter"],
+    ["echo $0", "parameter expansion for $0 is not supported"],
+    ['echo "$(echo $$)"', "special parameter"],
     ["cat <(ls)", "process substitution is not supported"],
     [`echo \${x@Q}`, `parameter expansion operator in \${x@Q} is not supported`],
     [`echo \${x~}`, "parameter expansion operator"],
     [`echo \${x:}`, `\${x:}: bad substitution`],
     [`echo \${x[0]}`, "parameter expansion operator"],
     [`echo \${!x}`, `parameter \${!x} is not supported`],
-    [`echo \${#}`, `parameter \${#} is not supported`],
+    [`echo \${##}`, `parameter \${##} is not supported`],
     [`echo \${#x[@]}`, `parameter \${#x[@]} is not supported`],
-    [`echo \${?:-x}`, `parameter \${?:-x} is not supported`],
+    [`echo \${?:-x}`, `parameter expansion operator in \${?:-x} is not supported`],
+    [`echo \${@:2}`, `parameter expansion operator in \${@:2} is not supported`],
     ["echo $'\\u00e9'", "a `\\u` or `\\U` escape above \\x7f is not supported"],
     ['echo $"a"', 'locale translation ($"…") is not supported'],
     [`echo "\${x:-'a'}"`, "a single quote in the word of a double-quoted parameter expansion"],
     ["echo $(< lines.txt)", "`$(< file)` is not supported; use `$(cat file)`"],
     ["readonly x=1", "`readonly` is not supported"],
-    ["local x", "`local` is not supported"],
     ["declare x=1", "`declare` is not supported"],
     ["typeset x", "`typeset` is not supported"],
     ["x=1 export y", "assignments before `export` are not supported"],
@@ -89,7 +89,7 @@ describe("refusals fail before anything runs", () => {
     ["echo before; echo `echo", "unterminated command substitution: no closing backquote"],
     [`echo before; echo \${x:-a`, "unterminated parameter expansion"],
     ["echo before; echo $(if)", "syntax error"],
-    ["echo before; x=$(while true; do :; done)", "`while` is not supported"],
+    ["echo before; x=$(select x in a; do :; done)", "`select` is not supported"],
   ])("%j", async (source, message) => {
     const run = await fixture().run(source);
     expect(run).toMatchObject({ stdout: "", exitCode: 2, operations: 0 });
@@ -102,7 +102,6 @@ describe("refusals fail before anything runs", () => {
     ["export -f x", "export: -f is not supported\n"],
     ["export -n", "export: listing exported variables is not supported\n"],
     ["unset", "unset: unset without names is not supported\n"],
-    ["unset -f x", "unset: -f is not supported\n"],
     ["unset -n x", "unset: -n is not supported\n"],
     ["export IFS=:", "export: changing IFS is not supported\n"],
     ["unset IFS", "unset: changing IFS is not supported\n"],
@@ -250,7 +249,7 @@ describe("a substitution shares its run's budgets", () => {
     );
     expect(run.stdout).toBe("");
     expect(run.exitCode).toBe(2);
-    expect(run.stderr).toContain("loop iteration limit");
+    expect(run.stderr).toContain("limit of 10000 loop iterations and function calls");
   });
 });
 

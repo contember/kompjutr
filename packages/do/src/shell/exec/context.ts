@@ -35,6 +35,7 @@ import type {
   WriteOptions,
 } from "../../fs/types.js";
 import type { ByteStream } from "./bytes.js";
+import type { WaitLedger } from "./waits.js";
 
 const DEFAULT_RETAINED_BYTES = 16 * 1024 * 1024;
 
@@ -57,10 +58,12 @@ export const DEFAULT_LIMITS: Limits = {
 };
 
 /** Raised when a ceiling is hit. Carries which one, so the message can say. */
-export class ShellLimitError extends Error {
-  readonly limit: "arguments" | "operations" | "output" | "retained";
+export type ShellLimit = "arguments" | "nesting" | "operations" | "output" | "retained";
 
-  constructor(limit: "arguments" | "operations" | "output" | "retained", message: string) {
+export class ShellLimitError extends Error {
+  readonly limit: ShellLimit;
+
+  constructor(limit: ShellLimit, message: string) {
     super(message);
     this.name = "ShellLimitError";
     this.limit = limit;
@@ -392,8 +395,14 @@ export interface CommandContext {
   readonly mayExitRun: boolean;
   /** The command's one-based source line, which Bash's builtins name in diagnostics. */
   readonly line: number;
+  /** `bash: line N`, or `environment: line N` inside a function: Bash's diagnostic prefix. */
+  readonly location: string;
   /** Milliseconds since the epoch, from `ShellOptions.now`. The shell's only clock. */
   now(): number;
+  /** What the run may still spend in `sleep`, shared by every command of the run. */
+  readonly waits: WaitLedger;
+  /** Whether the shell defines a function of this name now; `type` and `command -v` ask. */
+  definesFunction(name: string): boolean;
   /** From a lifted `head -N`. Sizes the first discovery page. */
   readonly limitHint: number | null;
   /** Planned stream destinations and the bytes still available to this stage. */

@@ -23,9 +23,9 @@ export class StreamCursor implements StdinCursor {
     private readonly seekable: boolean,
   ) {}
 
-  borrow(): ByteStream {
+  borrow(exact = false): ByteStream {
     const stream = this.#read();
-    if (!this.seekable) return stream;
+    if (!this.seekable && !exact) return stream;
     return withUnusedRestorer(stream, (unused) => this.#restore(unused));
   }
 
@@ -84,10 +84,10 @@ export class PipeInput implements StdinCursor {
     private readonly retained: RetainedBudget,
   ) {}
 
-  borrow(): ByteStream | null {
+  borrow(exact = false): ByteStream | null {
     if (this.stream === null) return null;
     this.#cursor ??= new StreamCursor(this.stream, this.retained, false);
-    return this.#cursor.borrow();
+    return this.#cursor.borrow(exact);
   }
 
   /** What the stage's command reads. */

@@ -117,6 +117,30 @@ function planCompound(command: CompoundCommand): PlannedCompound {
         redirections,
         line,
       };
+    case "While":
+    case "Until":
+      return {
+        kind: command.kind === "While" ? "while" : "until",
+        condition: planList(command.condition),
+        body: planList(command.body),
+        redirections,
+        line,
+      };
+    case "Function":
+      if (EXECUTOR_BUILTINS.has(command.name) || DECLARATIONS.has(command.name)) {
+        throw new ShellSyntaxError(
+          "function definition",
+          `a function named \`${command.name}' is not supported: it would shadow a shell builtin`,
+          0,
+        );
+      }
+      return {
+        kind: "define",
+        name: command.name,
+        body: planCompound(command.body),
+        redirections,
+        line,
+      };
     case "Case":
       return {
         kind: "case",
@@ -133,17 +157,19 @@ function planCompound(command: CompoundCommand): PlannedCompound {
 }
 
 function planCommand(command: SimpleCommand): PlannedCommand {
-  const assignments: PlannedAssignment[] = [];
   let index = 0;
   for (; index < command.words.length; index++) {
     const word = command.words[index];
     if (word === undefined || !isAssignmentShaped(word)) {
-      if (word !== undefined && index === assignments.length) refuseArrayAssignment(word);
+      if (word !== undefined) refuseArrayAssignment(word);
       break;
     }
-    assignments.push(planAssignment(word));
   }
   const [nameWord, ...argWords] = command.words.slice(index);
+  // `read` splits with its own `IFS`; word splitting keeps the fixed default.
+  const readsIfs =
+    nameWord !== undefined && !hasExpansion(nameWord) && literalText(nameWord) === "read";
+  const assignments = command.words.slice(0, index).map((word) => planAssignment(word, readsIfs));
   const redirections = planRedirections(command.redirections);
   const line = command.line;
   if (nameWord === undefined) {
@@ -196,7 +222,9 @@ function planCommand(command: SimpleCommand): PlannedCommand {
     kind: "command",
     name,
     nameWord: null,
-    args: argWords.map((word) => toArgument(word, planScript, name === "export")),
+    args: argWords.map((word) =>
+      toArgument(word, planScript, name === "export" || name === "local"),
+    ),
     assignments,
     redirections,
     line,
@@ -204,14 +232,26 @@ function planCommand(command: SimpleCommand): PlannedCommand {
 }
 
 /** Declaration builtins with attributes or scopes this shell does not model. */
-export const DECLARATIONS: ReadonlySet<string> = new Set([
-  "readonly",
+export const DECLARATIONS: ReadonlySet<string> = new Set(["readonly", "declare", "typeset"]);
+
+/**
+ * The executor's builtins, which change the shell that runs them. A function
+ * may not take one of these names: `IFS=` before `read`, `return`, and `local`
+ * would then mean something else.
+ */
+export const EXECUTOR_BUILTINS: ReadonlySet<string> = new Set([
+  "set",
+  "break",
+  "continue",
+  "export",
+  "unset",
+  "return",
   "local",
-  "declare",
-  "typeset",
+  "shift",
+  "read",
 ]);
 
-function planAssignment(word: Word): PlannedAssignment {
+function planAssignment(word: Word, allowIfs = false): PlannedAssignment {
   const first = word.parts[0];
   const match =
     first?.kind === "Literal" ? /^([A-Za-z_][A-Za-z0-9_]*)(\+?)=/.exec(first.value) : null;
@@ -219,7 +259,7 @@ function planAssignment(word: Word): PlannedAssignment {
   if (match === null || name === undefined) {
     throw new ShellSyntaxError("assignment", "malformed assignment", 0);
   }
-  refuseIfs(name);
+  if (!allowIfs) refuseIfs(name);
   return { name, append: match[2] === "+", word: assignmentArgument(word, planScript) };
 }
 

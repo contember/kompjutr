@@ -92,8 +92,8 @@ function flat(parts: readonly WordPart[], plan: ListPlanner): FlatPart[] {
 
 /**
  * A command argument. Brace expansion applies to an ordinary word; a
- * `declaration` (an `export` operand shaped `NAME=value`) takes none, as Bash
- * treats it like an assignment.
+ * `declaration` (an `export` or `local` operand shaped `NAME=value`) takes
+ * none, as Bash treats it like an assignment.
  */
 export function toArgument(word: Word, plan: ListPlanner, declaration = false): Argument {
   const shaped = isAssignmentShaped(word);

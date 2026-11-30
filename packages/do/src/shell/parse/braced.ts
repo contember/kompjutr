@@ -47,8 +47,13 @@ export function readBraced(
   scanners: Scanners,
 ): { readonly part: WordPart; readonly end: number } {
   let index = start + 2;
-  if (source.charAt(index) === "#") {
-    const name = identifierAt(source, index + 1);
+  // `$?`, `$#`, `$@`, and `$*` take no operator here; positional ones do.
+  const special = source.charAt(index);
+  if ("?#@*".includes(special) && source.charAt(index + 1) === "}") {
+    return { part: { kind: "Parameter", name: special, quoted }, end: index + 2 };
+  }
+  if (special === "#") {
+    const name = nameAt(source, index + 1);
     if (name !== null) refuseComputed(name, start);
     if (name !== null && source.charAt(index + 1 + name.length) === "}") {
       return {
@@ -58,10 +63,8 @@ export function readBraced(
     }
     throw unsupported(source, start, "parameter expansion");
   }
-  if (source.startsWith("?}", index)) {
-    return { part: { kind: "Parameter", name: "?", quoted }, end: index + 2 };
-  }
-  const name = identifierAt(source, index);
+  if ("?@*".includes(special)) throw unsupported(source, start, "parameter expansion operator");
+  const name = nameAt(source, index);
   if (name === null) throw unsupported(source, start, "parameter expansion");
   refuseComputed(name, start);
   index += name.length;
@@ -142,6 +145,10 @@ const COMPUTED = new Set([
   "HISTCMD",
   "BASH_COMMAND",
   "BASH_SUBSHELL",
+  // Arrays Bash fills on every call; their first element would read as empty.
+  "FUNCNAME",
+  "BASH_SOURCE",
+  "BASH_LINENO",
 ]);
 
 export function isComputed(name: string): boolean {
@@ -168,6 +175,12 @@ function unsupported(source: string, start: number, construct: string): ShellSyn
       ? `parameter expansion operator in \${${body}} is not supported`
       : `parameter \${${body}} is not supported`;
   return new ShellSyntaxError(construct, message, start);
+}
+
+/** A variable name, or a positional parameter's number; `0` and leading zeros are refused. */
+function nameAt(source: string, start: number): string | null {
+  const digits = /^[1-9][0-9]*/.exec(source.slice(start, start + 20))?.[0];
+  return digits ?? identifierAt(source, start);
 }
 
 export function identifierAt(source: string, start: number): string | null {

@@ -43,10 +43,11 @@ export const type: Command = (context) => {
     if (letter === "P") describe = { ...describe, pathOnly: true, forcePath: true, type: false };
   }
   const verbose = !describe.type && !describe.pathOnly;
+  if (verbose) refuseFunctionSource(context, parsed.names, "type");
   let missing = false;
   const stream = (function* (): ByteStream {
     for (const name of parsed.names) {
-      const line = describeName(name, describe);
+      const line = describeName(name, describe, context);
       if (line === false) {
         missing = true;
         if (verbose) notFound(context, "type", name);
@@ -81,7 +82,7 @@ export const command: Command = async (context) => {
         `running ${first} through command is not supported; run ${first} directly`,
       );
     }
-    context.diagnostic(encode(`bash: line ${context.line}: ${first}: command not found\n`));
+    context.diagnostic(encode(`${context.location}: ${first}: command not found\n`));
     return result((function* (): ByteStream {})(), 127);
   }
   const describe: Describe = {
@@ -90,10 +91,11 @@ export const command: Command = async (context) => {
     forcePath: false,
     reusable: mode === "reusable",
   };
+  if (mode === "verbose") refuseFunctionSource(context, parsed.names, "command -V");
   let found = parsed.names.length === 0;
   const stream = (function* (): ByteStream {
     for (const name of parsed.names) {
-      const line = describeName(name, describe);
+      const line = describeName(name, describe, context);
       if (line === false) {
         if (mode === "verbose") notFound(context, "command", name);
         continue;
@@ -105,9 +107,26 @@ export const command: Command = async (context) => {
   return { stdout: stream, status: () => (found ? 0 : 1), truncated: () => false };
 };
 
+/** Bash prints a function's source here, which this shell does not keep. */
+function refuseFunctionSource(
+  context: CommandContext,
+  names: readonly string[],
+  form: string,
+): void {
+  const named = names.find((name) => context.definesFunction(name));
+  if (named === undefined) return;
+  throw new UsageError(
+    `${form} for the function ${named} is not supported: bash prints its source`,
+  );
+}
+
 /** The line to print, null when found but silent (`type -p cd`), false when not found. */
-function describeName(name: string, describe: Describe): string | null | false {
-  const found = resolveName(name, describe.forcePath);
+function describeName(
+  name: string,
+  describe: Describe,
+  context: CommandContext,
+): string | null | false {
+  const found = resolveName(name, describe.forcePath, context.definesFunction);
   if (found === null) return false;
   if (describe.type) return found.kind;
   if (found.kind === "file") {
@@ -141,7 +160,7 @@ function builtinOptions(
 }
 
 function notFound(context: CommandContext, builtin: string, name: string): void {
-  context.diagnostic(encode(`bash: line ${context.line}: ${builtin}: ${name}: not found\n`));
+  context.diagnostic(encode(`${context.location}: ${builtin}: ${name}: not found\n`));
 }
 
 function usage(
@@ -152,7 +171,7 @@ function usage(
 ): ReturnType<Command> {
   context.diagnostic(
     encode(
-      `bash: line ${context.line}: ${builtin}: ${option}: invalid option\n` +
+      `${context.location}: ${builtin}: ${option}: invalid option\n` +
         `${builtin}: usage: ${synopsis}\n`,
     ),
   );

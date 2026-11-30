@@ -1,8 +1,10 @@
-// The mutable state of one shell: working directory, last status, options, and
-// variables. A group shares its shell's state; a subshell and every stage of
-// a multi-stage pipeline run on a copy, so nothing they change leaks back.
+// The mutable state of one shell: working directory, last status, options,
+// variables, functions, and positional parameters. A group shares its shell's
+// state; a subshell and every stage of a multi-stage pipeline run on a copy,
+// so nothing they change leaks back.
 
 import { refuseIfs } from "../../plan/plan.js";
+import type { PlannedCompound } from "../../plan/types.js";
 import type { Parameters } from "../arguments.js";
 import type { RetainedBudget } from "../context.js";
 import { utf8Bytes } from "../utf8.js";
@@ -99,6 +101,27 @@ export class Variables {
   unset(name: string): void {
     if (this.get(name) === undefined && !this.#isExported(name)) return;
     this.#bind(name, undefined, false);
+  }
+
+  /** Whether the name is set or exported, which `unset` would change. */
+  has(name: string): boolean {
+    return this.get(name) !== undefined || this.#isExported(name);
+  }
+
+  /**
+   * `local NAME`: the returned function puts the binding from outside the
+   * call back, and with it the reservation it still holds.
+   */
+  localize(name: string): () => void {
+    const outer = this.#overlay.bindings.get(name);
+    outer?.hold();
+    return () => {
+      const bindings = this.#writable();
+      const current = bindings.get(name);
+      bindings.delete(name);
+      current?.drop();
+      if (outer !== undefined) bindings.set(name, outer);
+    };
   }
 
   #base(name: string): string | undefined {
@@ -199,6 +222,8 @@ export class Variables {
   }
 }
 
+const POSITIONAL = /^[1-9][0-9]*$/;
+
 export class ShellState {
   constructor(
     public cwd: string,
@@ -211,6 +236,10 @@ export class ShellState {
      * with status 1 where the top-level shell exits with 127.
      */
     readonly forked: boolean,
+    /** Defined functions; their bodies are planned, so a copy shares them. */
+    readonly functions: Map<string, PlannedCompound> = new Map(),
+    /** `$1`…; a call swaps in its own and `shift` replaces the array. */
+    public positional: readonly string[] = [],
   ) {}
 
   static initial(
@@ -235,6 +264,8 @@ export class ShellState {
       { ...this.options },
       this.variables.clone(),
       this.forked || forked,
+      new Map(this.functions),
+      this.positional,
     );
   }
 
@@ -245,7 +276,14 @@ export class ShellState {
   parameters(): Parameters {
     const options = this.options;
     return {
-      value: (name) => (name === "?" ? String(this.status) : this.variables.get(name)),
+      value: (name) => {
+        if (name === "?") return String(this.status);
+        if (name === "#") return String(this.positional.length);
+        if (name === "@" || name === "*") return this.positional.join(" ");
+        if (POSITIONAL.test(name)) return this.positional[Number(name) - 1];
+        return this.variables.get(name);
+      },
+      positional: () => this.positional,
       assign: (name, value) => {
         refuseIfs(name);
         this.variables.set(name, value);

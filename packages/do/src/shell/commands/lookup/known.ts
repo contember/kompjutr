@@ -5,6 +5,8 @@
 // file at /usr/bin/<name>, the path `which` has always printed. Names only an
 // injected `ShellOptions.commands` supplies are not visible here.
 
+import { EXECUTOR_BUILTINS } from "../../plan/plan.js";
+
 /** Names the registry holds. Filled in by the registry at load. */
 const KNOWN = new Set<string>();
 
@@ -107,18 +109,24 @@ const KEYWORDS = new Set([
   "while",
 ]);
 
-// Builtins the executor runs itself (exec/compound/builtins.ts); they are
-// never registry entries, so the registry cannot report them.
-const EXECUTOR_BUILTINS = new Set(["set", "break", "continue", "export", "unset"]);
-
 export type Resolution =
   | { readonly kind: "keyword" }
+  | { readonly kind: "function" }
   | { readonly kind: "builtin" }
   | { readonly kind: "file"; readonly path: string };
 
-/** Keyword, then builtin, then file — Bash's order. `forcePath` looks for a file only. */
-export function resolveName(name: string, forcePath: boolean): Resolution | null {
+/**
+ * Keyword, then function, then builtin, then file — Bash's order.
+ * `forcePath` looks for a file only. The executor's own builtins are never
+ * registry entries, so the registry cannot report them.
+ */
+export function resolveName(
+  name: string,
+  forcePath: boolean,
+  definesFunction: (name: string) => boolean = () => false,
+): Resolution | null {
   if (!forcePath && KEYWORDS.has(name)) return { kind: "keyword" };
+  if (!forcePath && definesFunction(name)) return { kind: "function" };
   if (EXECUTOR_BUILTINS.has(name)) return forcePath ? null : { kind: "builtin" };
   if (!KNOWN.has(name)) return null;
   const builtin = BASH_BUILTINS.has(name);

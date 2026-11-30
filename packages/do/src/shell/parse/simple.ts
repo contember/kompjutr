@@ -18,10 +18,12 @@ export function parseSimpleCommand(cursor: TokenCursor): SimpleCommand {
   const words: Word[] = [];
   const redirections: Redirection[] = [];
   const start = cursor.offset();
+  let name = "";
 
   for (;;) {
     const token = cursor.peek();
     if (token?.type === "word") {
+      if (words.length === 0) name = cursor.spelling(token);
       words.push(token.word);
       cursor.advance();
       continue;
@@ -40,7 +42,7 @@ export function parseSimpleCommand(cursor: TokenCursor): SimpleCommand {
     if (words.length === 1) {
       throw new ShellSyntaxError(
         "function definition",
-        "function definition is not supported",
+        `function name \`${name}' is not supported`,
         start,
       );
     }

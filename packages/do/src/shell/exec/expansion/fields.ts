@@ -18,6 +18,12 @@ export function* splitFields(segments: readonly Segment[]): Generator<Field> {
   let preserveEmpty = false;
 
   for (const segment of segments) {
+    if (segment.mode === "break") {
+      yield field;
+      field = [];
+      preserveEmpty = false;
+      continue;
+    }
     if (segment.mode === "literal" || segment.mode === "quoted") {
       if (segment.value !== "") {
         field.push({ value: segment.value, globActive: false, quoted: segment.mode === "quoted" });
