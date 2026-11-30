@@ -130,7 +130,21 @@ else is counted.
     under Node and under workerd, and must finish without a `RangeError`.
     Headroom is checked once by running the same script with the cap doubled
     to 128 in a scratch build, under both runtimes; if that fails, the cap
-    goes down. The measured numbers are recorded here.
+    goes down. Measured (`tests/shell/stack.test.ts`; the scratch builds
+    patched only the cap):
+    - Each witness parameter sits at its limit, and one more fails cleanly:
+      16 calls of four levels each (call, body group, `if`, substitution),
+      `${…}` nested 60 deep, and arithmetic through a 128-variable chain
+      ending in 32 parentheses.
+    - An invocation chain is the costliest level. Under Node, `env` chains
+      overflow between 1,000 and 1,500 levels. Calls, substitutions, and
+      pipeline stages suspend at each `await`, so 9,000 recursive calls do not
+      overflow.
+    - Under Node the composite needs 480 KB of stack, the same as its
+      arithmetic alone, at cap 64 and at cap 128. The default is 984 KB.
+      `env` at cap 64 needs about 150 KB.
+    - Both witnesses pass at caps 128, 256, and 512 under Node and under
+      workerd, so the cap of 64 keeps at least eight times headroom.
   - `f() { f; }` reaches the cap after about 32 calls (the call and its body
     group). Bash has no default limit (`FUNCNEST` is unset) and crashes much
     deeper; this is a deliberate divergence.
@@ -207,7 +221,10 @@ These forms stay rejected:
   `parity-bash-parameter-operators`, `parity-bash-case`, `parity-columns-*`,
   `parity-options-*`, `parity-links`, `parity-tree`, `parity-system`,
   `parity-find`, `parity-bash-diff-recursive`, `parity-patch`, `parity-jq*`,
-  and `parity-awk*`, with their local companions for refusals and cost.
+  `parity-awk*`, `parity-bash-while`, `parity-bash-functions`, and
+  `parity-bash-read`, with their local companions for refusals and cost.
+  `loops` pins the iteration budget, the nesting cap, and the `read`
+  reservation; `stack` is the stack witness above.
 
 ## Alternatives considered
 

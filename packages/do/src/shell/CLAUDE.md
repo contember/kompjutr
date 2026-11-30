@@ -43,12 +43,16 @@ plan and performed by the executor.
   forgets `| head` must still get a bounded result. Defaults: 1 MB each for
   stdout and stderr, 10,000 operations, 1.5 MB per read statement, and 16 MiB
   of live shell-owned intermediate bytes. Expanded argv also has a 10,000-entry
-  ceiling and its UTF-8 bytes use the retained budget. Reserve before retaining
-  and release when ownership ends; semantic input fails rather than truncates.
+  ceiling and its UTF-8 bytes use the retained budget. Loop passes and
+  function calls share one 10,000 budget per run, and run-time nesting stops
+  at 64 levels (ADR-0027); a new looping or recursing construct charges both.
+  Reserve before retaining and release when ownership ends; semantic input
+  fails rather than truncates.
 - **Parameter expansion is an execution concern.** Preserve ordered word parts
   and quote context through parse and plan. Unquoted values use fixed
   default-IFS splitting and pathname expansion, so a script may not change
-  `IFS`. Do not make planning depend on env or the filesystem.
+  `IFS`; only `IFS=… read` splits its one record differently. Do not make
+  planning depend on env or the filesystem.
 - **Shell variables layer over the frozen env snapshot.** `exec/compound/state.ts`
   holds one run's variables; only exported names reach `CommandContext.env`,
   a subshell or pipeline stage works on a copy, and the caller's snapshot is
