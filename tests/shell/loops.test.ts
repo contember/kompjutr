@@ -106,6 +106,21 @@ describe("runaway recursion fails the run", () => {
 });
 
 describe("read holds one record", () => {
+  // Expectations from Bash 5.2 under LC_ALL=C.UTF-8; the parity harness pins LC_ALL=C.
+  it.each([
+    ['printf "h\\xc3\\xa9x" | { read -n 2 x; echo $? "[$x]"; cat; echo; }', "0 [hé]\nx\n"],
+    [
+      '{ printf "h\\xc3"; printf "\\xa9x"; } | { read -n 2 x; echo $? "[$x]"; cat; echo; }',
+      "0 [hé]\nx\n",
+    ],
+    ['printf "h\\xc3\\xa9" | { read -n 2 x; echo $? "[$x]"; }', "0 [hé]\n"],
+    // An escaped first byte still starts the character it belongs to.
+    [`printf 'a\\\\\\xc3\\xa9b' | { read -n 2 x; echo $? "[$x]"; cat; echo; }`, "0 [aé]\nb\n"],
+  ])("counts characters in a UTF-8 locale: %s", async (source, stdout) => {
+    const run = await fixture().run(source, { env: { LC_ALL: "C.UTF-8" } });
+    expect(run).toMatchObject({ stdout, stderr: "", exitCode: 0 });
+  });
+
   it("fails rather than truncates a record past the retained budget", async () => {
     const run = await fixture(3_000).run("read -r x < long.txt; echo unreachable");
     expect(run.stdout).toBe("");

@@ -131,17 +131,15 @@ async function readRecord(
   const pieces: string[] = [];
   const escaped = new Set<number>();
   let length = 0;
-  let pending: number[] = [];
   let characters = 0;
+  // Continuation bytes the current UTF-8 character still needs.
+  let continuations = 0;
   let escapeNext = false;
   let reserved = 0;
   let release = (): void => {};
-  const flush = (): void => {
-    if (pending.length === 0) return;
-    const text = decoder.decode(Uint8Array.from(pending), { stream: true });
+  const push = (text: string): void => {
     pieces.push(text);
     length += text.length;
-    pending = [];
   };
   const input: ByteStream | null = context.stdin;
   try {
@@ -150,47 +148,72 @@ async function readRecord(
       const step = await input.next();
       if (step.done === true) break;
       const chunk = step.value;
+      // Ordinary bytes are decoded a run at a time, straight from the chunk.
+      let run = 0;
+      const decodeRun = (end: number): void => {
+        if (end > run) push(decoder.decode(chunk.subarray(run, end), { stream: true }));
+      };
+      // Whether the byte at `index` completed the counted characters.
+      const counted = (index: number, byte: number): boolean => {
+        if (utf8 && (byte & 0xc0) === 0x80) {
+          continuations = Math.max(0, continuations - 1);
+        } else {
+          characters++;
+          continuations = !utf8 ? 0 : byte >= 0xf0 ? 3 : byte >= 0xe0 ? 2 : byte >= 0xc0 ? 1 : 0;
+        }
+        if (count === null || characters < count || continuations > 0) return false;
+        decodeRun(index + 1);
+        restoreUnused(input, chunk.subarray(index + 1));
+        return true;
+      };
       for (let index = 0; index < chunk.length; index++) {
         const byte = chunk[index] ?? 0;
-        const starts = !utf8 || (byte & 0xc0) !== 0x80;
-        if (count !== null && starts && characters >= count) {
+        if (count !== null && characters >= count && (!utf8 || (byte & 0xc0) !== 0x80)) {
+          // An incomplete character at the count ends where the next one starts.
+          decodeRun(index);
           restoreUnused(input, chunk.subarray(index));
           return finish(true);
         }
         if (escapeNext) {
           escapeNext = false;
+          run = index + 1;
           // A backslash-newline joins the next line to the record.
           if (byte === NEWLINE) continue;
           if (byte < 0x80) {
-            flush();
+            // An ASCII byte cannot continue a character, so pending bytes end here.
+            push(decoder.decode());
             escaped.add(length);
-            pieces.push(String.fromCharCode(byte));
-            length++;
+            push(String.fromCharCode(byte));
           } else {
-            pending.push(byte);
+            run = index;
           }
-          if (starts) characters++;
+          if (counted(index, byte)) return finish(true);
           continue;
         }
         if (!options.raw && byte === BACKSLASH) {
+          decodeRun(index);
           escapeNext = true;
           continue;
         }
         if (!ordinaryDelimiter && byte === options.delimiter) {
+          decodeRun(index);
           restoreUnused(input, chunk.subarray(index + 1));
           return finish(true);
         }
         // Bash drops NUL bytes, which a shell variable cannot hold.
-        if (byte === 0) continue;
-        pending.push(byte);
-        if (starts) characters++;
+        if (byte === 0) {
+          decodeRun(index);
+          run = index + 1;
+          continue;
+        }
+        if (counted(index, byte)) return finish(true);
       }
-      const held = length + pending.length;
-      if (held > reserved) {
-        const next = context.fs.retained.retain(held, "read record");
+      if (!escapeNext) decodeRun(chunk.length);
+      if (length > reserved) {
+        const next = context.fs.retained.retain(length, "read record");
         release();
         release = next;
-        reserved = held;
+        reserved = length;
       }
     }
     return finish(false);
@@ -199,9 +222,7 @@ async function readRecord(
   }
 
   function finish(complete: boolean): ReadRecord {
-    flush();
-    const tail = decoder.decode();
-    pieces.push(tail);
+    push(decoder.decode());
     return { text: pieces.join(""), escaped, complete };
   }
 }

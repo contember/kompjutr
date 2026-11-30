@@ -40,6 +40,12 @@ describe.skipIf(!REAL_BASH)("read matches Bash", () => {
   });
 
   it("reads by delimiter and by count", async () => {
+    await compare(
+      "printf a | { read -n 1 x; echo $? $x; }; printf abc | { read -N 3 x; echo $? $x; }",
+    );
+    await compare(
+      'printf ab | { read -n 3 x; echo $? $x; }; printf abcdef | { read -n 2 x; cat; echo " $x"; }',
+    );
     await compare('read -n 2 a <<< "abcd"; echo "[$a]"');
     await compare('read -N 3 a b <<< "a b"; echo "[$a][$b]"');
     await compare('read -d , a <<< "x,y"; echo "[$a] $?"');
