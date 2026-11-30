@@ -116,9 +116,10 @@ else is counted.
   through `context.invoke` (`env`, `timeout`, `xargs`, `find -exec`, `type`).
   Reaching 64 fails the run with exit 2 instead of overflowing the stack.
   - Without functions or invocations, dynamic depth is at most the static
-    depth the parser already caps at 64, so existing scripts are unaffected.
-    `env env … echo` 65 deep, which throws a `RangeError` today, now fails
-    cleanly.
+    depth the parser already caps at 64, so those scripts are unaffected.
+    `env env … echo` chains change: today a chain of 1,500 runs and one of
+    2,000 throws a `RangeError`; with the cap, any chain past 64 fails
+    cleanly with exit 2.
   - `${…}` and `$((…))` are not counted dynamically. Within one word they
     stay under the parser's 64 levels, and arithmetic keeps its own bounds
     (160 levels of nesting, 128 of variable recursion). Each sits on top of
@@ -126,9 +127,10 @@ else is counted.
   - The witness stacks the worst cases together: recursion to the dynamic cap
     through the costliest kind of level, with a word at the innermost level
     that nests `${…}` to the parser's cap and arithmetic to its cap. It runs
-    under Node and under workerd, and must finish without a `RangeError`. If
-    it does not fit with at least twice the headroom, the cap goes down; the
-    measured numbers are recorded here.
+    under Node and under workerd, and must finish without a `RangeError`.
+    Headroom is checked once by running the same script with the cap doubled
+    to 128 in a scratch build, under both runtimes; if that fails, the cap
+    goes down. The measured numbers are recorded here.
   - `f() { f; }` reaches the cap after about 32 calls (the call and its body
     group). Bash has no default limit (`FUNCNEST` is unset) and crashes much
     deeper; this is a deliberate divergence.
@@ -150,8 +152,11 @@ else is counted.
     the loop pays for. At end of input it returns 1, so `while read` ends
     with its input.
 - **`sleep` totals 60 seconds per run.** The cap was per call, so a polling
-  loop could wait 10,000 times as long. It now counts every `sleep` of the
-  run, which is what "one run stays inside one request" needs.
+  loop could wait 10,000 times as long. It now counts the time every `sleep`
+  of the run actually waited: a `sleep` that `timeout` stops early counts only
+  the part it slept. A `sleep` whose interval would pass the total fails with
+  status 1 and its diagnostic, as an over-long `sleep` does today, and the
+  script continues.
 
 Each pass is still bounded by the operation, retained-byte, and output limits.
 A run's CPU is therefore at most 10,000 passes times the work of one pass. Pure
@@ -160,11 +165,14 @@ string or arithmetic work within a pass has no step count;
 holds that decision. `while` adds no new class of cost here:
 `for i in {1..10000}` already reached the same product.
 
-Functions must not change what other commands see without being visible to
-them. So `unset NAME` removes a function when no variable has that name,
-`unset -f` removes one explicitly, and `type -t` and `command -v` report
-functions as Bash does. A form whose output Bash builds from the
-function's source (`type f` and `declare -f`) is refused. `$FUNCNAME` is an
+Commands that inspect names must see functions. So `unset NAME` removes a
+function when no variable has that name, `unset -f` removes one explicitly,
+and `type -t` and `command -v` report functions as Bash does. A form whose
+output Bash builds from the function's source (`type f`, `command -V f`, and
+`declare -f`) is refused. `type` and `command` are registry commands, so
+`CommandContext` gains a read-only view of the function names defined at the
+moment of the call. `sleep` reads the run's remaining wait from a run-wide
+ledger on the same context. `$FUNCNAME` is an
 array in Bash and is refused with the other computed names. A function body
 starts outside every loop, so `break` there fails as in Bash.
 
@@ -181,7 +189,7 @@ These forms stay rejected:
 - The options and listing form of `local`.
 - Function names that are reserved words or executor builtins (`read`, `set`,
   `local`, `return`, …).
-- `$FUNCNAME`, `type f` for a function, and `declare -f`.
+- `$FUNCNAME`, `declare -f`, and `type f` or `command -V f` for a function.
 - `declare`, `typeset`, `readonly`, `eval`, `source`, `trap`, and `FUNCNEST`.
 
 ## Consequences
