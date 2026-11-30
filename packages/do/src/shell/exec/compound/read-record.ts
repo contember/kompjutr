@@ -76,7 +76,7 @@ class RecordBytes {
   }
 
   text(): string {
-    const decoder = new TextDecoder();
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     const pieces: string[] = [];
     for (const slice of this.slices()) pieces.push(decoder.decode(slice, { stream: true }));
     pieces.push(decoder.decode());
@@ -88,7 +88,8 @@ class RecordBytes {
     if (!this.flagged) return null;
     const mask = new Uint8Array(text.length);
     // Without multi-byte input a byte offset is a character offset.
-    const decoder = this.ascii ? null : new TextDecoder();
+    // A flush must not make the next decode strip a U+FEFF that `text()` keeps.
+    const decoder = this.ascii ? null : new TextDecoder("utf-8", { ignoreBOM: true });
     let previous = 0;
     let at = 0;
     for (const [index, flags] of this.flags.entries()) {
@@ -127,7 +128,14 @@ export async function readRecord(
   let continuations = 0;
   let escapeNext = false;
   let reserved = 0;
-  let release = (): void => {};
+  const releases: Array<() => void> = [];
+  // Only the growth is reserved, so the record never counts twice.
+  const reserve = (): void => {
+    const held = bytes.held();
+    if (held <= reserved) return;
+    releases.push(context.fs.retained.retain(held - reserved, "read record"));
+    reserved = held;
+  };
   const input: ByteStream | null = context.stdin;
   /** Counts the byte; true once it completed the counted characters. */
   const counted = (byte: number): boolean => {
@@ -140,6 +148,7 @@ export async function readRecord(
     return count !== null && characters >= count && continuations === 0;
   };
   const finish = (complete: boolean): ReadRecord => {
+    reserve();
     const text = bytes.text();
     return { text, escaped: bytes.escaped(text), complete };
   };
@@ -178,17 +187,11 @@ export async function readRecord(
           return finish(true);
         }
       }
-      const held = bytes.held();
-      if (held > reserved) {
-        const next = context.fs.retained.retain(held, "read record");
-        release();
-        release = next;
-        reserved = held;
-      }
+      reserve();
     }
     // Input that ends inside the counted character still completes the count.
     return finish(count !== null && characters >= count);
   } finally {
-    release();
+    for (const release of releases) release();
   }
 }

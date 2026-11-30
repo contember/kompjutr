@@ -21,6 +21,10 @@ function fixture(maxRetainedBytes = DEFAULT_LIMITS.maxRetainedBytes): Shell {
   fs.writeFiles([
     { path: "/repo/lines.txt", bytes: ENCODER.encode("l1\nl2\nl3\n") },
     { path: "/repo/long.txt", bytes: ENCODER.encode("x".repeat(4_000)) },
+    // Escaped delimiters at the 64 KiB edge of the record's byte blocks.
+    { path: "/repo/edge1.txt", bytes: ENCODER.encode(`${"a".repeat(65_535)}\\ b c\n`) },
+    { path: "/repo/edge2.txt", bytes: ENCODER.encode(`${"é".repeat(32_767)}a\\ b c\n`) },
+    { path: "/repo/edge3.txt", bytes: ENCODER.encode(`${"a".repeat(65_536)}\\\tb\tc\n`) },
   ]);
   return createShell({ fs, cwd: "/repo", limits: { ...DEFAULT_LIMITS, maxRetainedBytes } });
 }
@@ -118,6 +122,14 @@ describe("read holds one record", () => {
     ['printf "ab\\xc3" | { read -n 3 x; echo $?; }', "0\n"],
     // An escaped first byte still starts the character it belongs to.
     [`printf 'a\\\\\\xc3\\xa9b' | { read -n 2 x; echo $? "[$x]"; cat; echo; }`, "0 [aé]\nb\n"],
+    // A U+FEFF after an escape is kept, and later escapes still protect.
+    [
+      String.raw`printf "\303\251\\\\ \357\273\277\\\\ z w\n" | { read a b; echo "[$a][$b]"; }`,
+      "[é \uFEFF z][w]\n",
+    ],
+    [`read a b < edge1.txt; echo \${#a} "[$b]"`, "65537 [c]\n"],
+    [`read a b < edge2.txt; echo \${#a} "[$b]"`, "32770 [c]\n"],
+    [`read a b < edge3.txt; echo \${#a} "[$b]"`, "65538 [c]\n"],
   ])("counts characters in a UTF-8 locale: %s", async (source, stdout) => {
     const run = await fixture().run(source, { env: { LC_ALL: "C.UTF-8" } });
     expect(run).toMatchObject({ stdout, stderr: "", exitCode: 0 });
@@ -129,6 +141,20 @@ describe("read holds one record", () => {
     expect(run.stderr).toContain("read record");
     expect(run.stderr).toContain("3000-byte retained-memory limit");
     expect(run.exitCode).toBe(2);
+  });
+
+  it("reserves a growing record once, and its last chunk too", async () => {
+    // 10,000 bytes in 5-byte chunks fit 15,000; counted twice while growing, they would not.
+    const chunked = await fixture(15_000).run(
+      `i=0; while [ $i -lt 2000 ]; do printf xxxxx; i=$((i+1)); done | { read x; echo \${#x}; }`,
+    );
+    expect(chunked).toMatchObject({ stdout: "10000\n", stderr: "", exitCode: 0 });
+    // Caller stdin arrives as one chunk; its record is reserved on top of it.
+    const whole = await fixture(3_000).run("read -r x; echo unreachable", {
+      stdin: "y".repeat(2_000),
+    });
+    expect(whole.stderr).toContain("read record");
+    expect(whole.exitCode).toBe(2);
   });
 
   it("reads a long input record by record within a small budget", async () => {
