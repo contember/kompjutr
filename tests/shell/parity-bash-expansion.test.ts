@@ -125,10 +125,6 @@ describe("named parameter expansion boundaries", () => {
   });
 
   const unsupportedBareParameters = [
-    { label: "positional parameter", parameter: "$1" },
-    { label: "argument parameter", parameter: "$@" },
-    { label: "argument-list parameter", parameter: "$*" },
-    { label: "argument-count parameter", parameter: "$#" },
     { label: "background-process parameter", parameter: "$!" },
     { label: "option-flags parameter", parameter: "$-" },
     { label: "process parameter", parameter: "$$" },

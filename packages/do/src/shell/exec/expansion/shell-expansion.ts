@@ -57,6 +57,7 @@ export class ShellExpansion implements Expansion {
     const shell = this.parameters;
     const parameters: Parameters = {
       value: (name) => values.get(name) ?? shell.value(name),
+      positional: () => shell.positional(),
       assign: (name, value) => shell.assign(name, value),
       get nounset() {
         return shell.nounset;

@@ -10,6 +10,7 @@ import { expandArguments, expandText } from "./arguments.js";
 import { empty, encode } from "./bytes.js";
 import { type BuiltinOutcome, SHELL_BUILTINS } from "./compound/builtins.js";
 import { EXIT, type Frame, type Runtime } from "./compound/frame.js";
+import { readBuiltin } from "./compound/read.js";
 import { type CommandContext, result } from "./context.js";
 import type { ShellExpansion } from "./expansion/shell-expansion.js";
 import { utf8Bytes } from "./utf8.js";
@@ -69,6 +70,10 @@ export async function commandTarget(
 
   // Reached only through an expanded name; the planner refuses a literal one.
   if (DECLARATIONS.has(name)) return refused("this command is not supported");
+  if (frame.shell.functions.has(name)) {
+    // Bash keeps such assignments for the call and restores them afterwards.
+    return refused("assignments before a function call are not supported");
+  }
   const builtin = SHELL_BUILTINS.get(name);
   if (
     builtin !== undefined &&
@@ -86,7 +91,11 @@ export async function commandTarget(
         ? exported
         : Object.freeze({ ...exported, ...Object.fromEntries(temporary.values) });
     // An executor builtin runs in this shell; the assignments are dropped after it, as in Bash.
-    return { runner: builtin ?? registryRunner(name, runtime), env, release: temporary.release };
+    const runner =
+      name === "read"
+        ? readBuiltin(temporary.values.get("IFS"))
+        : (builtin ?? registryRunner(name, runtime));
+    return { runner, env, release: temporary.release };
   } catch (error) {
     temporary.release();
     throw error;
@@ -149,7 +158,7 @@ function registryRunner(name: string, runtime: Runtime): Runner {
 /** Bash reports a missing command after binding the stage's redirections. */
 function notFound(name: string): Runner {
   return (context) => {
-    context.diagnostic(encode(`bash: line ${context.line}: ${name}: command not found\n`));
+    context.diagnostic(encode(`${context.location}: ${name}: command not found\n`));
     return { result: result(empty(), 127), flow: null };
   };
 }

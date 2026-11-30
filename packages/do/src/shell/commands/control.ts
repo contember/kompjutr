@@ -17,12 +17,12 @@ export const exit: Command = (context) => {
   if (operand === undefined) return controlResult(context.currentStatus, true);
   if (!/^[+-]?[0-9]+$/.test(operand)) {
     context.diagnostic(
-      encode(`bash: line ${context.line}: exit: ${operand}: numeric argument required\n`),
+      encode(`${context.location}: exit: ${operand}: numeric argument required\n`),
     );
     return controlResult(2, true);
   }
   if (context.argv.length > 1) {
-    context.diagnostic(encode(`bash: line ${context.line}: exit: too many arguments\n`));
+    context.diagnostic(encode(`${context.location}: exit: too many arguments\n`));
     return controlResult(1, true);
   }
 

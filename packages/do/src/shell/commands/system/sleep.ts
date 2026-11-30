@@ -1,12 +1,10 @@
 // `sleep` waits for real. One shell run is one Durable Object request, so the
-// summed interval is capped to keep the run inside that request (ADR-0027).
+// run's sleeps share one capped allowance (`exec/waits.ts`, ADR-0027).
 
 import { empty, encode } from "../../exec/bytes.js";
 import { type Command, result } from "../../exec/context.js";
+import { MAX_SLEEP_SECONDS } from "../../exec/waits.js";
 import { type CommandSpec, parseCommandLine, parseFailure } from "./clap.js";
-
-/** The longest total wait one run may request, in seconds. */
-export const MAX_SLEEP_SECONDS = 60;
 
 const FAILED = 1;
 const TRY = "Try 'sleep --help' for more information.\n";
@@ -63,15 +61,21 @@ export const sleep: Command = async (context) => {
     context.diagnostic(encode(TRY));
     return result(empty(), FAILED);
   }
-  if (total > MAX_SLEEP_SECONDS) {
+  const left = context.waits.remainingSeconds;
+  if (total > left) {
+    const allowance =
+      left === MAX_SLEEP_SECONDS
+        ? `the ${MAX_SLEEP_SECONDS}-second limit`
+        : `the ${left} seconds left of the run's ${MAX_SLEEP_SECONDS}-second limit`;
     context.warn(
-      `total interval of ${total} seconds exceeds the ${MAX_SLEEP_SECONDS}-second limit: one shell run must finish inside one Durable Object request`,
+      `total interval of ${total} seconds exceeds ${allowance}: one shell run must finish inside one Durable Object request`,
     );
     return result(empty(), FAILED);
   }
 
   // A stopped sleep clears its timer, so nothing outlives the run that gave up on it.
   const signal = context.signal;
+  const started = Date.now();
   await new Promise<void>((resolve) => {
     if (signal?.aborted === true) return resolve();
     const timer = setTimeout(resolve, total * 1000);
@@ -84,5 +88,6 @@ export const sleep: Command = async (context) => {
       { once: true },
     );
   });
+  context.waits.spend(Math.min(total * 1000, Date.now() - started));
   return result(empty());
 };

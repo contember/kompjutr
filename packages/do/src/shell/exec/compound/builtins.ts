@@ -1,19 +1,24 @@
-// `set`, `break`, `continue`, `export`, and `unset` change the shell that
-// runs them, so they are executor builtins rather than registry commands.
-// Diagnostics follow Bash's wording and exit statuses; options this shell does
-// not implement are refused by name.
+// `set`, `break`, `continue`, `export`, `unset`, `return`, `shift`, `local`,
+// and `read` change the shell that runs them, so they are executor builtins
+// rather than registry commands. Diagnostics follow Bash's wording and exit
+// statuses; options this shell does not implement are refused by name.
 
-import { type ByteStream, encode } from "../bytes.js";
-import { type CommandContext, type CommandResult, result } from "../context.js";
-import { EXIT, type Flow, type Frame } from "./frame.js";
+import { encode } from "../bytes.js";
+import type { CommandContext } from "../context.js";
+import {
+  type BuiltinOutcome,
+  changesIfs,
+  done,
+  IDENTIFIER,
+  located,
+  refuse,
+  type ShellBuiltin,
+} from "./builtin-kit.js";
+import { EXIT, type Frame, RETURN } from "./frame.js";
+import { readBuiltin } from "./read.js";
 import type { ShellOptions } from "./state.js";
 
-export interface BuiltinOutcome {
-  readonly result: CommandResult;
-  readonly flow: Flow | null;
-}
-
-export type ShellBuiltin = (context: CommandContext, frame: Frame) => BuiltinOutcome;
+export type { BuiltinOutcome } from "./builtin-kit.js";
 
 const LETTERS: ReadonlyMap<string, keyof ShellOptions> = new Map([
   ["e", "errexit"],
@@ -53,23 +58,6 @@ const BASH_OPTION_NAMES = new Set([
   "vi",
   "xtrace",
 ]);
-
-function* nothing(): ByteStream {
-  // Builtins report through diagnostics only.
-}
-
-function done(status: number, flow: Flow | null = null): BuiltinOutcome {
-  return { result: result(nothing(), status), flow };
-}
-
-function located(context: CommandContext, message: string): void {
-  context.diagnostic(encode(`bash: line ${context.line}: ${message}\n`));
-}
-
-function refuse(context: CommandContext, message: string): BuiltinOutcome {
-  context.warn(message);
-  return done(2);
-}
 
 const set: ShellBuiltin = (context, frame) => {
   const argv = context.argv;
@@ -141,7 +129,82 @@ function loopControl(kind: "break" | "continue"): ShellBuiltin {
   };
 }
 
-const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** `return [N]`: N modulo 256, or the last status; outside a function Bash refuses it. */
+const returnBuiltin: ShellBuiltin = (context, frame) => {
+  if (frame.call === undefined) {
+    located(context, "return: can only `return' from a function or sourced script");
+    return done(2);
+  }
+  if (context.argv.length > 1) {
+    located(context, "return: too many arguments");
+    return done(1, EXIT);
+  }
+  const operand = context.argv[0];
+  if (operand === undefined) return done(context.currentStatus, RETURN);
+  if (!NUMBER.test(operand)) {
+    located(context, `return: ${operand}: numeric argument required`);
+    return done(2, RETURN);
+  }
+  return done(Number(BigInt.asUintN(8, BigInt(operand.trim()))), RETURN);
+};
+
+/** `shift [N]`: a count past `$#` fails quietly, as in Bash. */
+const shift: ShellBuiltin = (context, frame) => {
+  if (context.argv.length > 1) {
+    located(context, "shift: too many arguments");
+    return done(1, EXIT);
+  }
+  const operand = context.argv[0] ?? "1";
+  if (!NUMBER.test(operand)) {
+    located(context, `shift: ${operand}: numeric argument required`);
+    return done(1);
+  }
+  const count = BigInt(operand.trim());
+  if (count < 0n) {
+    located(context, `shift: ${operand}: shift count out of range`);
+    return done(1);
+  }
+  const shell = frame.shell;
+  if (count > BigInt(shell.positional.length)) return done(1);
+  shell.positional = shell.positional.slice(Number(count));
+  return done(0);
+};
+
+/**
+ * `local NAME[=value]…`: the binding from outside the call comes back when it
+ * returns. Without a value the name is unset for the rest of the call.
+ */
+const local: ShellBuiltin = (context, frame) => {
+  const call = frame.call;
+  if (call === undefined) {
+    located(context, "local: can only be used in a function");
+    return done(1);
+  }
+  const operands = context.argv;
+  if (operands.length === 0) return refuse(context, "listing local variables is not supported");
+  const option = operands.find((operand) => operand.startsWith("-") || operand.startsWith("+"));
+  if (option !== undefined) return refuse(context, `${option} is not supported`);
+  if (changesIfs(operands)) return refuse(context, "changing IFS is not supported");
+  const variables = frame.shell.variables;
+  let status = 0;
+  for (const operand of operands) {
+    const equals = operand.indexOf("=");
+    const name = equals === -1 ? operand : operand.slice(0, equals);
+    if (!IDENTIFIER.test(name)) {
+      located(context, `local: \`${operand}': not a valid identifier`);
+      status = 1;
+      continue;
+    }
+    // A `local` in a copy of the shell dies with the copy; only the call's own is put back.
+    if (variables === call.variables && !call.localized.has(name)) {
+      call.localized.add(name);
+      call.restores.push(variables.localize(name));
+    }
+    if (equals === -1) variables.unset(name);
+    else variables.set(name, operand.slice(equals + 1));
+  }
+  return done(status);
+};
 
 /** Leading option words; `--` ends them, and `-` alone is an operand. */
 function options(
@@ -174,11 +237,6 @@ function options(
     }
   }
   return { letters, operands: argv.slice(index) };
-}
-
-/** Splitting uses a fixed default IFS, so a script may not change it. */
-function changesIfs(operands: readonly string[]): boolean {
-  return operands.some((operand) => /^IFS(\+?=|$)/.test(operand));
 }
 
 const exportBuiltin: ShellBuiltin = (context, frame) => {
@@ -222,22 +280,30 @@ const exportBuiltin: ShellBuiltin = (context, frame) => {
   return done(status);
 };
 
+/** Without `-v` or `-f`, a name no variable has unsets the function of that name, as in Bash. */
 const unsetBuiltin: ShellBuiltin = (context, frame) => {
   const parsed = options(context, "unset", "unset [-f] [-v] [-n] [name ...]", (letter) =>
-    letter === "v" ? "ok" : letter === "f" || letter === "n" ? "refuse" : "invalid",
+    letter === "v" || letter === "f" ? "ok" : letter === "n" ? "refuse" : "invalid",
   );
   if ("result" in parsed) return parsed;
   if (parsed.operands.length === 0) return refuse(context, "unset without names is not supported");
-  if (changesIfs(parsed.operands)) return refuse(context, "changing IFS is not supported");
+  const functionsOnly = parsed.letters.has("f") && !parsed.letters.has("v");
+  if (!functionsOnly && changesIfs(parsed.operands)) {
+    return refuse(context, "changing IFS is not supported");
+  }
+  const { variables, functions } = frame.shell;
   let status = 0;
   for (const name of parsed.operands) {
-    if (IDENTIFIER.test(name)) {
-      frame.shell.variables.unset(name);
+    if (functionsOnly) {
+      functions.delete(name);
+    } else if (IDENTIFIER.test(name) && (parsed.letters.has("v") || variables.has(name))) {
+      variables.unset(name);
     } else if (parsed.letters.has("v")) {
       located(context, `unset: \`${name}': not a valid identifier`);
       status = 1;
+    } else {
+      functions.delete(name);
     }
-    // Without `-v`, Bash looks for a function of that name; there are none.
   }
   return done(status);
 };
@@ -248,4 +314,8 @@ export const SHELL_BUILTINS: ReadonlyMap<string, ShellBuiltin> = new Map([
   ["continue", loopControl("continue")],
   ["export", exportBuiltin],
   ["unset", unsetBuiltin],
+  ["return", returnBuiltin],
+  ["shift", shift],
+  ["local", local],
+  ["read", readBuiltin(undefined)],
 ]);

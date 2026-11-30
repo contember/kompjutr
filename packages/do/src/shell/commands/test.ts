@@ -78,7 +78,7 @@ function evaluate(context: CommandContext, name: string, args: readonly string[]
 
 /** A Bash builtin's diagnostic, which names the script line. */
 function usage(context: CommandContext, name: string, message: string): CommandResult {
-  context.diagnostic(encode(`bash: line ${context.line}: ${name}: ${message}\n`));
+  context.diagnostic(encode(`${context.location}: ${name}: ${message}\n`));
   return result(empty(), 2);
 }
 

@@ -20,6 +20,11 @@ export class TokenCursor {
     return this.tokens[this.#index];
   }
 
+  /** The token `ahead` positions after the current one. */
+  peekAt(ahead: number): Token | undefined {
+    return this.tokens[this.#index + ahead];
+  }
+
   advance(): void {
     this.#index++;
   }

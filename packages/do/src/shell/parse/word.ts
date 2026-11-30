@@ -316,17 +316,17 @@ export function readDollar(
     return { part: { kind: "SingleQuoted", value: decoded.value }, end: decoded.end };
   }
   if (!quoted && next === '"') reject('locale translation ($"…")', start);
-  if (DIGIT.test(next)) {
+  if (next === "0") {
     throw new ShellSyntaxError(
       "parameter expansion",
-      `parameter expansion for positional parameter $${next} is not supported`,
+      "parameter expansion for $0 is not supported",
       start,
     );
   }
-  if (next === "?") {
-    return { part: { kind: "Parameter", name: "?", quoted }, end: start + 2 };
+  if (next !== "" && (DIGIT.test(next) || "?#@*".includes(next))) {
+    return { part: { kind: "Parameter", name: next, quoted }, end: start + 2 };
   }
-  if (next !== "" && "*@#-$!".includes(next)) {
+  if (next !== "" && "-$!".includes(next)) {
     throw new ShellSyntaxError(
       "parameter expansion",
       `parameter expansion for special parameter $${next} is not supported`,

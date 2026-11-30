@@ -30,13 +30,16 @@ export { ExpansionFailure } from "./failure.js";
  */
 export interface Segment {
   readonly value: string;
-  readonly mode: "literal" | "quoted" | "glob" | "split";
+  /** `break` ends a field between two parameters of `"$@"`; as text it is a space. */
+  readonly mode: "literal" | "quoted" | "glob" | "split" | "break";
 }
 
 /** The values `$NAME` and `$?` expand to. */
 export interface Parameters {
   /** A set parameter's value, or undefined when it is unset. */
   value(name: string): string | undefined;
+  /** `$1`…, which `"$@"` expands to one field each. */
+  positional(): readonly string[];
   /** `${NAME:=word}`. */
   assign(name: string, value: string): void;
   /** `set -u`: expanding an unset parameter fails. */
@@ -82,6 +85,10 @@ export async function resolveParts(
         segments.push({ value: part.value, mode: "glob" });
         break;
       case "parameter":
+        if (part.name === "@" && part.quoted) {
+          segments.push(...allPositional(expansion.parameters));
+          break;
+        }
         segments.push(expanded(parameterValue(expansion.parameters, part.name), part.quoted));
         break;
       case "length": {
@@ -114,6 +121,16 @@ export async function resolveParts(
   return segments;
 }
 
+/** `"$@"`: one field per parameter, and no field at all when there are none. */
+function allPositional(parameters: Parameters): Segment[] {
+  const segments: Segment[] = [];
+  for (const [index, value] of parameters.positional().entries()) {
+    if (index > 0) segments.push({ value: " ", mode: "break" });
+    segments.push({ value, mode: "quoted" });
+  }
+  return segments;
+}
+
 export function joinSegments(segments: readonly Segment[]): string {
   let text = "";
   for (const segment of segments) text += segment.value;
@@ -123,7 +140,11 @@ export function joinSegments(segments: readonly Segment[]): string {
 export function parameterValue(parameters: Parameters, name: string): string {
   const value = parameters.value(name);
   if (value !== undefined) return value;
-  if (parameters.nounset) throw new ExpansionFailure(`${name}: unbound variable`);
+  if (parameters.nounset) {
+    // Bash names a positional parameter with its `$`.
+    const shown = /^[0-9]/.test(name) ? `$${name}` : name;
+    throw new ExpansionFailure(`${shown}: unbound variable`);
+  }
   return "";
 }
 

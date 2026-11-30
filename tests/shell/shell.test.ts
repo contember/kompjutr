@@ -338,7 +338,7 @@ describe("writing", () => {
 describe("rejections", () => {
   it("names an unsupported construct", async () => {
     expect((await shell.run("((x = 1 + 1))")).stderr).toContain("arithmetic command");
-    expect((await shell.run("while true; do echo x; done")).stderr).toContain("`while`");
+    expect((await shell.run("select x in a; do echo x; done")).stderr).toContain("`select`");
   });
   it("reports an unknown command", async () => {
     const run = await shell.run("bun run build");

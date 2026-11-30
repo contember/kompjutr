@@ -12,6 +12,7 @@ import { ShellSyntaxError } from "../parse/ast.js";
 import type { Plan } from "../plan/types.js";
 import { LoopBudget } from "./arguments.js";
 import { line } from "./bytes.js";
+import { runCall } from "./compound/call.js";
 import type { Frame, Outcome, Runtime, Segments } from "./compound/frame.js";
 import { runCompound, runList } from "./compound/run.js";
 import { ShellState } from "./compound/state.js";
@@ -25,6 +26,7 @@ import {
 } from "./context.js";
 import { prepareRunInput, type RunInputOwner } from "./input.js";
 import { Sink } from "./sink.js";
+import { WaitLedger } from "./waits.js";
 
 export { resolve } from "./arguments.js";
 export { RunInputOwner } from "./input.js";
@@ -62,10 +64,12 @@ export async function execute(plan: Plan, options: ExecOptions): Promise<ExecRes
     fs,
     commands: options.commands,
     loops: new LoopBudget(),
+    waits: new WaitLedger(),
     now: options.now ?? Date.now,
     truncated: false,
     compound: (stage, frame) => runCompound(stage, frame, runtime),
     substitute: (body, frame, io) => runSubstitution(body, frame, io, runtime),
+    call: (call, frame) => runCall(call, frame, runtime),
   };
   let shell: ShellState | null = null;
   let exitCode = 0;
@@ -88,6 +92,7 @@ export async function execute(plan: Plan, options: ExecOptions): Promise<ExecRes
           stdoutLimit: () => Math.min(out.remaining, fs.retained.available),
         },
         loops: 0,
+        depth: 0,
         errexitIgnored: false,
       };
       exitCode = (await writeSegments(runList(plan, frame, runtime), out)).status;

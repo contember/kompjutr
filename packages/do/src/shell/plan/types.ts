@@ -235,6 +235,20 @@ export interface PlannedFor extends PlannedCompoundBase {
   readonly body: Plan;
 }
 
+/** `while` runs the body while the condition succeeds, `until` while it fails. */
+export interface PlannedLoop extends PlannedCompoundBase {
+  readonly kind: "while" | "until";
+  readonly condition: Plan;
+  readonly body: Plan;
+}
+
+/** `NAME() BODY`: running it binds the function; the body runs at every call. */
+export interface PlannedDefinition extends PlannedCompoundBase {
+  readonly kind: "define";
+  readonly name: string;
+  readonly body: PlannedCompound;
+}
+
 /** The subject and patterns expand without splitting, braces, or pathnames. */
 export interface PlannedCase extends PlannedCompoundBase {
   readonly kind: "case";
@@ -246,7 +260,14 @@ export interface PlannedCase extends PlannedCompoundBase {
   }[];
 }
 
-export type PlannedCompound = PlannedSubshell | PlannedGroup | PlannedIf | PlannedFor | PlannedCase;
+export type PlannedCompound =
+  | PlannedSubshell
+  | PlannedGroup
+  | PlannedIf
+  | PlannedFor
+  | PlannedLoop
+  | PlannedCase
+  | PlannedDefinition;
 
 export type PlannedStage = PlannedCommand | PlannedCompound;
 

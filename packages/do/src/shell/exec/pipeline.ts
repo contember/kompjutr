@@ -60,7 +60,12 @@ export async function* runPipeline(
       // The shell's input is borrowed only after the first stage's substitutions have read theirs.
       const pipe = index === 0 ? null : new PipeInput(stream, runtime.fs.retained);
       const prepared = await prepareStage(planned, stageFrame, runtime, pipe ?? frame.io.stdin);
-      stream = pipe === null ? (frame.io.stdin?.borrow() ?? null) : pipe.take();
+      // `read` takes stdin exactly, so the rest stays for the next reader.
+      const exact =
+        prepared.kind === "ready" &&
+        prepared.stage.target.kind === "command" &&
+        prepared.stage.label.name === "read";
+      stream = pipe === null ? (frame.io.stdin?.borrow(exact) ?? null) : pipe.take();
       if (prepared.kind === "abort") return finish(prepared.status, null);
       if (prepared.kind === "failed") {
         if (!multi) {

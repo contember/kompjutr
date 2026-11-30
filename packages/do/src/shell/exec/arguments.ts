@@ -22,24 +22,29 @@ import { compileGlob, escapeGlob, literalPrefix, sqlGlobFor } from "./glob.js";
 import { utf8Bytes } from "./utf8.js";
 
 export const ARGUMENT_COUNT_MAX = 10_000;
-// Nested loops multiply their word lists; one run-wide count keeps a run
-// inside the Worker's CPU-time limit, sized by the same ceiling as argv.
-const LOOP_ITERATION_MAX = ARGUMENT_COUNT_MAX;
+// A run that never ends would hold the Durable Object until the isolate's CPU
+// limit kills it (ADR-0027). Loop passes and function calls share one count,
+// sized by the same ceiling as argv.
+export const ITERATION_MAX = ARGUMENT_COUNT_MAX;
 const PATH_PAGE_MAX = 1_000;
 
 export type { Captured, Expansion, Parameters } from "./expansion/segments.js";
 export { ExpansionFailure } from "./expansion/segments.js";
 
-/** Counts loop iterations across a whole run, subshells and pipeline stages included. */
+/**
+ * Counts loop passes and function calls across a whole run, subshells,
+ * pipeline stages, and substitutions included.
+ */
 export class LoopBudget {
   #iterations = 0;
 
-  charge(): void {
+  /** `construct` names what is charged: `for`, `while`, `until`, or a function. */
+  charge(construct: string): void {
     this.#iterations++;
-    if (this.#iterations > LOOP_ITERATION_MAX) {
+    if (this.#iterations > ITERATION_MAX) {
       throw new ShellLimitError(
         "arguments",
-        `for: exceeded the ${LOOP_ITERATION_MAX}-iteration loop iteration limit`,
+        `${construct}: exceeded the run's limit of ${ITERATION_MAX} loop iterations and function calls`,
       );
     }
   }

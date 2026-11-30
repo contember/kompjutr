@@ -86,11 +86,20 @@ function nestAt(depth: number, memo: Memo): Nest {
 const CLOSERS = new Set(["then", "elif", "else", "fi", "do", "done", "}", "esac"]);
 
 /** Bash keywords whose commands have no bounded execution here (ADR-0027). */
-const REFUSED = new Set(["while", "until", "select", "function", "time", "coproc"]);
+const REFUSED = new Set(["select", "time", "coproc"]);
 
 const CASE_TERMINATORS: ReadonlySet<string> = new Set([";;", ";&", ";;&"]);
 
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Bash accepts more; these are the names a call can always reach as a word. */
+const FUNCTION_NAME = /^[A-Za-z_][A-Za-z0-9_.:-]*$/;
+
+/** `for NAME` without `in` iterates over `"$@"`. */
+const ALL_POSITIONAL: Word = {
+  kind: "Word",
+  parts: [{ kind: "Parameter", name: "@", quoted: true }],
+};
 
 class Parser {
   /** Enclosing compound commands and substitutions, for the stack bound. */
@@ -210,6 +219,12 @@ class Parser {
     if (keyword === "if") return this.#if(line);
     if (keyword === "for") return this.#for(line, start);
     if (keyword === "case") return this.#case(line);
+    if (keyword === "while" || keyword === "until") return this.#loop(line, keyword);
+    if (keyword === "function") return this.#function(line, start, true);
+    if (keyword !== null && this.cursor.peekAt(1)?.type === "op") {
+      const next = this.cursor.peekAt(1);
+      if (next?.type === "op" && next.value === "(") return this.#function(line, start, false);
+    }
     if (keyword !== null && CLOSERS.has(keyword)) throw this.cursor.unexpected();
     if (keyword !== null && REFUSED.has(keyword)) {
       throw new ShellSyntaxError(`\`${keyword}\``, `\`${keyword}\` is not supported`, start);
@@ -251,16 +266,62 @@ class Parser {
       throw new ShellSyntaxError("`for`", "`for` needs a variable name", start);
     }
     this.cursor.advance();
-    this.cursor.skipNewlines();
-    if (this.cursor.peekKeyword() !== "in") {
+    let words: Word[] = [ALL_POSITIONAL];
+    if (this.cursor.peekOperator() === ";") {
+      this.cursor.advance();
+      this.cursor.skipNewlines();
+    } else {
+      this.cursor.skipNewlines();
+      if (this.cursor.peekKeyword() === "in") words = this.#forWords();
+    }
+    this.#expectKeyword("do");
+    const body = this.#body();
+    this.#expectKeyword("done");
+    return { kind: "For", name, words, body, ...this.#trailing(line) };
+  }
+
+  #loop(line: number, keyword: "while" | "until"): CompoundCommand {
+    this.cursor.advance();
+    const condition = this.#body();
+    this.#expectKeyword("do");
+    const body = this.#body();
+    this.#expectKeyword("done");
+    const kind = keyword === "while" ? "While" : "Until";
+    return { kind, condition, body, ...this.#trailing(line) };
+  }
+
+  /** `NAME ( ) BODY`, or `function NAME [( )] BODY` when `keyword`. */
+  #function(line: number, start: number, keyword: boolean): CompoundCommand {
+    if (keyword) this.cursor.advance();
+    const name = this.cursor.peekKeyword();
+    if (name === null) throw this.cursor.unexpected();
+    if (!FUNCTION_NAME.test(name)) {
       throw new ShellSyntaxError(
-        "`for`",
-        "`for` without `in` (over positional parameters) is not supported",
+        "function definition",
+        `function name \`${name}' is not supported`,
         start,
       );
     }
     this.cursor.advance();
+    if (!keyword || this.cursor.peekOperator() === "(") {
+      this.#expectOperator("(");
+      this.#expectOperator(")");
+    }
+    this.cursor.skipNewlines();
+    const body = this.#command();
+    if (body.kind === "SimpleCommand" || body.kind === "Function") {
+      throw new ShellSyntaxError(
+        "function definition",
+        "function definition: the body must be a compound command",
+        start,
+      );
+    }
+    return { kind: "Function", name, body, redirections: [], line };
+  }
 
+  /** The words after `in`, through the `;` or newline that ends them. */
+  #forWords(): Word[] {
+    this.cursor.advance();
     const words: Word[] = [];
     for (let token = this.cursor.peek(); token?.type === "word"; token = this.cursor.peek()) {
       words.push(token.word);
@@ -272,10 +333,7 @@ class Parser {
     }
     this.cursor.advance();
     this.cursor.skipNewlines();
-    this.#expectKeyword("do");
-    const body = this.#body();
-    this.#expectKeyword("done");
-    return { kind: "For", name, words, body, ...this.#trailing(line) };
+    return words;
   }
 
   #case(line: number): CompoundCommand {
@@ -337,7 +395,7 @@ class Parser {
     this.cursor.advance();
   }
 
-  #expectOperator(operator: ")"): void {
+  #expectOperator(operator: "(" | ")"): void {
     if (this.cursor.peekOperator() !== operator) throw this.#missing(`\`${operator}\``);
     this.cursor.advance();
   }

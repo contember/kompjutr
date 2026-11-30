@@ -3,9 +3,8 @@
 // so the stage is routed exactly like a simple command's output — files,
 // `2>&1`, pipes — and a consumer that stops pulling stops the body.
 
-import type { PlannedCompound } from "../../plan/types.js";
 import type { CommandContext, CommandResult } from "../context.js";
-import type { Frame, Outcome, Runtime, Segments, ShellIO, StdinCursor } from "./frame.js";
+import type { Frame, Outcome, Segments, ShellIO, StdinCursor } from "./frame.js";
 
 export interface CompoundRun {
   readonly result: CommandResult;
@@ -21,12 +20,11 @@ const CANCELLED: Outcome = { status: 0, flow: null };
  * terminal bounds of the compound's stdout and stderr destinations.
  */
 export function runRoutedCompound(
-  stage: PlannedCompound,
+  run: (frame: Frame) => Segments,
   context: CommandContext,
   limits: { stdout(): number; stderr(): number },
   frame: Frame,
   stdin: StdinCursor | null,
-  runtime: Runtime,
 ): CompoundRun {
   const io: ShellIO = {
     stdin,
@@ -42,7 +40,7 @@ export function runRoutedCompound(
   };
   let outcome: Outcome | null = null;
   const body = (async function* (): AsyncGenerator<Uint8Array, void, undefined> {
-    outcome = yield* flatten(runtime.compound(stage, { ...frame, io }));
+    outcome = yield* flatten(run({ ...frame, io }));
   })();
   return {
     result: {

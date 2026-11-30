@@ -11,6 +11,7 @@ import {
   type Flow,
   type Frame,
   fatalStatus,
+  located,
   type Runtime,
   reportedLine,
   reportUnbound,
@@ -40,7 +41,9 @@ type StageTarget =
       readonly runner: Runner;
       readonly env: Readonly<Record<string, string>> | undefined;
     }
-  | { readonly kind: "compound"; readonly stage: PlannedCompound };
+  | { readonly kind: "compound"; readonly stage: PlannedCompound }
+  /** A function call runs like a compound stage, with the stage's words as `$1`…. */
+  | { readonly kind: "call"; readonly name: string; readonly body: PlannedCompound };
 
 export interface StageSettlement {
   status(): number;
@@ -70,7 +73,16 @@ export interface StartedStage {
   readonly settlement: StageSettlement;
 }
 
-const OPENING_WORDS = { subshell: "(", group: "{", if: "if", for: "for", case: "case" } as const;
+const OPENING_WORDS = {
+  subshell: "(",
+  group: "{",
+  if: "if",
+  for: "for",
+  while: "while",
+  until: "until",
+  case: "case",
+  define: "function",
+} as const;
 
 const NO_ARGUMENTS: ExpandedArguments = { argv: [], release: () => {} };
 
@@ -113,6 +125,7 @@ export async function prepareStage(
   const label: StageLabel = {
     name: planned.kind === "command" ? (name ?? "") : OPENING_WORDS[planned.kind],
     line: lineNumber,
+    location: located(frame, planned.line),
   };
 
   let redirections: ResolvedRedirections;
@@ -123,8 +136,7 @@ export async function prepareStage(
     expanded.release();
     if (error instanceof TargetExpansionFailure) return failed(error.failure, error.fatal);
     if (error instanceof AmbiguousRedirect) {
-      if (!error.dropped)
-        frame.io.stderr.writeBytes(line(`bash: line ${lineNumber}: ${error.message}`));
+      if (!error.dropped) frame.io.stderr.writeBytes(line(`${label.location}: ${error.message}`));
       return { kind: "abort", status: 1 };
     }
     if (isFilesystemError(error)) {
@@ -138,6 +150,13 @@ export async function prepareStage(
     return {
       kind: "ready",
       stage: { label, target: { kind: "compound", stage: planned }, expanded, redirections },
+    };
+  }
+  const body = name === null ? undefined : frame.shell.functions.get(name);
+  if (body !== undefined && name !== null && planned.assignments.length === 0) {
+    return {
+      kind: "ready",
+      stage: { label, target: { kind: "call", name, body }, expanded, redirections },
     };
   }
   try {
@@ -263,12 +282,21 @@ export async function startStage(
       stdout: () => destinationLimit(redirections.stdout, position.last, frame),
       stderr: () => destinationLimit(redirections.stderr, position.last, frame),
     };
-    const run = runRoutedCompound(target.stage, context, limits, frame, cursor, runtime);
+    const body =
+      target.kind === "call"
+        ? (inner: Frame) =>
+            runtime.call({ name: target.name, body: target.body, argv: expanded.argv }, inner)
+        : (inner: Frame) => runtime.compound(target.stage, inner);
+    const run = runRoutedCompound(body, context, limits, frame, cursor);
     produced = run.result;
     flow = () => run.outcome()?.flow ?? null;
     ran = () => run.outcome() !== null;
     release = async () => {
-      await owned?.close();
+      try {
+        await owned?.close();
+      } finally {
+        if (target.kind === "call") expanded.release();
+      }
     };
     asyncRelease = true;
   }

@@ -7,7 +7,15 @@
 import type { Plan } from "../../plan/types.js";
 import { encode } from "../bytes.js";
 import { utf8Bytes } from "../utf8.js";
-import type { Frame, Outcome, Runtime, Segments, Substituted, SubstitutionIO } from "./frame.js";
+import {
+  deeper,
+  type Frame,
+  type Outcome,
+  type Runtime,
+  type Segments,
+  type Substituted,
+  type SubstitutionIO,
+} from "./frame.js";
 import { runList } from "./run.js";
 
 const DECODER = new TextDecoder();
@@ -41,7 +49,7 @@ export async function runSubstitution(
     if (nul) {
       io.stderr.writeBytes(
         encode(
-          `bash: line ${io.line}: warning: command substitution: ignored null byte in input\n`,
+          `${frame.call === undefined ? "bash" : "environment"}: line ${io.line}: warning: command substitution: ignored null byte in input\n`,
         ),
       );
     }
@@ -74,8 +82,10 @@ function runBody(
       },
       // `break` inside a substitution in a loop ends the substitution quietly.
       loops: frame.loops,
+      depth: deeper(frame).depth,
       errexitIgnored: false,
       substitutionLine: frame.substitutionLine ?? io.line,
+      ...(frame.call === undefined ? {} : { call: frame.call }),
     },
     runtime,
   );
