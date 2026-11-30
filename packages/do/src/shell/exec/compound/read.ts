@@ -7,7 +7,6 @@
 // too large fails the run instead of being cut (ADR-0027). `IFS` comes only
 // from a prefix assignment: Bash ignores one inherited from the environment.
 
-import { type ByteStream, restoreUnused } from "../bytes.js";
 import type { CommandContext } from "../context.js";
 import { utf8Locale } from "../expansion/segments.js";
 import {
@@ -19,10 +18,10 @@ import {
   refuse,
   type ShellBuiltin,
 } from "./builtin-kit.js";
+import { type ReadRecord, readRecord } from "./read-record.js";
 
 const DEFAULT_IFS = " \t\n";
 const ENCODER = new TextEncoder();
-const BACKSLASH = 0x5c;
 const NEWLINE = 0x0a;
 const USAGE =
   "read: usage: read [-ers] [-a array] [-d delim] [-i text] [-n nchars] [-N nchars] [-p prompt] [-t timeout] [-u fd] [name ...]\n";
@@ -37,22 +36,27 @@ interface ReadOptions {
   readonly names: readonly string[];
 }
 
-/** The record with its backslashes removed, and which characters they protected. */
-interface ReadRecord {
-  readonly text: string;
-  readonly escaped: ReadonlySet<number>;
-  /** False when input ended before the delimiter or count. */
-  readonly complete: boolean;
-}
-
 export function readBuiltin(prefixIfs: string | undefined): ShellBuiltin {
   return async (context, frame) => {
     const parsed = parseOptions(context);
     if ("result" in parsed) return parsed;
     const utf8 = utf8Locale(frame.shell.parameters());
-    const record = await readRecord(context, parsed, utf8);
+    const ifs = prefixIfs ?? DEFAULT_IFS;
+    // Only a split record needs to know which delimiters an escape protected.
+    const splits = parsed.exact === null && parsed.names.length > 0;
+    const record = await readRecord(
+      context,
+      {
+        raw: parsed.raw,
+        delimiter: parsed.delimiter,
+        count: parsed.exact ?? parsed.limit,
+        ordinaryDelimiter: parsed.exact !== null,
+        protect: new Set(splits ? [...ENCODER.encode(ifs)].filter((byte) => byte < 0x80) : []),
+      },
+      utf8,
+    );
     const variables = frame.shell.variables;
-    const values = assignments(record, parsed, prefixIfs ?? DEFAULT_IFS);
+    const values = assignments(record, parsed, ifs);
     for (const [name, value] of values) variables.set(name, value);
     return done(record.complete ? 0 : 1);
   };
@@ -120,113 +124,6 @@ function parseOptions(context: CommandContext): ReadOptions | BuiltinOutcome {
   return { raw, delimiter, limit, exact, names };
 }
 
-async function readRecord(
-  context: CommandContext,
-  options: ReadOptions,
-  utf8: boolean,
-): Promise<ReadRecord> {
-  const count = options.exact ?? options.limit;
-  const ordinaryDelimiter = options.exact !== null;
-  const decoder = new TextDecoder();
-  const pieces: string[] = [];
-  const escaped = new Set<number>();
-  let length = 0;
-  let characters = 0;
-  // Continuation bytes the current UTF-8 character still needs.
-  let continuations = 0;
-  let escapeNext = false;
-  let reserved = 0;
-  let release = (): void => {};
-  const push = (text: string): void => {
-    pieces.push(text);
-    length += text.length;
-  };
-  const input: ByteStream | null = context.stdin;
-  try {
-    if (count === 0 || input === null) return { text: "", escaped, complete: count === 0 };
-    for (;;) {
-      const step = await input.next();
-      if (step.done === true) break;
-      const chunk = step.value;
-      // Ordinary bytes are decoded a run at a time, straight from the chunk.
-      let run = 0;
-      const decodeRun = (end: number): void => {
-        if (end > run) push(decoder.decode(chunk.subarray(run, end), { stream: true }));
-      };
-      // Whether the byte at `index` completed the counted characters.
-      const counted = (index: number, byte: number): boolean => {
-        if (utf8 && (byte & 0xc0) === 0x80) {
-          continuations = Math.max(0, continuations - 1);
-        } else {
-          characters++;
-          continuations = !utf8 ? 0 : byte >= 0xf0 ? 3 : byte >= 0xe0 ? 2 : byte >= 0xc0 ? 1 : 0;
-        }
-        if (count === null || characters < count || continuations > 0) return false;
-        decodeRun(index + 1);
-        restoreUnused(input, chunk.subarray(index + 1));
-        return true;
-      };
-      for (let index = 0; index < chunk.length; index++) {
-        const byte = chunk[index] ?? 0;
-        if (count !== null && characters >= count && (!utf8 || (byte & 0xc0) !== 0x80)) {
-          // An incomplete character at the count ends where the next one starts.
-          decodeRun(index);
-          restoreUnused(input, chunk.subarray(index));
-          return finish(true);
-        }
-        if (escapeNext) {
-          escapeNext = false;
-          run = index + 1;
-          // A backslash-newline joins the next line to the record.
-          if (byte === NEWLINE) continue;
-          if (byte < 0x80) {
-            // An ASCII byte cannot continue a character, so pending bytes end here.
-            push(decoder.decode());
-            escaped.add(length);
-            push(String.fromCharCode(byte));
-          } else {
-            run = index;
-          }
-          if (counted(index, byte)) return finish(true);
-          continue;
-        }
-        if (!options.raw && byte === BACKSLASH) {
-          decodeRun(index);
-          escapeNext = true;
-          continue;
-        }
-        if (!ordinaryDelimiter && byte === options.delimiter) {
-          decodeRun(index);
-          restoreUnused(input, chunk.subarray(index + 1));
-          return finish(true);
-        }
-        // Bash drops NUL bytes, which a shell variable cannot hold.
-        if (byte === 0) {
-          decodeRun(index);
-          run = index + 1;
-          continue;
-        }
-        if (counted(index, byte)) return finish(true);
-      }
-      if (!escapeNext) decodeRun(chunk.length);
-      if (length > reserved) {
-        const next = context.fs.retained.retain(length, "read record");
-        release();
-        release = next;
-        reserved = length;
-      }
-    }
-    return finish(false);
-  } finally {
-    release();
-  }
-
-  function finish(complete: boolean): ReadRecord {
-    push(decoder.decode());
-    return { text: pieces.join(""), escaped, complete };
-  }
-}
-
 /** POSIX field splitting for `read`, as Bash applies it, with escaped characters protected. */
 function assignments(
   record: ReadRecord,
@@ -240,7 +137,7 @@ function assignments(
     return [[first, record.text], ...rest.map((name) => [name, ""] as const)];
   }
   const { text, escaped } = record;
-  const isIfs = (at: number): boolean => !escaped.has(at) && ifs.includes(text.charAt(at));
+  const isIfs = (at: number): boolean => escaped?.[at] !== 1 && ifs.includes(text.charAt(at));
   const isWhite = (at: number): boolean => isIfs(at) && DEFAULT_IFS.includes(text.charAt(at));
   const skipWhite = (from: number): number => {
     let at = from;

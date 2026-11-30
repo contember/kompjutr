@@ -114,6 +114,8 @@ describe("read holds one record", () => {
       "0 [hé]\nx\n",
     ],
     ['printf "h\\xc3\\xa9" | { read -n 2 x; echo $? "[$x]"; }', "0 [hé]\n"],
+    // Input ending inside the counted character still completes the count.
+    ['printf "ab\\xc3" | { read -n 3 x; echo $?; }', "0\n"],
     // An escaped first byte still starts the character it belongs to.
     [`printf 'a\\\\\\xc3\\xa9b' | { read -n 2 x; echo $? "[$x]"; cat; echo; }`, "0 [aé]\nb\n"],
   ])("counts characters in a UTF-8 locale: %s", async (source, stdout) => {
