@@ -8,6 +8,7 @@ import type { Plan } from "../../plan/types.js";
 import { encode } from "../bytes.js";
 import { utf8Bytes } from "../utf8.js";
 import {
+  copiedCall,
   deeper,
   type Frame,
   type Outcome,
@@ -85,7 +86,7 @@ function runBody(
       depth: deeper(frame).depth,
       errexitIgnored: false,
       substitutionLine: frame.substitutionLine ?? io.line,
-      ...(frame.call === undefined ? {} : { call: frame.call }),
+      ...copiedCall(frame),
     },
     runtime,
   );

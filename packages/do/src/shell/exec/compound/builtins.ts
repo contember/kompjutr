@@ -195,13 +195,14 @@ const local: ShellBuiltin = (context, frame) => {
       status = 1;
       continue;
     }
-    // A `local` in a copy of the shell dies with the copy; only the call's own is put back.
-    if (variables === call.variables && !call.localized.has(name)) {
+    const declared = call.localized.has(name);
+    if (!declared) {
       call.localized.add(name);
-      call.restores.push(variables.localize(name));
+      // A `local` in a copy of the shell dies with the copy; only the call's own is put back.
+      if (variables === call.variables) call.restores.push(variables.localize(name));
     }
-    if (equals === -1) variables.unset(name);
-    else variables.set(name, operand.slice(equals + 1));
+    if (equals !== -1) variables.set(name, operand.slice(equals + 1));
+    else if (!declared) variables.unset(name);
   }
   return done(status);
 };

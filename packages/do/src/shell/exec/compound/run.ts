@@ -29,6 +29,7 @@ import { utf8Locale } from "../expansion/segments.js";
 import { ShellExpansion } from "../expansion/shell-expansion.js";
 import { runPipeline } from "../pipeline.js";
 import {
+  copiedCall,
   deeper,
   EXIT,
   type Flow,
@@ -111,7 +112,7 @@ async function* runSubshell(body: Plan, frame: Frame, runtime: Runtime): Segment
         ...(frame.substitutionLine === undefined
           ? {}
           : { substitutionLine: frame.substitutionLine }),
-        ...(frame.call === undefined ? {} : { call: frame.call }),
+        ...copiedCall(frame),
       },
       runtime,
     );

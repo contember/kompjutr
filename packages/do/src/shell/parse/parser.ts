@@ -303,7 +303,10 @@ class Parser {
       );
     }
     this.cursor.advance();
-    if (!keyword || this.cursor.peekOperator() === "(") {
+    // After `function NAME`, a `(` not followed by `)` opens a subshell body.
+    const after = this.cursor.peekAt(1);
+    const closes = after?.type === "op" && after.value === ")";
+    if (!keyword || (this.cursor.peekOperator() === "(" && closes)) {
       this.#expectOperator("(");
       this.#expectOperator(")");
     }

@@ -186,6 +186,10 @@ async function conditional(
     case "=":
     case ":=": {
       if (!missing) return current();
+      // Bash refuses before it expands the word.
+      if (/^[0-9]/.test(part.name)) {
+        throw new ExpansionFailure(`$${part.name}: cannot assign in this way`, 1);
+      }
       const assigned = joinSegments(await word());
       parameters.assign(part.name, assigned);
       return [expanded(assigned, part.quoted)];

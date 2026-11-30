@@ -1,8 +1,8 @@
 /**
  * A word that cannot expand: `set -u` met an unset name, `${NAME:?word}`
- * fired, or arithmetic failed. Bash reports it and ends the shell that
- * expanded it; an arithmetic failure ends it with `status` 1, the others with
- * the shell's fatal status.
+ * fired, arithmetic failed, or `${1:=word}` tried to assign. Bash reports it
+ * and ends the shell that expanded it; the last two end it with `status` 1,
+ * the others with the shell's fatal status.
  */
 export class ExpansionFailure extends Error {
   readonly status: number | null;

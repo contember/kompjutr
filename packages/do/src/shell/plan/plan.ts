@@ -222,7 +222,9 @@ function planCommand(command: SimpleCommand): PlannedCommand {
     kind: "command",
     name,
     nameWord: null,
-    args: argWords.map((word) => toArgument(word, planScript, name === "export")),
+    args: argWords.map((word) =>
+      toArgument(word, planScript, name === "export" || name === "local"),
+    ),
     assignments,
     redirections,
     line,

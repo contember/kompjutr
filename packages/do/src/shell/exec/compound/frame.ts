@@ -100,8 +100,15 @@ export interface Frame {
 export interface CallScope {
   /** The call's own variables; a `local` in a copy of the shell dies with the copy. */
   readonly variables: Variables;
+  /** Names already local here, which a repeated `local NAME` leaves as they are. */
   readonly localized: Set<string>;
   readonly restores: Array<() => void>;
+}
+
+/** The call scope for a copy of the shell: what the copy declares stays in the copy. */
+export function copiedCall(frame: Frame): { readonly call?: CallScope } {
+  const call = frame.call;
+  return call === undefined ? {} : { call: { ...call, localized: new Set(call.localized) } };
 }
 
 /** A request to leave enclosing constructs, carried up to the one that consumes it. */

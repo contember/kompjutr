@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { agreeWithBash, compareWithBash, REAL_BASH } from "../helpers/shell-parity.js";
 
 // The harness admits only explicit names; Bash and kompjutr both export them.
-const ENV = { a: "", b: "", f: "", i: "", x: "" };
+const ENV = { a: "", b: "", f: "", i: "", x: "", y: "" };
 
 async function compare(source: string): Promise<void> {
   agreeWithBash(await compareWithBash(source, { tree: { "a.txt": "a\n" }, env: ENV }));
@@ -22,6 +22,7 @@ describe("the functions parity suite has something to compare against", () => {
 
 describe.skipIf(!REAL_BASH)("functions match Bash", () => {
   it("define and call in every form", async () => {
+    await compare("function f ( echo s ); f; function h ( ) { echo h; }; h");
     await compare('f() { echo "[$1|$2|$#]"; }; f a "b c"; f');
     await compare('function g { echo g "$@"; }; g 1 2; function h() { echo h; }; h');
     await compare("f() if true; then echo iff; fi; f");
@@ -46,6 +47,11 @@ describe.skipIf(!REAL_BASH)("functions match Bash", () => {
     await compare('f(){ for x do echo "$x"; done; }; f p q');
   });
 
+  it("refuse to assign a positional parameter", async () => {
+    await compare(`echo \${1:=x}; echo after`);
+    await compare(`f(){ echo \${2=y}; echo in; }; f; echo after`);
+  });
+
   it("return statuses as Bash does", async () => {
     await compare("f(){ g; echo f$?; }; g(){ return 3; }; f; echo $?");
     await compare("f(){ (exit 4); }; f; echo $?");
@@ -60,6 +66,12 @@ describe.skipIf(!REAL_BASH)("functions match Bash", () => {
   });
 
   it("scope local variables to the call", async () => {
+    await compare('f() { local a=$1 b=$2; echo "[$a][$b]"; }; f "p q" r');
+    await compare(`f() { local x="$@"; echo "[$x][\${b-u}]"; }; f a b=2`);
+    await compare(`f() { local x=1; local x; echo "[\${x-u}]"; }; f`);
+    await compare(
+      `f() { local x=1; ( local x; echo "[\${x-u}]"; local y=2; local y; echo $y ); local y; echo "[\${y-u}]"; }; y=out; f; echo $y`,
+    );
     await compare('f(){ local x=1; g; echo "f:$x"; }; g(){ x=2; }; f; echo "top:[$x]"');
     await compare(`x=1; f(){ local x; echo "[\${x-unset}]"; x=3; }; f; echo $x`);
     await compare('x=out; f(){ local x=in; g; }; g(){ echo "$x"; }; f; echo $x');

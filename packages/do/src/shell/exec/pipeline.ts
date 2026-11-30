@@ -8,6 +8,7 @@
 import type { PlannedPipeline, PlannedStage } from "../plan/types.js";
 import { type ByteStream, close, line } from "./bytes.js";
 import {
+  copiedCall,
   EXIT,
   type Flow,
   type Frame,
@@ -132,7 +133,12 @@ export async function* runPipeline(
 /** A compound stage and its body get no enclosing loops, as in Bash. */
 function stageCopy(frame: Frame, planned: PlannedStage): Frame {
   const compound = planned.kind !== "command";
-  return { ...frame, shell: frame.shell.clone(compound), loops: compound ? 0 : frame.loops };
+  return {
+    ...frame,
+    ...copiedCall(frame),
+    shell: frame.shell.clone(compound),
+    loops: compound ? 0 : frame.loops,
+  };
 }
 
 /** A stage whose shell ended before its command ran: no output, a fixed status. */
