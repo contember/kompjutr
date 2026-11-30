@@ -85,42 +85,61 @@ ADR-0018's bounded execution:
 
 ## Bounding loops, calls, and reads
 
-The real failure is a run that does not end. `while true; do :; done` or
-`f() { f; f; }; f` would hold the Durable Object's single thread until the
-isolate's CPU limit kills the request. That discards the run's output and
-fails other work queued on the object, where a clean exit 2 keeps both. Three
-bounds name that failure, and nothing else is counted.
+The real failure is a run that does not end. `while true; do :; done` or a
+recursive function would hold the Durable Object's single thread until the
+isolate's CPU limit kills the request, or overflow the JavaScript stack. Either
+way the run's output is lost and other work queued on the object fails, where a
+clean exit 2 keeps both. The bounds below name those failures, and nothing
+else is counted.
 
-- **One iteration budget per run: 10,000.** It is charged once per `for`
-  iteration, once per `while` or `until` body pass, and once per function
-  call. Subshells, pipeline stages, and command substitutions share it. The
-  first excess fails the run with exit 2 and names the construct. The value
-  is the argv ceiling, which `for` already used, so `while read` processes as
-  many lines as `for` processes words.
-  - Calls are charged because depth alone does not bound fan-out:
-    `f() { f; f; }` within 32 levels is 2^32 calls.
-  - A loop condition is not charged. After the first pass, every condition
-    run follows a body pass, so one loop runs at most passes + 1 conditions.
+- **One iteration budget per run: 10,000.** Subshells, pipeline stages, and
+  command substitutions share it, and the first excess fails the run with
+  exit 2, naming the construct. It is charged:
+  - once per `for` iteration;
+  - once per return to a `while` or `until` condition after its first run,
+    whether the body ran or `continue` in the condition skipped it. A loop of
+    N body passes therefore costs N, so `while read` over 10,000 lines fits
+    exactly as `for` over 10,000 words does;
+  - once per function call, at call entry, before the definition's
+    redirections expand. Depth alone does not bound fan-out:
+    `f() { [ "$1" -lt 15 ] && { f $(($1+1)); f $(($1+1)); }; }` stays 48
+    levels deep and makes 65,535 calls.
+
+  The value is the argv ceiling that `for` already used. A body that calls a
+  function pays for the pass and the call, so `while read l; do helper "$l";
+  done` handles 5,000 lines. Measured under Node, 10,000 cheap passes take
+  about 0.1 s and 10,000 passes with a substitution and a pipe about 0.3 s, far
+  inside a request's CPU limit.
 - **Dynamic nesting: 64 levels.** One counter on the executor frame grows by
-  one for each compound command entered and each command substitution. A
-  function body is a compound command, so every call adds at least one level.
-  - Without functions, dynamic depth equals static depth, which the parser
-    already caps at 64. Only recursion can reach the dynamic cap.
-  - The cap fails the run with exit 2 rather than overflowing the JavaScript
-    stack. Under Node's default stack, the deepest nesting that still runs is
-    312 levels for `$( … )`, 420 for `for`, and 461 to 642 for the other
-    compound commands. So 64 keeps at least 4.8 times headroom.
-  - `f() { if …; then f; fi; }` costs 2 levels per call, so recursion reaches
-    32 calls deep. Bash has no default limit (`FUNCNEST` is unset) and crashes
-    much deeper; this is a deliberate divergence.
-  - A witness recurses to the cap through each kind of level and must not
-    raise a `RangeError`. If a call turns out to cost more stack than an
-    inline level, it counts as more than one level.
+  one for each compound command entered, each command substitution, each
+  function call (at entry, as above), and each command another command runs
+  through `context.invoke` (`env`, `timeout`, `xargs`, `find -exec`, `type`).
+  Reaching 64 fails the run with exit 2 instead of overflowing the stack.
+  - Without functions or invocations, dynamic depth is at most the static
+    depth the parser already caps at 64, so existing scripts are unaffected.
+    `env env … echo` 65 deep, which throws a `RangeError` today, now fails
+    cleanly.
+  - `${…}` and `$((…))` are not counted dynamically. Within one word they
+    stay under the parser's 64 levels, and arithmetic keeps its own bounds
+    (160 levels of nesting, 128 of variable recursion). Each sits on top of
+    the dynamic depth at the point it expands.
+  - The witness stacks the worst cases together: recursion to the dynamic cap
+    through the costliest kind of level, with a word at the innermost level
+    that nests `${…}` to the parser's cap and arithmetic to its cap. It runs
+    under Node and under workerd, and must finish without a `RangeError`. If
+    it does not fit with at least twice the headroom, the cap goes down; the
+    measured numbers are recorded here.
+  - `f() { f; }` reaches the cap after about 32 calls (the call and its body
+    group). Bash has no default limit (`FUNCNEST` is unset) and crashes much
+    deeper; this is a deliberate divergence.
 - **`read` holds at most one record.** `read` takes bytes from the stage's
-  shared stdin cursor up to its delimiter (newline, `-d`, or the `-n`/`-N`
-  count). It hands the unread rest back to the cursor over a file, pipe,
-  here-document, or caller stdin alike. Bash gets the same effect by reading a
-  pipe one byte at a time.
+  shared stdin cursor through a method of its own. It reads up to its
+  delimiter (newline, `-d`, or the `-n`/`-N` count of characters, which are
+  bytes outside a UTF-8 locale) and hands the unread rest back to the cursor,
+  over a file, pipe, here-document, or caller stdin alike. Bash gets the same
+  effect by reading a pipe one byte at a time. Other readers keep today's
+  behaviour, so `{ head -1; cat; }` over a pipe still loses what `head`
+  read ahead, as in Bash.
   - The bytes held while looking for the delimiter are reserved against
     `maxRetainedBytes`. A record that does not fit fails the run with exit 2
     and is never truncated. Assigned values are reserved like any other
@@ -128,8 +147,11 @@ bounds name that failure, and nothing else is counted.
   - The cost is linear in the bytes consumed, because the unread rest is a
     view and not a copy.
   - `read` has no budget of its own: in a loop, each `read` belongs to a pass
-    the loop has already paid for. At end of input it returns 1, so
-    `while read` ends with its input.
+    the loop pays for. At end of input it returns 1, so `while read` ends
+    with its input.
+- **`sleep` totals 60 seconds per run.** The cap was per call, so a polling
+  loop could wait 10,000 times as long. It now counts every `sleep` of the
+  run, which is what "one run stays inside one request" needs.
 
 Each pass is still bounded by the operation, retained-byte, and output limits.
 A run's CPU is therefore at most 10,000 passes times the work of one pass. Pure
@@ -137,6 +159,14 @@ string or arithmetic work within a pass has no step count;
 [backlog 111](../backlog/111-bound-interpreter-cpu-and-regex-backtracking.md)
 holds that decision. `while` adds no new class of cost here:
 `for i in {1..10000}` already reached the same product.
+
+Functions must not change what other commands see without being visible to
+them. So `unset NAME` removes a function when no variable has that name,
+`unset -f` removes one explicitly, and `type -t` and `command -v` report
+functions as Bash does. A form whose output Bash builds from the
+function's source (`type f` and `declare -f`) is refused. `$FUNCNAME` is an
+array in Bash and is refused with the other computed names. A function body
+starts outside every loop, so `break` there fails as in Bash.
 
 These forms stay rejected:
 
@@ -151,6 +181,7 @@ These forms stay rejected:
 - The options and listing form of `local`.
 - Function names that are reserved words or executor builtins (`read`, `set`,
   `local`, `return`, …).
+- `$FUNCNAME`, `type f` for a function, and `declare -f`.
 - `declare`, `typeset`, `readonly`, `eval`, `source`, `trap`, and `FUNCNEST`.
 
 ## Consequences
