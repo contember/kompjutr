@@ -11,8 +11,9 @@
 // Named expansion, `${#NAME}` included, is limited to controlled or
 // case-explicit variables. Bash
 // intrinsic variables (`PWD`, `SHLVL`, `RANDOM`, `BASH_*`, etc.) and special
-// parameters other than the status `$?` (`$$`, `$1`, etc.) are rejected rather
-// than normalized.
+// parameters other than the status `$?` and the positional ones (`$$`, `$0`,
+// etc.) are rejected rather than normalized. Positional parameters are
+// comparable: `bash -c` gets none, as a kompjutr run starts with none.
 // Stdout, stderr, and exit status are compared exactly, with output kept as bytes.
 // The printf-invalid helper only removes Bash's fixed `bash: line 1: ` location
 // prefix from the exact `%Z` diagnostic; the remaining diagnostic stays byte-exact.
@@ -210,6 +211,7 @@ function validateParameterExpansions(source: string, env: Readonly<Record<string
       continue;
     }
     if (/^(\?|\{\?\})/.test(rest)) continue;
+    if (/^([1-9@*#]|\{#?[1-9]|\{#?[@*#]\})/.test(rest)) continue;
     if (/^\{?[0-9@*#?$!_-]/.test(rest)) {
       throw new Error("Bash special parameters are outside shell parity");
     }

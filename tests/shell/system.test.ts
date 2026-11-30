@@ -205,6 +205,20 @@ describe("sleep", () => {
     expect((await running).exitCode).toBe(0);
   });
 
+  it("shares one allowance across every sleep of the run", async () => {
+    vi.useFakeTimers();
+    const { shell } = subject();
+    const running = shell.run("sleep 40; sleep 30; echo $?; while sleep 10; do echo s; done");
+    await vi.advanceTimersByTimeAsync(MAX_SLEEP_SECONDS * 1000);
+    expect(await running).toMatchObject({
+      stdout: "1\ns\ns\n",
+      stderr:
+        "sleep: total interval of 30 seconds exceeds the 20 seconds left of the run's 60-second limit: one shell run must finish inside one Durable Object request\n" +
+        "sleep: total interval of 10 seconds exceeds the 0 seconds left of the run's 60-second limit: one shell run must finish inside one Durable Object request\n",
+      exitCode: 0,
+    });
+  });
+
   it("really waits on the real clock", async () => {
     const { shell } = subject();
     expect(await shell.run("sleep 0.01")).toMatchObject({ stderr: "", exitCode: 0 });
