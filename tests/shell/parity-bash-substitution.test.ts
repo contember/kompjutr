@@ -87,6 +87,8 @@ describe.skipIf(!REAL_BASH)("command substitution matches Bash", () => {
     "echo $(for i in 1 2; do echo $i; done)",
     "echo $(if true; then echo yes; fi)",
     "echo $(cat lines.txt | head -2)",
+    // A leading U+FEFF is data, not a byte-order mark to strip.
+    `x=$(printf '\\357\\273\\277abc'); echo \${#x}; printf '%s' "$x" | wc -c`,
   ])("expands $( … ): %j", async (source) => {
     await compare(source);
   });

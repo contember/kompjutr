@@ -19,7 +19,8 @@ import {
 } from "./frame.js";
 import { runList } from "./run.js";
 
-const DECODER = new TextDecoder();
+// A leading U+FEFF is captured data, not a byte-order mark: Bash keeps it.
+const DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
 const NEWLINE = 0x0a;
 const CANCELLED: Outcome = { status: 2, flow: null };
 
