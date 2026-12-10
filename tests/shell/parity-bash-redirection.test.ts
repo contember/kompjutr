@@ -75,6 +75,13 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
     "cat < nofile < file",
     "cat < file < nofile",
     "echo out > a 2> b; cat a b",
+    "read a < nofile; echo $?",
+    "{ echo much longer content > file; cat; } < file",
+    "{ echo more >> file; cat; } < file",
+    "f() { echo more >> file; cat; }; f < file",
+    "while read; do echo line; done < file",
+    "cat > out < file; cat out",
+    "echo x >> out < nofile; cat out",
   ])("opens an input file before the command runs: %j", async (source) => {
     await compare(source, { file: "content\n" });
   });

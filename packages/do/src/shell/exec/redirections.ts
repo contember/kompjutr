@@ -1,3 +1,4 @@
+import { filesystemError } from "../../fs/errors.js";
 import type { Stat } from "../../fs/types.js";
 import type { PlannedRedirection } from "../plan/types.js";
 import { ExpansionFailure, expandTarget, expandText, resolve } from "./arguments.js";
@@ -183,19 +184,33 @@ export async function openRedirectionFiles(
   redirections: ResolvedRedirections,
   fs: BoundedFs,
 ): Promise<void> {
-  // A stdout file opened last is created by the write itself; any earlier one is
-  // created now, so a later target that fails still leaves it behind as in Bash.
-  const last = redirections.files[redirections.files.length - 1];
-  const deferred = last === redirections.stdout ? last : undefined;
+  // The stdout file opened last among the outputs is created by the write itself.
+  let lastOutput: FileDestination | undefined;
+  for (const file of redirections.files) if (file.kind === "file") lastOutput = file;
+  const deferred = lastOutput === redirections.stdout ? lastOutput : undefined;
+  let passed: FileDestination | undefined;
   for (const file of redirections.files) {
-    if (file.kind === "input") {
-      file.target = openInput(fs, file);
+    if (file.kind === "file" && file === deferred) {
+      passed = file;
       continue;
     }
-    if (file === deferred) continue;
-    await writeFile(fs, file, file.append, empty());
-    file.opened = true;
+    if (file.kind === "file") {
+      await openOutput(fs, file);
+      continue;
+    }
+    try {
+      file.target = openInput(fs, file);
+    } catch (error) {
+      // Bash had already created the deferred file when this later input failed.
+      if (passed !== undefined) await openOutput(fs, passed);
+      throw error;
+    }
   }
+}
+
+async function openOutput(fs: BoundedFs, file: FileDestination): Promise<void> {
+  await writeFile(fs, file, file.append, empty());
+  file.opened = true;
 }
 
 /** Bash opens `< file` before the command runs, whether or not it reads stdin. */
@@ -205,7 +220,7 @@ function openInput(fs: BoundedFs, file: InputFile): Stat {
     if (target !== null) return target;
     // A missing target and a file used as a directory both stat as missing.
     fs.realpath(file.path);
-    throw Object.assign(new Error("no such file or directory"), { code: "ENOENT" });
+    throw filesystemError("ENOENT", "no such file or directory", file.path);
   } catch (error) {
     if (isFilesystemError(error)) throw new RedirectionFailure(file.operand, error);
     throw error;
@@ -302,8 +317,13 @@ export function isFilesystemError(error: unknown): error is Error & { readonly c
   );
 }
 
-/** `stat` is the one taken when the redirection opened, so reading costs no second stat. */
-export function* readWholeFile(fs: BoundedFs, path: string, stat: Stat | null): ByteStream {
+/** `target` is called at the first pull, so the size read is the size at that moment. */
+export function* readWholeFile(
+  fs: BoundedFs,
+  path: string,
+  target: () => Stat | null = () => fs.statTarget(path),
+): ByteStream {
+  const stat = target();
   if (stat === null || stat.type !== "file") {
     // Preserve the stable filesystem error shape from the read surface.
     yield fs.readFile(path);
