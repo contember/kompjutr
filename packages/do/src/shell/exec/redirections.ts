@@ -1,3 +1,5 @@
+import { filesystemError } from "../../fs/errors.js";
+import type { Stat } from "../../fs/types.js";
 import type { PlannedRedirection } from "../plan/types.js";
 import { ExpansionFailure, expandTarget, expandText, resolve } from "./arguments.js";
 import { type ByteStream, close, isAsyncByteStream } from "./bytes.js";
@@ -8,6 +10,7 @@ import { DROPPED, type ShellExpansion } from "./expansion/shell-expansion.js";
 import type {
   FileDestination,
   HeldChunk,
+  InputFile,
   OutputDestination,
   ResolvedRedirections,
   StdinSource,
@@ -105,7 +108,7 @@ export async function resolveRedirections(
   let stdin: StdinSource | null = null;
   let stdout: OutputDestination = output;
   let stderr: OutputDestination = diagnostic;
-  const files: FileDestination[] = [];
+  const files: (FileDestination | InputFile)[] = [];
   const cwd = expansion.cwd;
 
   for (const redirection of planned.redirections) {
@@ -136,7 +139,13 @@ export async function resolveRedirections(
     if (redirection.kind === "read") {
       // `/dev/stdin` is the input already bound: nothing to rebind.
       if (path === "/dev/stdin") continue;
-      stdin = path === "/dev/null" ? { kind: "text", text: "" } : { kind: "file", path };
+      if (path === "/dev/null") {
+        stdin = { kind: "text", text: "" };
+        continue;
+      }
+      const input: InputFile = { kind: "input", path, operand, target: null };
+      files.push(input);
+      stdin = input;
       continue;
     }
     // `/dev/stdout` and `/dev/stderr` duplicate the current binding, as `>&1` and `>&2` do.
@@ -175,14 +184,46 @@ export async function openRedirectionFiles(
   redirections: ResolvedRedirections,
   fs: BoundedFs,
 ): Promise<void> {
-  const deferred =
-    redirections.stdout.kind === "file"
-      ? redirections.files[redirections.files.length - 1]
-      : undefined;
+  // The stdout file opened last among the outputs is created by the write itself.
+  let lastOutput: FileDestination | undefined;
+  for (const file of redirections.files) if (file.kind === "file") lastOutput = file;
+  const deferred = lastOutput === redirections.stdout ? lastOutput : undefined;
+  let passed: FileDestination | undefined;
   for (const file of redirections.files) {
-    if (file === deferred) continue;
-    await writeFile(fs, file, file.append, empty());
-    file.opened = true;
+    if (file.kind === "file" && file === deferred) {
+      passed = file;
+      continue;
+    }
+    if (file.kind === "file") {
+      await openOutput(fs, file);
+      continue;
+    }
+    try {
+      file.target = openInput(fs, file);
+    } catch (error) {
+      // Bash had already created the deferred file when this later input failed.
+      if (passed !== undefined) await openOutput(fs, passed);
+      throw error;
+    }
+  }
+}
+
+async function openOutput(fs: BoundedFs, file: FileDestination): Promise<void> {
+  await writeFile(fs, file, file.append, empty());
+  file.opened = true;
+}
+
+/** Bash opens `< file` before the command runs, whether or not it reads stdin. */
+function openInput(fs: BoundedFs, file: InputFile): Stat {
+  try {
+    const target = fs.statTarget(file.path);
+    if (target !== null) return target;
+    // A missing target and a file used as a directory both stat as missing.
+    fs.realpath(file.path);
+    throw filesystemError("ENOENT", "no such file or directory", file.path);
+  } catch (error) {
+    if (isFilesystemError(error)) throw new RedirectionFailure(file.operand, error);
+    throw error;
   }
 }
 
@@ -276,8 +317,13 @@ export function isFilesystemError(error: unknown): error is Error & { readonly c
   );
 }
 
-export function* readWholeFile(fs: BoundedFs, path: string): ByteStream {
-  const stat = fs.statTarget(path);
+/** `target` is called at the first pull, so the size read is the size at that moment. */
+export function* readWholeFile(
+  fs: BoundedFs,
+  path: string,
+  target: () => Stat | null = () => fs.statTarget(path),
+): ByteStream {
+  const stat = target();
   if (stat === null || stat.type !== "file") {
     // Preserve the stable filesystem error shape from the read surface.
     yield fs.readFile(path);

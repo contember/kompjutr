@@ -307,6 +307,12 @@ describe("cases the parity harness cannot express", () => {
     expect((await shell.run(source, { env: { LANG: "en_US.utf8" } })).stdout).toBe("5\n");
   });
 
+  it("keeps a leading U+FEFF in captured output under a UTF-8 locale", async () => {
+    const source = `x=$(printf '\\357\\273\\277abc'); echo \${#x}`;
+    const run = await fixture().run(source, { env: { LC_ALL: "C.UTF-8" } });
+    expect(run).toMatchObject({ stdout: "4\n", stderr: "", exitCode: 0 });
+  });
+
   it("reports an unset name under set -u inside a substitution and continues", async () => {
     const run = await fixture().run('set -u; x=$(echo $nope; echo in); echo "[$x] $?"');
     expect(run).toMatchObject({
