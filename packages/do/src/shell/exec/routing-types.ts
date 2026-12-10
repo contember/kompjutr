@@ -1,3 +1,5 @@
+import type { Stat } from "../../fs/types.js";
+
 export interface FileDestination {
   readonly kind: "file";
   readonly path: string;
@@ -13,16 +15,24 @@ export type OutputDestination =
   | { readonly kind: "drop" }
   | FileDestination;
 
-export type StdinSource =
-  | { readonly kind: "file"; readonly path: string }
-  | { readonly kind: "text"; readonly text: string };
+/** `< file`, opened in order with the output files; `target` is its stat once opened. */
+export interface InputFile {
+  readonly kind: "input";
+  readonly path: string;
+  /** The target as the command line spelled it, which Bash's diagnostic names. */
+  readonly operand: string;
+  target: Stat | null;
+}
+
+export type StdinSource = InputFile | { readonly kind: "text"; readonly text: string };
 
 export interface ResolvedRedirections {
   readonly stdin: StdinSource | null;
   readonly output: OutputDestination;
   readonly stdout: OutputDestination;
   readonly stderr: OutputDestination;
-  readonly files: readonly FileDestination[];
+  /** Every file target in command-line order, the order Bash opens them. */
+  readonly files: readonly (FileDestination | InputFile)[];
 }
 
 export interface HeldChunk {

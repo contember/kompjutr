@@ -60,4 +60,22 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
   ])("writes stderr to a file: %j", async (source) => {
     await compare(source, { err: "stale bytes\n", "sub/keep": "" });
   });
+
+  it.each([
+    "echo x < nofile",
+    "echo x < nofile; echo $?",
+    "cat < nofile",
+    "echo x < file/sub",
+    "echo x < nofile > out; cat out",
+    "echo x > out < nofile; cat out",
+    "echo x < nofile 2>/dev/null || echo failed",
+    "{ echo inner; } < nofile; echo $?",
+    "echo x < file",
+    "cat < file",
+    "cat < nofile < file",
+    "cat < file < nofile",
+    "echo out > a 2> b; cat a b",
+  ])("opens an input file before the command runs: %j", async (source) => {
+    await compare(source, { file: "content\n" });
+  });
 });

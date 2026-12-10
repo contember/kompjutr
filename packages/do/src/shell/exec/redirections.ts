@@ -1,3 +1,4 @@
+import type { Stat } from "../../fs/types.js";
 import type { PlannedRedirection } from "../plan/types.js";
 import { ExpansionFailure, expandTarget, expandText, resolve } from "./arguments.js";
 import { type ByteStream, close, isAsyncByteStream } from "./bytes.js";
@@ -8,6 +9,7 @@ import { DROPPED, type ShellExpansion } from "./expansion/shell-expansion.js";
 import type {
   FileDestination,
   HeldChunk,
+  InputFile,
   OutputDestination,
   ResolvedRedirections,
   StdinSource,
@@ -105,7 +107,7 @@ export async function resolveRedirections(
   let stdin: StdinSource | null = null;
   let stdout: OutputDestination = output;
   let stderr: OutputDestination = diagnostic;
-  const files: FileDestination[] = [];
+  const files: (FileDestination | InputFile)[] = [];
   const cwd = expansion.cwd;
 
   for (const redirection of planned.redirections) {
@@ -136,7 +138,13 @@ export async function resolveRedirections(
     if (redirection.kind === "read") {
       // `/dev/stdin` is the input already bound: nothing to rebind.
       if (path === "/dev/stdin") continue;
-      stdin = path === "/dev/null" ? { kind: "text", text: "" } : { kind: "file", path };
+      if (path === "/dev/null") {
+        stdin = { kind: "text", text: "" };
+        continue;
+      }
+      const input: InputFile = { kind: "input", path, operand, target: null };
+      files.push(input);
+      stdin = input;
       continue;
     }
     // `/dev/stdout` and `/dev/stderr` duplicate the current binding, as `>&1` and `>&2` do.
@@ -175,14 +183,32 @@ export async function openRedirectionFiles(
   redirections: ResolvedRedirections,
   fs: BoundedFs,
 ): Promise<void> {
-  const deferred =
-    redirections.stdout.kind === "file"
-      ? redirections.files[redirections.files.length - 1]
-      : undefined;
+  // A stdout file opened last is created by the write itself; any earlier one is
+  // created now, so a later target that fails still leaves it behind as in Bash.
+  const last = redirections.files[redirections.files.length - 1];
+  const deferred = last === redirections.stdout ? last : undefined;
   for (const file of redirections.files) {
+    if (file.kind === "input") {
+      file.target = openInput(fs, file);
+      continue;
+    }
     if (file === deferred) continue;
     await writeFile(fs, file, file.append, empty());
     file.opened = true;
+  }
+}
+
+/** Bash opens `< file` before the command runs, whether or not it reads stdin. */
+function openInput(fs: BoundedFs, file: InputFile): Stat {
+  try {
+    const target = fs.statTarget(file.path);
+    if (target !== null) return target;
+    // A missing target and a file used as a directory both stat as missing.
+    fs.realpath(file.path);
+    throw Object.assign(new Error("no such file or directory"), { code: "ENOENT" });
+  } catch (error) {
+    if (isFilesystemError(error)) throw new RedirectionFailure(file.operand, error);
+    throw error;
   }
 }
 
@@ -276,8 +302,8 @@ export function isFilesystemError(error: unknown): error is Error & { readonly c
   );
 }
 
-export function* readWholeFile(fs: BoundedFs, path: string): ByteStream {
-  const stat = fs.statTarget(path);
+/** `stat` is the one taken when the redirection opened, so reading costs no second stat. */
+export function* readWholeFile(fs: BoundedFs, path: string, stat: Stat | null): ByteStream {
   if (stat === null || stat.type !== "file") {
     // Preserve the stable filesystem error shape from the read surface.
     yield fs.readFile(path);

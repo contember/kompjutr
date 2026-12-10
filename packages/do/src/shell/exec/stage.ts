@@ -204,7 +204,9 @@ export async function replaceInput(
   };
   try {
     await closePrior();
-    return stdin.kind === "file" ? readWholeFile(fs, stdin.path) : readText(fs, stdin.text);
+    return stdin.kind === "input"
+      ? readWholeFile(fs, stdin.path, stdin.target)
+      : readText(fs, stdin.text);
   } catch (error) {
     try {
       await closePrior();
@@ -275,7 +277,7 @@ export async function startStage(
       await close(input);
       cursor = frame.io.stdin;
     } else if (input !== null) {
-      owned = new StreamCursor(input, runtime.fs.retained, redirections.stdin?.kind === "file");
+      owned = new StreamCursor(input, runtime.fs.retained, redirections.stdin?.kind === "input");
       cursor = owned;
     }
     const limits = {
