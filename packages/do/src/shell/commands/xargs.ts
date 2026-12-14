@@ -277,7 +277,8 @@ function split(input: string, options: SplitOptions): string[] {
   }
   // `-I` is line-oriented: a path with a space is still one argument.
   if (options.replace) return input.split("\n").filter((item) => item !== "");
-  return input.split(/\s+/).filter((item) => item !== "");
+  // GNU xargs separates on blanks and newlines only; `\s` would also split on U+FEFF.
+  return input.split(/[ \t\n]+/).filter((item) => item !== "");
 }
 
 /** `-d '\n'` arrives as two characters, not one. */
