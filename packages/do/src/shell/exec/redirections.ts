@@ -184,10 +184,15 @@ export async function openRedirectionFiles(
   redirections: ResolvedRedirections,
   fs: BoundedFs,
 ): Promise<void> {
-  // The stdout file opened last among the outputs is created by the write itself.
+  // The stdout file opened last among the outputs is created by the write itself,
+  // unless the command also reads it: Bash truncates it before the read.
   let lastOutput: FileDestination | undefined;
   for (const file of redirections.files) if (file.kind === "file") lastOutput = file;
-  const deferred = lastOutput === redirections.stdout ? lastOutput : undefined;
+  const deferred =
+    lastOutput === redirections.stdout &&
+    !redirections.files.some((file) => file.kind === "input" && file.path === lastOutput.path)
+      ? lastOutput
+      : undefined;
   let passed: FileDestination | undefined;
   for (const file of redirections.files) {
     if (file.kind === "file" && file === deferred) {

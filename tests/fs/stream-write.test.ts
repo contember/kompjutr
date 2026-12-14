@@ -120,6 +120,22 @@ describe("Filesystem.writeFileStream", () => {
     expect(fs.stat("/file")?.nlink).toBe(2);
   });
 
+  it("shows a producer that reads the target the file already truncated", () => {
+    const { fs } = open();
+    fs.writeFiles([{ path: "/file", bytes: ENCODER.encode("old content") }]);
+    const seen: number[] = [];
+    const chunks = (function* (): Generator<Uint8Array, void, undefined> {
+      seen.push(fs.stat("/file")?.size ?? -1);
+      yield fs.readFile("/file");
+      yield ENCODER.encode("new");
+    })();
+
+    fs.writeFileStream("/file", chunks);
+
+    expect(seen).toEqual([0]);
+    expect(DECODER.decode(fs.readFile("/file"))).toBe("new");
+  });
+
   it("rolls back an overwrite when the source throws after the former 96 MiB limit", () => {
     const { fs } = open();
     fs.writeFile("/file", ENCODER.encode("old"));

@@ -85,4 +85,17 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
   ])("opens an input file before the command runs: %j", async (source) => {
     await compare(source, { file: "content\n" });
   });
+
+  it.each([
+    "cat < file > file; cat file",
+    "cat > file < file; cat file",
+    "cat < ./file > file; cat file",
+    "wc -c < file > file; cat file",
+    "tr a-z A-Z < file > file; cat file",
+    "{ cat; } < file > file; cat file",
+    "cat file > file; echo $?; cat file",
+    "ln -s file link; cat < link > file; cat file",
+  ])("truncates an output file before the command reads it: %j", async (source) => {
+    await compare(source, { file: "content\n" });
+  });
 });
