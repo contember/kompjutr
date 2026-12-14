@@ -122,17 +122,20 @@ describe("Filesystem.writeFileStream", () => {
 
   it("shows a producer that reads the target the file already truncated", () => {
     const { fs } = open();
-    fs.writeFiles([{ path: "/file", bytes: ENCODER.encode("old content") }]);
-    const seen: number[] = [];
+    fs.writeFiles([
+      { path: "/file", bytes: ENCODER.encode("old content"), contentId: new Uint8Array([1]) },
+    ]);
+    const seen: unknown[] = [];
     const chunks = (function* (): Generator<Uint8Array, void, undefined> {
-      seen.push(fs.stat("/file")?.size ?? -1);
+      const stat = fs.stat("/file");
+      seen.push(stat?.size, stat?.contentId);
       yield fs.readFile("/file");
       yield ENCODER.encode("new");
     })();
 
     fs.writeFileStream("/file", chunks);
 
-    expect(seen).toEqual([0]);
+    expect(seen).toEqual([0, null]);
     expect(DECODER.decode(fs.readFile("/file"))).toBe("new");
   });
 

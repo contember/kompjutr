@@ -25,6 +25,7 @@ describe.skipIf(!REAL_BASH)("commands decoding their input keep a leading U+FEFF
     `printf '${BOM}abc\\n' | xargs -0 echo`,
     // GNU xargs splits on blanks and newlines, not on every Unicode space.
     "printf 'a\\vb\\rc\\fd\\302\\240e f\\tg\\n' | xargs printf '[%s]'",
+    `printf '${BOM}abc\\n' | wc -m`,
     `printf '${BOM}abc\\n' | grep abc`,
     `printf '${BOM}abc\\n' > f; grep -H abc f`,
     `printf 'abc\\n' > f; sha256sum f > s; printf '${BOM}' | cat - s > s2; sha256sum -c s2; echo $?`,

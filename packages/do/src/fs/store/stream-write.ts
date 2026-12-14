@@ -126,7 +126,7 @@ export function writeFileStream(
     } else if (!append) {
       db.run("DELETE FROM fs_chunks WHERE inode = ?", inode);
       // The producer may read this file inside the transaction; it sees it truncated, not corrupt.
-      db.run("UPDATE fs_nodes SET size = 0 WHERE inode = ?", inode);
+      db.run("UPDATE fs_nodes SET size = 0, content_id = NULL WHERE inode = ?", inode);
     }
 
     let offset = append ? (existing?.size ?? 0) : 0;
