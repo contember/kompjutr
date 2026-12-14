@@ -123,6 +123,17 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
     await compare(source, { file: "content\n" });
   });
 
+  it.each([
+    "{ cat; echo more >> file; cat; } < file",
+    "{ read; echo more >> file; cat; } < file",
+    "f() { cat; echo more >> file; cat; }; f < file",
+    "{ cat; : > file; echo x >> file; cat; } < file",
+    "{ cat; rm file; cat; } < file",
+    "{ cat; cat; } < file",
+  ])("reads a compound's input file to its current end: %j", async (source) => {
+    await compare(source, { file: "content\nline2\n" });
+  });
+
   it("fails only the stage of an ambiguous target", async () => {
     agreeWithBash(await compareWithBash("echo x > $EMPTY | cat; echo $?", { env: { EMPTY: "" } }));
   });

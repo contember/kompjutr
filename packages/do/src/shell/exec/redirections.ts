@@ -354,33 +354,48 @@ export function isFilesystemError(error: unknown): error is Error & { readonly c
   );
 }
 
-/** `target` is called at the first pull, so the size read is the size at that moment. */
+/**
+ * `target` is called at the first pull, so the size read is the size at that moment.
+ * With `follow`, the end is the file's current end, as a shared descriptor reads to
+ * EOF: at the end it stats again, and when nothing was added it yields an empty
+ * chunk, one reader's EOF, and resumes from there for the next reader.
+ */
 export function* readWholeFile(
   fs: BoundedFs,
   path: string,
   target: () => Stat | null = () => fs.statTarget(path),
+  follow = false,
 ): ByteStream {
-  const stat = target();
+  let stat = target();
   if (stat === null || stat.type !== "file") {
     // Preserve the stable filesystem error shape from the read surface.
     yield fs.readFile(path);
     return;
   }
   let offset = 0;
-  while (offset < stat.size) {
-    if (fs.retained.available === 0) fs.retained.retain(1, "stdin redirect");
-    const length = Math.min(
-      fs.readBudget,
-      Math.max(1, Math.floor(fs.retained.available / 2)),
-      stat.size - offset,
-    );
-    const release = fs.retained.retain(length, "stdin redirect");
-    try {
-      yield fs.readRange(path, offset, length);
-    } finally {
-      release();
+  for (;;) {
+    while (offset < stat.size) {
+      if (fs.retained.available === 0) fs.retained.retain(1, "stdin redirect");
+      const length = Math.min(
+        fs.readBudget,
+        Math.max(1, Math.floor(fs.retained.available / 2)),
+        stat.size - offset,
+      );
+      const release = fs.retained.retain(length, "stdin redirect");
+      try {
+        yield fs.readRange(path, offset, length);
+      } finally {
+        release();
+      }
+      offset += length;
     }
-    offset += length;
+    if (!follow) return;
+    const current = target();
+    if (current !== null && current.type === "file" && current.size > offset) {
+      stat = current;
+      continue;
+    }
+    yield new Uint8Array(0);
   }
 }
 

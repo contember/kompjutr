@@ -206,10 +206,10 @@ export async function replaceInput(
     await closePrior();
     if (stdin.kind === "text") return readText(fs, stdin.text);
     const opened = stdin.target;
-    // A command reads the file as opened; a compound or function body may change it first.
+    // A command reads the file as opened; a compound or function body may change it between reads.
     return stage.target.kind === "command"
       ? readWholeFile(fs, stdin.path, () => opened)
-      : readWholeFile(fs, stdin.path);
+      : readWholeFile(fs, stdin.path, undefined, true);
   } catch (error) {
     try {
       await closePrior();
