@@ -135,7 +135,8 @@ async function count(source: ByteStream | null): Promise<Counts> {
       column = 0;
     } else column += displayWidth(character);
   };
-  const decoder = new TextDecoder();
+  // A leading U+FEFF is a character: coreutils counts it.
+  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   for await (const chunk of source) {
     counts.bytes += chunk.length;
     for (const character of decoder.decode(chunk, { stream: true })) measure(character);

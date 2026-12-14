@@ -93,7 +93,8 @@ class OwnedByteStream implements AsyncIterableIterator<Uint8Array, void, undefin
 export const NEWLINE = 0x0a;
 
 const ENCODER = new TextEncoder();
-const DECODER = new TextDecoder();
+// A leading U+FEFF is content: Bash and coreutils keep those bytes.
+const DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
 
 export function encode(text: string): Uint8Array {
   return ENCODER.encode(text);

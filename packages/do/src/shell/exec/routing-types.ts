@@ -6,6 +6,8 @@ export interface FileDestination {
   /** The target as the command line spelled it, which Bash's diagnostic names. */
   readonly operand: string;
   readonly append: boolean;
+  /** The stderr bound before this target, where Bash reports that it failed. */
+  readonly stderr: OutputDestination;
   opened: boolean;
 }
 
@@ -21,6 +23,8 @@ export interface InputFile {
   readonly path: string;
   /** The target as the command line spelled it, which Bash's diagnostic names. */
   readonly operand: string;
+  /** The stderr bound before this target, where Bash reports that it failed. */
+  readonly stderr: OutputDestination;
   target: Stat | null;
 }
 

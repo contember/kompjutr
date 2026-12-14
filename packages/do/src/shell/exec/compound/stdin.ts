@@ -50,6 +50,8 @@ export class StreamCursor implements StdinCursor {
       this.#exhausted = true;
       return null;
     }
+    // A followed file yields an empty chunk at its current end: this reader's EOF only.
+    if (this.seekable && next.value.length === 0) return null;
     return next.value;
   }
 
