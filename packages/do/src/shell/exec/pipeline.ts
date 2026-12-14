@@ -6,7 +6,7 @@
 // or `break` there ends only that stage.
 
 import type { PlannedPipeline, PlannedStage } from "../plan/types.js";
-import { type ByteStream, close, line } from "./bytes.js";
+import { type ByteStream, close } from "./bytes.js";
 import {
   copiedCall,
   EXIT,
@@ -19,7 +19,7 @@ import {
 import { PipeInput } from "./compound/stdin.js";
 import {
   isFilesystemError,
-  redirectionDiagnostic,
+  reportRedirectionFailure,
   routeStageOutput,
   UpstreamError,
 } from "./redirections.js";
@@ -67,14 +67,17 @@ export async function* runPipeline(
         prepared.stage.target.kind === "command" &&
         prepared.stage.label.name === "read";
       stream = pipe === null ? (frame.io.stdin?.borrow(exact) ?? null) : pipe.take();
-      if (prepared.kind === "abort") return finish(prepared.status, null);
+      if (prepared.kind === "refused") {
+        stream = await failStage(stream, 1, settlements, prepared.output);
+        continue;
+      }
       if (prepared.kind === "failed") {
         if (!multi) {
           await close(stream);
           settled = true;
           return finish(prepared.status, prepared.exit ? EXIT : null);
         }
-        stream = await failStage(stream, prepared.status, settlements);
+        stream = await failStage(stream, prepared.status, settlements, null);
         continue;
       }
 
@@ -103,11 +106,16 @@ export async function* runPipeline(
         await close(started.output);
         releaseDiagnostics(started.routed);
         if (error instanceof UpstreamError) throw error.original;
-        if (isFilesystemError(error)) {
-          stageFrame.io.stderr.writeBytes(line(redirectionDiagnostic(error, stage.label)));
-          return finish(1, null);
-        }
-        throw error;
+        if (!isFilesystemError(error)) throw error;
+        // A deferred stdout file failed at its write: the stage fails, not the pipeline.
+        const output = await reportRedirectionFailure(
+          error,
+          stage.label,
+          runtime.fs,
+          stageFrame.io.stderr,
+        );
+        settlements.pop();
+        stream = await failStage(null, 1, settlements, output);
       }
     }
 
@@ -141,11 +149,12 @@ function stageCopy(frame: Frame, planned: PlannedStage): Frame {
   };
 }
 
-/** A stage whose shell ended before its command ran: no output, a fixed status. */
+/** A stage that ended before its command ran: a fixed status, and any diagnostic bound to stdout. */
 async function failStage(
   input: ByteStream | null,
   status: number,
   settlements: StageSettlement[],
+  output: Uint8Array | null,
 ): Promise<ByteStream> {
   await close(input);
   settlements.push({
@@ -154,7 +163,9 @@ async function failStage(
     flow: () => null,
     ran: () => false,
   });
-  return (function* (): ByteStream {})();
+  return (function* (): ByteStream {
+    if (output !== null) yield output;
+  })();
 }
 
 /** The last stage's status, or with `pipefail` the rightmost non-zero one. */

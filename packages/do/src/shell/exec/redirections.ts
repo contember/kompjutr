@@ -26,6 +26,8 @@ export class RedirectionFailure extends Error {
   constructor(
     readonly operand: string,
     failure: Error & { readonly code: string },
+    /** The stderr bound before the target, where Bash reports the failure. */
+    readonly stderr: OutputDestination,
   ) {
     super(failure.message);
     this.code = failure.code;
@@ -133,6 +135,7 @@ export async function resolveRedirections(
       throw new RedirectionFailure(
         operand,
         Object.assign(new Error("no such file or directory"), { code: "ENOENT" }),
+        stderr,
       );
     }
     const path = resolve(cwd, operand);
@@ -143,7 +146,7 @@ export async function resolveRedirections(
         stdin = { kind: "text", text: "" };
         continue;
       }
-      const input: InputFile = { kind: "input", path, operand, target: null };
+      const input: InputFile = { kind: "input", path, operand, stderr, target: null };
       files.push(input);
       stdin = input;
       continue;
@@ -161,6 +164,7 @@ export async function resolveRedirections(
                 path,
                 operand,
                 append: redirection.append,
+                stderr,
                 opened: false,
               };
     if (destination.kind === "file") files.push(destination);
@@ -227,9 +231,37 @@ function openInput(fs: BoundedFs, file: InputFile): Stat {
     fs.realpath(file.path);
     throw filesystemError("ENOENT", "no such file or directory", file.path);
   } catch (error) {
-    if (isFilesystemError(error)) throw new RedirectionFailure(file.operand, error);
+    if (isFilesystemError(error)) throw new RedirectionFailure(file.operand, error, file.stderr);
     throw error;
   }
+}
+
+/**
+ * Writes a refused target's diagnostic to the stderr bound before it, as Bash
+ * does. Returns the bytes when that stderr is the stage's own output.
+ */
+export async function reportRedirectionFailure(
+  error: Error & { readonly code: string },
+  label: { readonly name: string; readonly location: string },
+  fs: BoundedFs,
+  shellStderr: DiagnosticPort,
+): Promise<Uint8Array | null> {
+  const message = ENCODER.encode(`${redirectionDiagnostic(error, label)}\n`);
+  const destination: OutputDestination =
+    error instanceof RedirectionFailure ? error.stderr : { kind: "diagnostic" };
+  if (destination.kind === "output") return message;
+  if (destination.kind === "diagnostic") shellStderr.writeBytes(message);
+  if (destination.kind !== "file") return null;
+  try {
+    fs.writeFileStream(destination.path, [message], {
+      append: destination.append || destination.opened,
+    });
+    destination.opened = true;
+  } catch (error) {
+    // Bash ignores a failed write of its own diagnostic.
+    if (!isFilesystemError(error)) throw error;
+  }
+  return null;
 }
 
 export async function routeStageOutput(
@@ -372,7 +404,7 @@ async function writeFile(
   try {
     await writeStream(fs, file.path, append, stream);
   } catch (error) {
-    if (isFilesystemError(error)) throw new RedirectionFailure(file.operand, error);
+    if (isFilesystemError(error)) throw new RedirectionFailure(file.operand, error, file.stderr);
     throw error;
   }
 }

@@ -27,7 +27,7 @@ import {
   openRedirectionFiles,
   readText,
   readWholeFile,
-  redirectionDiagnostic,
+  reportRedirectionFailure,
   resolveRedirections,
   TargetExpansionFailure,
 } from "./redirections.js";
@@ -64,8 +64,8 @@ export type Preparation =
   | { readonly kind: "ready"; readonly stage: PreparedStage }
   /** The stage's shell ended before its command ran; `exit` when it ends the shell. */
   | { readonly kind: "failed"; readonly status: number; readonly exit: boolean }
-  /** The whole pipeline ends now with this status. */
-  | { readonly kind: "abort"; readonly status: number };
+  /** A redirection failed: the command does not run, the stage's status is 1. */
+  | { readonly kind: "refused"; readonly output: Uint8Array | null };
 
 export interface StartedStage {
   readonly output: ByteStream;
@@ -137,11 +137,11 @@ export async function prepareStage(
     if (error instanceof TargetExpansionFailure) return failed(error.failure, error.fatal);
     if (error instanceof AmbiguousRedirect) {
       if (!error.dropped) frame.io.stderr.writeBytes(line(`${label.location}: ${error.message}`));
-      return { kind: "abort", status: 1 };
+      return { kind: "refused", output: null };
     }
     if (isFilesystemError(error)) {
-      frame.io.stderr.writeBytes(line(redirectionDiagnostic(error, label)));
-      return { kind: "abort", status: 1 };
+      const output = await reportRedirectionFailure(error, label, runtime.fs, frame.io.stderr);
+      return { kind: "refused", output };
     }
     throw error;
   }

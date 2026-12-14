@@ -98,4 +98,32 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
   ])("truncates an output file before the command reads it: %j", async (source) => {
     await compare(source, { file: "content\n" });
   });
+
+  it.each([
+    "echo x 2>/dev/null > nodir/out || echo failed",
+    "echo x 2>/dev/null < nofile || echo failed",
+    "echo x 2>err > nodir/out; cat err",
+    "echo x 2>err < nofile; cat err",
+    "echo x > nodir/out 2>err; cat err",
+    "echo x 2>&1 < nofile",
+    "echo x 2>&1 > nodir/out | wc -c",
+    "cat > out 2>&1 < nofile; cat out",
+    "{ echo x > nodir/out; } 2>err; cat err",
+  ])("reports a failed target on the stderr bound before it: %j", async (source) => {
+    await compare(source, { file: "content\n" });
+  });
+
+  it.each([
+    "echo x > nodir/out | cat; echo $?",
+    "echo x < nofile | cat; echo $?",
+    "{ echo in; } > nodir/out | cat; echo $?",
+    "echo x 2>err > nodir/out | cat; echo $?; cat err",
+    "set -o pipefail; echo x < nofile | cat; echo $?",
+  ])("fails only the stage whose redirection failed: %j", async (source) => {
+    await compare(source, { file: "content\n" });
+  });
+
+  it("fails only the stage of an ambiguous target", async () => {
+    agreeWithBash(await compareWithBash("echo x > $EMPTY | cat; echo $?", { env: { EMPTY: "" } }));
+  });
 });
