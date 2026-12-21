@@ -53,6 +53,12 @@ owns its redirections:
   descriptor. Redirections resolve left to right. A file named by an earlier
   binding is still created or truncated even if a later binding replaces it.
   Stdout bound to stderr does not become pipeline input.
+- The last stdout file is created by its write, which saves one operation,
+  unless the stage may read it: an input redirection or a word of a simple
+  command naming the same path, a compound command, or a function call. Then
+  it is truncated before the command runs, as in Bash. A read the words do
+  not name (`xargs`, `find -exec`, a recursive search) still sees the old
+  content.
 - `&> file`, `&>> file`, `>& file`, and `1>& file` are `> file 2>&1` and
   `>> file 2>&1`.
 - `2>/dev/null` drops diagnostics without allocating an intermediate buffer.
@@ -258,7 +264,7 @@ jq 1.8.1. A row names the reference where it differs from that list.
 
 | Commands | Supported surface |
 |---|---|
-| `cat` | Files or stdin (`-`), streamed in operand order. `-n`, `-b`, `-s`, `-E`, `-T`, `-v`, `-A`, `-e`, `-t`, `-u` (ignored), long spellings with unique prefixes, and `--`; numbering and squeezing continue across inputs. Unknown options print uutils' argument-error text with status 1. Plain `cat` keeps its batched read and honours a trailing `head -N` as one ranged read. |
+| `cat` | Files or stdin (`-`), streamed in operand order. `-n`, `-b`, `-s`, `-E`, `-T`, `-v`, `-A`, `-e`, `-t`, `-u` (ignored), long spellings with unique prefixes, and `--`; numbering and squeezing continue across inputs. Unknown options print uutils' argument-error text with status 1. Plain `cat` keeps its batched read and honours a trailing `head -N` as one ranged read. When `cat` itself carries `>> file`, a non-empty input that is that file (stdin from `< file` by inode, an operand by resolved path) is refused with `input file is output file` and status 1, as GNU and uutils cat do. |
 | `head` | `-N`, `-n`/`--lines`, `-c`/`--bytes` (a negative count prints all but the last N, holding that tail against the retained budget), `-q`, `-v`; files or stdin, and `-` reads stdin among the files under `==> standard input <==`. |
 | `tail` | `-N`, `-n`/`--lines`, `-n +N` to start at line N, `-c`/`--bytes` with `N` or `+N` (a leading `-` also means the last N), `-q`/`--quiet`, `-v`/`--verbose`; files or stdin, and `-` reads stdin. Several operands each print their own tail under a `==> name <==` heading. A directory operand is an error after its heading, as in uutils. A file is read from its end. |
 | `tac` | Files or stdin (`-`), `-b`/`--before`, `-s`/`--separator` with a literal string; uutils output. Each input is held whole under the retained budget. `-r` is refused. |

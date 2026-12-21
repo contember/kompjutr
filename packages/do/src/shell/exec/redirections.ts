@@ -187,14 +187,16 @@ async function expandOrFail<T>(expanded: Promise<T>, fatal: boolean): Promise<T>
 export async function openRedirectionFiles(
   redirections: ResolvedRedirections,
   fs: BoundedFs,
+  mayRead: (path: string) => boolean,
 ): Promise<void> {
   // The stdout file opened last among the outputs is created by the write itself,
-  // unless the command also reads it: Bash truncates it before the read.
+  // unless the command may also read it: Bash truncates it before the read.
   let lastOutput: FileDestination | undefined;
   for (const file of redirections.files) if (file.kind === "file") lastOutput = file;
   const deferred =
     lastOutput === redirections.stdout &&
-    !redirections.files.some((file) => file.kind === "input" && file.path === lastOutput.path)
+    !redirections.files.some((file) => file.kind === "input" && file.path === lastOutput.path) &&
+    !mayRead(lastOutput.path)
       ? lastOutput
       : undefined;
   let passed: FileDestination | undefined;

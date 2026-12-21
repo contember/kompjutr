@@ -4,7 +4,7 @@
 // routing.
 
 import type { PlannedCompound, PlannedStage } from "../plan/types.js";
-import { type ExpandedArguments, ExpansionFailure } from "./arguments.js";
+import { type ExpandedArguments, ExpansionFailure, resolve } from "./arguments.js";
 import { type ByteStream, close, isAsyncByteStream, line } from "./bytes.js";
 import { commandContext, destinationLimit, type StageLabel } from "./command-context.js";
 import {
@@ -131,7 +131,12 @@ export async function prepareStage(
   let redirections: ResolvedRedirections;
   try {
     redirections = await resolveRedirections(planned, expansion);
-    await openRedirectionFiles(redirections, runtime.fs);
+    // A compound body or a function may read anything; a simple command reads what its words name.
+    const mayRead = (path: string): boolean =>
+      planned.kind !== "command" ||
+      (name !== null && frame.shell.functions.has(name)) ||
+      expanded.argv.some((word) => resolve(expansion.cwd, word) === path);
+    await openRedirectionFiles(redirections, runtime.fs, mayRead);
   } catch (error) {
     expanded.release();
     if (error instanceof TargetExpansionFailure) return failed(error.failure, error.fatal);

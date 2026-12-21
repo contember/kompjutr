@@ -16,6 +16,7 @@ import { resolve } from "../exec/execute.js";
 import { allButLastBytes, allButLastLines } from "./all-but.js";
 import { type CatArguments, parseCatArguments } from "./cat/options.js";
 import { CatRenderer } from "./cat/render.js";
+import { SameFileGuard } from "./cat/same-file.js";
 import { count, parseFlags, UsageError } from "./flags.js";
 import { ClapError } from "./uutils/arguments.js";
 
@@ -32,12 +33,19 @@ export const cat: Command = (context) => {
     return result(empty(), 1);
   }
   const { render, operands } = parsed;
-  if (render === null && !operands.includes("-")) return plainCat(context, operands);
+  const guard = new SameFileGuard(context);
+  if (render === null && !operands.includes("-") && !guard.names(operands)) {
+    return plainCat(context, operands);
+  }
 
   let status = 0;
   const renderer = render === null ? null : new CatRenderer(render);
   const stream = (async function* (): ByteStream {
     for (const operand of operands.length === 0 ? ["-"] : operands) {
+      if (guard.refuses(operand)) {
+        status = 1;
+        continue;
+      }
       for await (const chunk of catSource(context, operand, () => {
         status = 1;
       })) {
