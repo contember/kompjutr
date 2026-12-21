@@ -33,3 +33,16 @@ describe.skipIf(!REAL_BASH)("commands decoding their input keep a leading U+FEFF
     agreeWithBash(await compareWithBash(source));
   });
 });
+
+describe.skipIf(!REAL_BASH)("rg drops a leading BOM from stdin, as ripgrep does", () => {
+  it.each([
+    `printf '${BOM}abc\\n' | rg abc`,
+    `printf '${BOM}abc\\nabc\\n' | rg -c '^abc'`,
+    `printf 'x\\n${BOM}abc\\n' | rg -c '^abc'; echo $?`,
+    `printf '${BOM}\\n' | rg -n '^$'`,
+    `printf '${BOM}' | rg ''; echo $?`,
+    `printf '\\357\\273' | rg -c ''`,
+  ])("%j", async (source) => {
+    agreeWithBash(await compareWithBash(source));
+  });
+});

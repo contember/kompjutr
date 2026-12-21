@@ -238,6 +238,9 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
       before,
       after,
       onlyMatching: onlyMatching ? onlyMatchingFor(compiled, "grep") : null,
+      stripBom: false,
+      // GNU prints `path:0` for every file it searched.
+      zeroCounts: true,
     };
 
     // `-r` with no file searches the working directory, as GNU grep does even
@@ -274,8 +277,6 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
       skipHidden: false,
       withFilename: named,
       walkedBinaries: "report",
-      // GNU prints `path:0` for every file it searched.
-      zeroCounts: true,
       warn: (message: string) => {
         if (!suppressErrors) context.warn(message);
       },
