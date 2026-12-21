@@ -75,7 +75,8 @@ export function commandContext(
         redirections.stdout.kind === "file" && redirections.stdout.append
           ? redirections.stdout.path
           : null,
-      stdinPath: redirections.stdin?.kind === "input" ? redirections.stdin.path : null,
+      stdinIno:
+        redirections.stdin?.kind === "input" ? (redirections.stdin.target?.ino ?? null) : null,
     },
     invoke: (name, subArgv, options) => invokeFrom(context, frame.depth, name, subArgv, options),
   };
@@ -110,7 +111,7 @@ export function commandContext(
       // `env` and `timeout` pass the caller's stdin through; anything else is a new stream.
       redirected: {
         appendPath: caller.redirected.appendPath,
-        stdinPath: options?.stdin === caller.stdin ? caller.redirected.stdinPath : null,
+        stdinIno: options?.stdin === caller.stdin ? caller.redirected.stdinIno : null,
       },
       limitHint: null,
       mayExitRun: false,
