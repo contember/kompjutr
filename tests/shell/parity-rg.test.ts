@@ -19,7 +19,7 @@ const CORPUS = {
   "ctx.txt": "l1\nl2\nHIT one\nl4\nl5\nl6\nl7\nHIT two\nl9\n",
   "adj.txt": "a\nHIT\nHIT\nb\n",
   ".hidden.ts": "NEEDLE in a dotfile\n",
-  "bom.txt": "﻿ZQBOM first\nZQBOM second\n",
+  "bom.txt": "\uFEFFZQBOM first\nZQBOM second\n",
   "bin.dat": new Uint8Array([78, 69, 69, 68, 76, 69, 0, 116, 97, 105, 108, 10]),
 };
 const fixture = REAL_RG ? new ParityFixture(CORPUS) : null;
@@ -184,7 +184,7 @@ describe.skipIf(!REAL_RG)("rg matches ripgrep", () => {
       ["-c", "^ZQBOM", "{root}/bom.txt"],
       ["-o", "^.", "{root}/bom.txt"],
       ["-l", "^ZQBOM", "{root}"],
-      ["-l", "-F", "﻿ZQBOM", "{root}"],
+      ["-l", "-F", "\uFEFFZQBOM", "{root}"],
     ])("drops a leading UTF-8 BOM, where grep keeps it: %j", async (...argv) => {
       agree(await compare(...argv));
     });

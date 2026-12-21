@@ -282,7 +282,7 @@ export const rg: Command = (context) => {
         : literalNeedle(onlyPattern, fixed ? "fixed" : "ere");
     // The stored bytes keep the leading BOM rg strips, so `instr` could prove a U+FEFF needle wrongly.
     const literal =
-      needle === null || needle.includes("﻿") ? null : new TextEncoder().encode(needle);
+      needle === null || needle.includes("\uFEFF") ? null : new TextEncoder().encode(needle);
     // `-q` only needs to know that one line was selected.
     const searchMode: SearchRequest["mode"] = quiet ? "files" : mode;
     const shared = {

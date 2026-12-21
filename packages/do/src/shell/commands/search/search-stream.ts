@@ -6,7 +6,7 @@
 // its input as its consumer asks for, so `… | grep x | head -5` still stops
 // the source behind it.
 
-import { type ByteStream, decode, encode, lines } from "../../exec/bytes.js";
+import { type ByteStream, concat, decode, encode, lines } from "../../exec/bytes.js";
 import type { CommandResult, RetainedBudget } from "../../exec/context.js";
 import type { SearchMode } from "./search.js";
 import { type OnlyMatching, renderSelected } from "./search-output.js";
@@ -32,6 +32,32 @@ export interface StreamSearch {
 
 export interface StreamSearchResult extends CommandResult {
   matched(): boolean;
+}
+
+const BOM = new Uint8Array([0xef, 0xbb, 0xbf]);
+
+/** Drops a leading UTF-8 BOM before lines are split, so a BOM-only input is empty. */
+async function* withoutLeadingBom(stream: ByteStream): ByteStream {
+  let head: Uint8Array = new Uint8Array(0);
+  let decided = false;
+  for await (const chunk of stream) {
+    if (decided) {
+      yield chunk;
+      continue;
+    }
+    head = head.length === 0 ? chunk : concat([head, chunk]);
+    if (
+      head.length < BOM.length &&
+      BOM.subarray(0, head.length).every((byte, index) => head[index] === byte)
+    ) {
+      continue;
+    }
+    decided = true;
+    const rest = withoutBom(head);
+    if (rest.length > 0) yield rest;
+  }
+  // A strict prefix of the BOM is content.
+  if (!decided && head.length > 0) yield head;
 }
 
 export function searchStream(
@@ -65,9 +91,9 @@ export function searchStream(
     }
 
     try {
-      for await (const read of lines(stdin, retained)) {
+      const input = options.stripBom ? withoutLeadingBom(stdin) : stdin;
+      for await (const text of lines(input, retained)) {
         number++;
-        const text = number === 1 && options.stripBom ? withoutBom(read) : read;
         const releaseDecoded = retained.retain(text.length * 2, "search decoded line");
         let hit: boolean;
         try {
