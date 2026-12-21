@@ -70,6 +70,14 @@ export function commandContext(
       shell.cwd = path;
     },
     oldpwd: shell.variables.get("OLDPWD"),
+    redirected: {
+      appendPath:
+        redirections.stdout.kind === "file" && redirections.stdout.append
+          ? redirections.stdout.path
+          : null,
+      stdinIno:
+        redirections.stdin?.kind === "input" ? (redirections.stdin.target?.ino ?? null) : null,
+    },
     invoke: (name, subArgv, options) => invokeFrom(context, frame.depth, name, subArgv, options),
   };
   // A sub-invocation derives from the context that invokes it, so a nested
@@ -100,6 +108,7 @@ export function commandContext(
       argv: subArgv,
       env: options?.env ?? caller.env,
       stdin: options?.stdin ?? null,
+      redirected: { appendPath: caller.redirected.appendPath, stdinIno: null },
       limitHint: null,
       mayExitRun: false,
       // A stopped command, like a killed process, says nothing more.

@@ -95,7 +95,29 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
     "{ cat; } < file > file; cat file",
     "cat file > file; echo $?; cat file",
     "ln -s file link; cat < link > file; cat file",
+    "sed s/c/x/ file > file; cat file",
+    "sed s/c/x/ ./file > file; cat file",
+    "wc -c file > file; cat file",
+    "{ sed s/c/x/ file; } > file; cat file",
+    "for n in 1; do sed s/c/x/ file; done > file; cat file",
+    "f() { sed s/c/x/ file; }; f > file; cat file",
+    "sed s/c/x/ file > other; cat other file",
   ])("truncates an output file before the command reads it: %j", async (source) => {
+    await compare(source, { file: "content\n" });
+  });
+
+  it.each([
+    "cat < file >> file; echo $?; cat file",
+    "cat file >> file; echo $?; cat file",
+    "cat - < file >> file; echo $?; cat file",
+    "cat -n < file >> file; echo $?; cat file",
+    "cat -n file >> file; echo $?; cat file",
+    "echo x > other; cat other file other >> file; echo $?; cat file",
+    "ln -s file link; cat < link >> file; echo $?; cat file",
+    ": > empty; cat empty >> empty; echo $?; cat empty",
+    "cat file >> other; echo $?; cat other",
+    "printf '%2000001s' x > big; cat < big >> big; echo $?; wc -c < big",
+  ])("cat refuses to append a file to itself: %j", async (source) => {
     await compare(source, { file: "content\n" });
   });
 

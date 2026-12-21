@@ -16,6 +16,7 @@ import { resolve } from "../exec/execute.js";
 import { allButLastBytes, allButLastLines } from "./all-but.js";
 import { type CatArguments, parseCatArguments } from "./cat/options.js";
 import { CatRenderer } from "./cat/render.js";
+import { SameFileGuard } from "./cat/same-file.js";
 import { count, parseFlags, UsageError } from "./flags.js";
 import { ClapError } from "./uutils/arguments.js";
 
@@ -32,13 +33,14 @@ export const cat: Command = (context) => {
     return result(empty(), 1);
   }
   const { render, operands } = parsed;
-  if (render === null && !operands.includes("-")) return plainCat(context, operands);
+  const guard = new SameFileGuard(context);
+  if (render === null && !operands.includes("-")) return plainCat(context, operands, guard);
 
   let status = 0;
   const renderer = render === null ? null : new CatRenderer(render);
   const stream = (async function* (): ByteStream {
     for (const operand of operands.length === 0 ? ["-"] : operands) {
-      for await (const chunk of catSource(context, operand, () => {
+      for await (const chunk of catSource(context, operand, guard, () => {
         status = 1;
       })) {
         if (renderer === null) {
@@ -53,12 +55,25 @@ export const cat: Command = (context) => {
   return { stdout: stream, status: () => status, truncated: () => false };
 };
 
-function catSource(context: CommandContext, operand: string, failed: () => void): ByteStream {
-  if (operand === "-") return context.stdin ?? empty();
+function catSource(
+  context: CommandContext,
+  operand: string,
+  guard: SameFileGuard,
+  failed: () => void,
+): ByteStream {
+  if (operand === "-") {
+    if (!guard.stdin()) return context.stdin ?? empty();
+    failed();
+    return empty();
+  }
   const path = resolve(context.cwd, operand);
   const stat = context.fs.statTarget(path);
   if (stat === null || stat.type === "dir") {
     context.warn(unreadable(operand, stat));
+    failed();
+    return empty();
+  }
+  if (guard.operand(operand, path)) {
     failed();
     return empty();
   }
@@ -82,10 +97,20 @@ function unreadable(operand: string, stat: Stat | null): string {
     : `${operand}: Is a directory`;
 }
 
-function plainCat(context: CommandContext, operands: readonly string[]): CommandResult {
-  if (operands.length === 0) {
-    return result(context.stdin ?? empty());
+function plainCat(
+  context: CommandContext,
+  named: readonly string[],
+  guard: SameFileGuard,
+): CommandResult {
+  if (named.length === 0) {
+    return guard.stdin() ? result(empty(), 1) : result(context.stdin ?? empty());
   }
+  let status = 0;
+  const operands = named.filter((operand) => {
+    if (!guard.operand(operand, resolve(context.cwd, operand))) return true;
+    status = 1;
+    return false;
+  });
   const paths = operands.map((operand) => resolve(context.cwd, operand));
   // Diagnostics name the operand as typed, as GNU cat does.
   const operandOf = new Map(paths.map((path, index) => [path, operands[index] ?? path]));
@@ -93,7 +118,7 @@ function plainCat(context: CommandContext, operands: readonly string[]): Command
   // `cat big.log | head -20` is the one place the planner's demand hint pays
   // for itself: without it `cat` reads the whole file and `head` throws the
   // rest away. With it the read is a bounded range, same as `head big.log`.
-  if (paths.length === 1 && context.limitHint !== null) {
+  if (status === 0 && paths.length === 1 && context.limitHint !== null) {
     const only = paths[0] ?? "";
     const stat = context.fs.stat(only);
     if (stat === null) {
@@ -102,7 +127,6 @@ function plainCat(context: CommandContext, operands: readonly string[]): Command
     return result(headOfFile(context, only, stat.size, context.limitHint));
   }
 
-  let status = 0;
   const stream = (function* (): ByteStream {
     let pending: readonly string[] = paths;
     while (pending.length > 0) {

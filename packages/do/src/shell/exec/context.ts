@@ -415,6 +415,8 @@ export interface CommandContext {
   chdir(path: string): void;
   /** `$OLDPWD`, for `cd -`. */
   readonly oldpwd: string | undefined;
+  /** Stdout's `>> file` and stdin's `< file` inode, so `cat` can refuse to append a file to itself. */
+  readonly redirected: { readonly appendPath: string | null; readonly stdinIno: number | null };
   /**
    * Run another registered command. `xargs`, `find -exec`, and `env` use it; it exists as
    * a named seam rather than a registry handed to every command so that the
