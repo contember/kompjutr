@@ -10,6 +10,7 @@ import { type ByteStream, decode, encode, lines } from "../../exec/bytes.js";
 import type { CommandResult, RetainedBudget } from "../../exec/context.js";
 import type { SearchMode } from "./search.js";
 import { type OnlyMatching, renderSelected } from "./search-output.js";
+import { withoutBom } from "./search-text.js";
 
 export interface StreamSearch {
   readonly pattern: RegExp;
@@ -23,6 +24,10 @@ export interface StreamSearch {
   readonly name: string | null;
   /** `-o`: matches replace whole lines. */
   readonly onlyMatching: OnlyMatching | null;
+  /** rg drops a leading UTF-8 BOM before searching; GNU grep keeps the bytes. */
+  readonly stripBom: boolean;
+  /** Whether `-c` prints a zero count. GNU grep does; rg prints nothing. */
+  readonly zeroCounts: boolean;
 }
 
 export interface StreamSearchResult extends CommandResult {
@@ -60,8 +65,9 @@ export function searchStream(
     }
 
     try {
-      for await (const text of lines(stdin, retained)) {
+      for await (const read of lines(stdin, retained)) {
         number++;
+        const text = number === 1 && options.stripBom ? withoutBom(read) : read;
         const releaseDecoded = retained.retain(text.length * 2, "search decoded line");
         let hit: boolean;
         try {
@@ -109,7 +115,7 @@ export function searchStream(
       for (const held of history) held.release();
     }
 
-    if (options.mode === "count") {
+    if (options.mode === "count" && (hits > 0 || options.zeroCounts)) {
       yield encode(options.withFilename ? `${label}:${hits}\n` : `${hits}\n`);
     }
     // `-l` over a pipe names the stream once, as grep does; `-L` names it

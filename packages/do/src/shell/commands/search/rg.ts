@@ -280,7 +280,9 @@ export const rg: Command = (context) => {
       ignoreCase || invert || onlyPattern === undefined
         ? null
         : literalNeedle(onlyPattern, fixed ? "fixed" : "ere");
-    const literal = needle === null ? null : new TextEncoder().encode(needle);
+    // The stored bytes keep the leading BOM rg strips, so `instr` could prove a U+FEFF needle wrongly.
+    const literal =
+      needle === null || needle.includes("﻿") ? null : new TextEncoder().encode(needle);
     // `-q` only needs to know that one line was selected.
     const searchMode: SearchRequest["mode"] = quiet ? "files" : mode;
     const shared = {
@@ -290,6 +292,11 @@ export const rg: Command = (context) => {
       before,
       after,
       onlyMatching: onlyMatching ? onlyMatchingFor(compiled, "rg") : null,
+      stripBom: true,
+      // rg lists only files that matched, where GNU prints `path:0` for all
+      // of them. That is why `rg -c` keeps the SQL predicate and `grep -c`
+      // cannot: the predicate returns matches, which is exactly rg's answer.
+      zeroCounts: false,
       json,
       multiline,
       maxCount,
@@ -328,10 +335,6 @@ export const rg: Command = (context) => {
       withFilename,
       // rg drops a binary file a walk turned up; a named one it searches.
       walkedBinaries: "skip",
-      // rg lists only files that matched, where GNU prints `path:0` for all
-      // of them. That is why `rg -c` keeps the SQL predicate and `grep -c`
-      // cannot: the predicate returns matches, which is exactly rg's answer.
-      zeroCounts: false,
       warn: (message: string) => {
         context.warn(message);
       },

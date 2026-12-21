@@ -4,7 +4,7 @@ import { compileRecordPattern } from "./regex.js";
 import type { SearchRequest } from "./search.js";
 import { matchGroups } from "./search-matches.js";
 import { renderLine } from "./search-output.js";
-import { jsonText, searchText, withoutBom } from "./search-text.js";
+import { jsonText, searchText } from "./search-text.js";
 
 export interface JsonStats {
   searches: number;
@@ -47,14 +47,13 @@ export function jsonSummary(stats: JsonStats, duration: number): Uint8Array {
 
 export async function* emitRecords(
   path: string,
-  bytes: Uint8Array,
+  content: Uint8Array,
   request: SearchRequest,
   withFilename: boolean,
   noteMatch: () => void,
   retained: BoundedFs["retained"],
   totals: JsonStats,
 ): AsyncGenerator<Uint8Array> {
-  const content = withoutBom(bytes);
   const compiled = compileRecordPattern(request.pattern, request.multiline ?? false);
   const input = searchText(content, retained);
   const nul = firstNul(content);

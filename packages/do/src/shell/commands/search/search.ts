@@ -23,6 +23,7 @@ import { compileIncludeGlob, GLOB_PATTERN_MAX_BYTES, type GlobDialect } from "..
 import { matchesAnywhere, testLine } from "./search-matches.js";
 import { type LineLabel, type OnlyMatching, renderSelected } from "./search-output.js";
 import { emitRecords, type JsonStats, jsonSummary, newJsonStats } from "./search-records.js";
+import { withoutBom } from "./search-text.js";
 
 export interface SearchRequest {
   readonly json?: boolean;
@@ -76,6 +77,8 @@ export interface SearchRequest {
    * both, so this only governs the walked ones.
    */
   readonly walkedBinaries: "report" | "skip";
+  /** rg drops a leading UTF-8 BOM before searching; GNU grep keeps the bytes. */
+  readonly stripBom: boolean;
 }
 
 export interface SearchRoot {
@@ -383,7 +386,7 @@ function accepted(
 /** One file's contribution to the output. */
 async function* emit(
   path: string,
-  bytes: Uint8Array,
+  stored: Uint8Array,
   request: SearchRequest,
   withFilename: boolean,
   noteMatch: () => void,
@@ -392,6 +395,7 @@ async function* emit(
   stats: JsonStats,
 ): AsyncGenerator<Uint8Array, void, undefined> {
   if (request.maxCount === 0) return;
+  const bytes = request.stripBom ? withoutBom(stored) : stored;
   // Only the line-printing mode substitutes a notice for the content. Both
   // real greps count and list a binary file exactly as they would a text
   // one — `-l` names it and `-c` counts it — because neither answer would
