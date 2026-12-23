@@ -38,17 +38,19 @@ export const cat: Command = (context) => {
     return plainCat(context, operands);
   }
 
-  let status = 0;
+  let failures = 0;
+  let wrote = false;
   const renderer = render === null ? null : new CatRenderer(render);
   const stream = (async function* (): ByteStream {
     for (const operand of operands.length === 0 ? ["-"] : operands) {
-      if (guard.refuses(operand)) {
-        status = 1;
+      if (guard.refuses(operand, wrote)) {
+        failures++;
         continue;
       }
       for await (const chunk of catSource(context, operand, () => {
-        status = 1;
+        failures++;
       })) {
+        if (chunk.length > 0) wrote = true;
         if (renderer === null) {
           yield chunk;
           continue;
@@ -58,8 +60,13 @@ export const cat: Command = (context) => {
     }
     if (renderer !== null) yield* held(context, renderer.finish());
   })();
-  return { stdout: stream, status: () => status, truncated: () => false };
+  return { stdout: stream, status: () => failureStatus(failures), truncated: () => false };
 };
+
+/** uutils cat exits with how many inputs failed; the system keeps one byte, so 256 exit 0. */
+function failureStatus(failures: number): number {
+  return failures % 256;
+}
 
 function catSource(context: CommandContext, operand: string, failed: () => void): ByteStream {
   if (operand === "-") return context.stdin ?? empty();
@@ -110,7 +117,7 @@ function plainCat(context: CommandContext, operands: readonly string[]): Command
     return result(headOfFile(context, only, stat.size, context.limitHint));
   }
 
-  let status = 0;
+  let failures = 0;
   const stream = (function* (): ByteStream {
     let pending: readonly string[] = paths;
     while (pending.length > 0) {
@@ -129,7 +136,7 @@ function plainCat(context: CommandContext, operands: readonly string[]): Command
         const stat = context.fs.statTarget(path);
         if (stat === null || stat.type === "dir") {
           context.warn(unreadable(operandOf.get(path) ?? path, stat));
-          status = 1;
+          failures++;
         } else {
           yield* streamFile(context, path, stat.size, "cat file");
         }
@@ -147,7 +154,7 @@ function plainCat(context: CommandContext, operands: readonly string[]): Command
           const bytes = batch.files.get(path);
           if (bytes === undefined) {
             context.warn(unreadable(operandOf.get(path) ?? path, context.fs.statTarget(path)));
-            status = 1;
+            failures++;
           } else yield bytes;
         }
       } finally {
@@ -156,7 +163,7 @@ function plainCat(context: CommandContext, operands: readonly string[]): Command
       pending = batch.remaining;
     }
   })();
-  return { stdout: stream, status: () => status, truncated: () => false };
+  return { stdout: stream, status: () => failureStatus(failures), truncated: () => false };
 }
 
 export const head: Command = (context) => {
