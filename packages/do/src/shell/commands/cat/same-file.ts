@@ -1,8 +1,9 @@
 // GNU and uutils cat refuse to copy a non-empty file onto itself: appending a
-// file to itself never reaches its end. Only `>> file` can trigger it, since
-// `> file` is empty by the time cat reads it. Inputs compare by inode, as GNU
-// cat does, so a link is recognised. A batched read returns no inode, so there
-// an operand is asked for its own only when its size is the output's.
+// file to itself never reaches its end. Only `>> file` is checked: `> file`
+// starts empty, though uutils also refuses it once an earlier input filled it.
+// Inputs compare by inode, as GNU cat does, so a link is recognised. A batched
+// read returns no inode, so there an operand is asked for its own only when its
+// size is the output's.
 
 import type { Stat } from "../../../fs/types.js";
 import { resolve } from "../../exec/arguments.js";
