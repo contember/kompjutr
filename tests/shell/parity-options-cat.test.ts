@@ -158,6 +158,10 @@ describe.skipIf(!REAL_BASH)("cat recognises its output through a link", () => {
     "ln -s g.txt link; cat link >> link; echo $?; cat g.txt",
     "ln -s g.txt a; ln -s a b; cat -n b crlf.txt a >> g.txt; echo $?; cat g.txt",
     "ln g.txt hard; cat hard >> g.txt; echo $?; cat g.txt",
+    "ln -s g.txt lg; ln g.txt hg; cat lg hg >> g.txt; echo $?; cat g.txt",
+    "ln g.txt hg; ln g.txt hg2; cat f.txt hg hg2 >> g.txt; echo $?; cat g.txt",
+    "ln f.txt hf; ln -s g.txt lg; cat f.txt hf lg >> g.txt; echo $?; cat g.txt",
+    "ln f.txt hf; cat f.txt crlf.txt hf f.txt missing.txt hf >> g.txt; echo $?; cat g.txt",
     "ln -s dir d; cat d/inner.txt >> dir/inner.txt; echo $?; cat dir/inner.txt",
     "ln -s g.txt link; env cat link >> g.txt; echo $?; cat g.txt",
     "ln -s g.txt link; cat link > other; echo $?; cat other",
@@ -215,6 +219,32 @@ describe("cat's same-file check costs a stat of the output for each batched read
     expect(run).toMatchObject({ stderr: "", exitCode: 0 });
     expect(run.operations).toBeLessThan(50);
     expect(fs.stat("/repo/out")?.size).toBe(7 + 9_000 * 2);
+  });
+
+  it("finds the output among many operands without looking them all up each time", async () => {
+    const fs = createFilesystem(new TestDatabase());
+    const files = Array.from({ length: 3_000 }, (_, index) => ({
+      path: `/repo/many/${index}`,
+      bytes: new TextEncoder().encode("x\n"),
+    }));
+    // `big` fills a batch by itself, so the output has grown when the next one is read.
+    fs.writeFiles([...files, { path: "/repo/big", bytes: new Uint8Array(2_000_000) }]);
+    const shell = createShell({ fs, cwd: "/repo" });
+    const run = await shell.run(
+      "printf 'longer\\n' > out; ln -s out l; cat big many/* l big >> out",
+    );
+    expect(run).toMatchObject({ stderr: "cat: l: input file is output file\n", exitCode: 1 });
+    expect(run.operations).toBeLessThan(100);
+    expect(fs.stat("/repo/out")?.size).toBe(7 + 4_000_000 + 3_000 * 2);
+  });
+
+  it("names each operand of one path as it was typed", async () => {
+    const fs = createFilesystem(new TestDatabase());
+    fs.writeFiles([{ path: "/repo/g", bytes: new Uint8Array([10]) }]);
+    const run = await createShell({ fs, cwd: "/repo" }).run("ln -s g lg; cat ./lg lg >> g");
+    expect(run.stderr).toBe(
+      "cat: ./lg: input file is output file\ncat: lg: input file is output file\n",
+    );
   });
 
   it("writes the operands before one that cannot be looked up", async () => {

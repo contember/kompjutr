@@ -112,10 +112,9 @@ function readBatch(context: CommandContext, paths: readonly string[], guard: Sam
       deferOversized: true,
     });
   } catch (error) {
-    // The output cannot be read while this cat appends to it. Leaving every operand
-    // makes the caller take the next one alone, and there its inode decides.
-    if (!guard.isAppending || !hasErrorCode(error, "EIO")) throw error;
-    return { files: new Map<string, Uint8Array>(), remaining: paths };
+    // A batch holds neither an output being appended to nor two links to one file.
+    if (!guard.appends || !hasErrorCode(error, "EIO")) throw error;
+    return null;
   }
 }
 
@@ -129,7 +128,7 @@ function plainCat(
   }
   const paths = operands.map((operand) => resolve(context.cwd, operand));
   // Diagnostics name the operand as typed, as GNU cat does.
-  const operandOf = new Map(paths.map((path, index) => [path, operands[index] ?? path]));
+  const nameOf = (index: number): string => operands[index] ?? paths[index] ?? "";
 
   // `cat big.log | head -20` is the one place the planner's demand hint pays
   // for itself: without it `cat` reads the whole file and `head` throws the
@@ -138,34 +137,42 @@ function plainCat(
     const only = paths[0] ?? "";
     const stat = context.fs.stat(only);
     if (stat === null) {
-      return fail(context, unreadable(operandOf.get(only) ?? only, null));
+      return fail(context, unreadable(nameOf(0), null));
     }
     return result(headOfFile(context, only, stat.size, context.limitHint));
   }
 
   let failures = 0;
   const stream = (function* (): ByteStream {
-    let pending: readonly string[] = paths;
-    while (pending.length > 0) {
+    let next = 0;
+    let most = paths.length;
+    while (next < paths.length) {
       if (context.fs.retained.available === 0) {
         context.fs.retained.retain(1, "cat batch");
       }
+      const pending = paths.slice(next, next + most);
       const batch = readBatch(context, pending, guard);
-      const consumed = pending.length - batch.remaining.length;
-      if (consumed === 0) {
+      if (batch === null && pending.length > 1) {
+        // Halving finds the operand to take alone without looking the rest up each time.
+        most = Math.ceil(pending.length / 2);
+        continue;
+      }
+      most *= 2;
+      const consumed = batch === null ? 0 : pending.length - batch.remaining.length;
+      if (batch === null || consumed === 0) {
         const path = pending[0];
         if (path === undefined) return;
         const stat = context.fs.statTarget(path);
         if (stat === null || stat.type === "dir") {
-          context.warn(unreadable(operandOf.get(path) ?? path, stat));
+          context.warn(unreadable(nameOf(next), stat));
           failures++;
-        } else if (guard.refusesInode(operandOf.get(path) ?? path, stat.ino)) {
+        } else if (guard.refusesInode(nameOf(next), stat.ino)) {
           failures++;
         } else {
           guard.wrote = true;
           yield* streamFile(context, path, stat.size, "cat file");
         }
-        pending = pending.slice(1);
+        next++;
         continue;
       }
 
@@ -179,9 +186,9 @@ function plainCat(
           if (path === undefined) continue;
           const bytes = batch.files.get(path);
           if (bytes === undefined) {
-            context.warn(unreadable(operandOf.get(path) ?? path, context.fs.statTarget(path)));
+            context.warn(unreadable(nameOf(next + index), context.fs.statTarget(path)));
             failures++;
-          } else if (guard.refusesRead(operandOf.get(path) ?? path, bytes.length, output)) {
+          } else if (guard.refusesRead(nameOf(next + index), bytes.length, output)) {
             failures++;
           } else {
             if (bytes.length > 0) guard.wrote = true;
@@ -191,7 +198,7 @@ function plainCat(
       } finally {
         release();
       }
-      pending = batch.remaining;
+      next += consumed;
     }
   })();
   return { stdout: stream, status: () => failureStatus(failures), truncated: () => false };

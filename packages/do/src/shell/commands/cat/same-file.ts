@@ -20,9 +20,8 @@ export class SameFileGuard {
     this.#context = context;
   }
 
-  /** Whether part of the output's new content is already on its way. */
-  get isAppending(): boolean {
-    return this.wrote && this.#context.redirected.appendPath !== null;
+  get appends(): boolean {
+    return this.#context.redirected.appendPath !== null;
   }
 
   /** Whether an input names the output outright, so cat reads its inputs one by one, in order. */
