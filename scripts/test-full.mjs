@@ -13,7 +13,10 @@ const rootExcludes = [
   "--exclude=tests/pack.test.ts",
   "--exclude=tests/protocol.test.ts",
 ];
-const rootShardCount = 16;
+// Measured seconds per slice, as in `weight` below. The root shards differ up to
+// 30 times, because vitest splits files by hash and not by cost.
+const rootShardWeights = [127, 81, 63, 32, 71, 118, 177, 44, 83, 59, 50, 70, 21, 205, 79, 6];
+const rootShardCount = rootShardWeights.length;
 const packSlices = [
   "full-object pack stream|delta|real git packs",
   "synthetic pack ingest",
@@ -21,32 +24,35 @@ const packSlices = [
   "pack deferred resolution",
   "pack publication and deletion",
 ];
+const packSliceWeights = [7, 15, 19, 15, 7];
 
-// `weight` is rough measured seconds: it orders the lanes and splits `--job`.
+// `weight` is measured seconds: it orders the lanes and splits `--job`. The values
+// are means of two CI runs on `main` (50784525172, 50796923728); each run prints
+// its own, so take them from there when the jobs drift apart.
 // Longest-first keeps the tail from landing after every lane has drained.
 const slices = [
-  ...Array.from({ length: rootShardCount }, (_, index) => ({
+  ...rootShardWeights.map((weight, index) => ({
     name: `root ${index + 1}/${rootShardCount}`,
     // threads pool: the forks pool trips vitest's fixed 60 s onTaskUpdate RPC
     // timeout after long store batches even when every test passes.
     args: [...rootExcludes, "--pool=threads", `--shard=${index + 1}/${rootShardCount}`],
-    weight: 55,
+    weight,
   })),
   {
     name: "protocol",
     args: ["tests/protocol.test.ts"],
     workers: 1,
-    weight: 4,
+    weight: 6,
   },
   ...packSlices.map((pattern, index) => ({
     name: `pack ${index + 1}/${packSlices.length}`,
     args: ["tests/pack.test.ts", `--testNamePattern=^(${pattern})`],
-    weight: 12,
+    weight: packSliceWeights[index],
   })),
-  { name: "filesystem", args: ["tests/fs"], weight: 18 },
-  { name: "shell", args: ["tests/shell"], weight: 10 },
-  { name: "end-to-end", args: ["tests/e2e"], weight: 100 },
-  { name: "differential", args: ["tests/differential"], weight: 120 },
+  { name: "filesystem", args: ["tests/fs"], weight: 30 },
+  { name: "shell", args: ["tests/shell"], weight: 65 },
+  { name: "end-to-end", args: ["tests/e2e"], weight: 166 },
+  { name: "differential", args: ["tests/differential"], weight: 164 },
 ];
 
 const workersFor = (slice) => slice.workers ?? 2;
