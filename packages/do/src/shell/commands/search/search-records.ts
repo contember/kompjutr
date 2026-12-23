@@ -53,11 +53,13 @@ export async function* emitRecords(
   noteMatch: () => void,
   retained: BoundedFs["retained"],
   totals: JsonStats,
+  /** Where rg met a NUL that `content` no longer holds; absent, `content` is searched for one. */
+  metNul?: number | null,
 ): AsyncGenerator<Uint8Array> {
   const compiled = compileRecordPattern(request.pattern, request.multiline ?? false);
   const input = searchText(content, retained);
   const nul = firstNul(content);
-  const binaryOffset = nul < 0 ? null : nul;
+  const binaryOffset = metNul !== undefined ? metNul : nul < 0 ? null : nul;
   const started = performance.now();
   const stats = newJsonStats();
   stats.searches = 1;
@@ -130,7 +132,7 @@ export async function* emitRecords(
         `${withFilename ? `${path}:` : ""}${compiled.multiline ? stats.matches : count}\n`,
       );
     }
-    stats.bytes_searched = Math.min(binaryOffset ?? content.length, searchedEnd);
+    stats.bytes_searched = Math.min(nul < 0 ? content.length : nul, searchedEnd);
     stats.duration = performance.now() - started;
     if (began)
       yield encode(

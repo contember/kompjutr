@@ -60,7 +60,14 @@ const wide = REAL_RG ? new ParityFixture(UTF16) : null;
 const NULS = {
   "early.txt": utf16("NEEDLE\n\0zz\nNEEDLE\n", "le"),
   "late.txt": utf16(LATE_NUL, "le"),
+  // The NUL is the last character ripgrep's first read takes in, and the first it does not.
+  "in.txt": utf16(`NEEDLE\n${"z".repeat(4_088)}\0\n`, "be"),
+  "out.txt": utf16(`NEEDLE\n${"z".repeat(4_089)}\0\n`, "be"),
 };
+// The second read takes in both the second match and the NUL.
+const LATER_NUL = `NEEDLE 1\n${"zz\n".repeat(4_000)}NEEDLE 2\n${"zz\n".repeat(4_000)}\0\n`;
+// It ends after the second match, so ripgrep prints that one too.
+const SPLIT_NUL = `NEEDLE 1\n${"zz\n".repeat(4_000)}NEEDLE 2\n${"zz\n".repeat(21_000)}\0\nNEEDLE\n`;
 const nuls = REAL_RG ? new ParityFixture(NULS) : null;
 afterAll(() => {
   for (const each of [fixture, escapes, wide, nuls]) each?.cleanup();
@@ -291,6 +298,9 @@ describe.skipIf(!REAL_RG)("rg reads hexadecimal escapes as ripgrep does", () => 
     "\\u{1F600}+bc",
     "[\\x{1F600}-\\x{1F610}]bc",
     "[\\x{A}x]bc",
+    "[^\\x{A}]bc",
+    "[\\x{0}\\x{A}]",
+    "[\\x{A}-]",
     "[\\x{0}-\\x{61}]bc",
     "\\x{61}\\-b",
   ])("matches %s", async (pattern) => {
@@ -312,6 +322,9 @@ describe.skipIf(!REAL_RG)("rg reads hexadecimal escapes as ripgrep does", () => 
     "\\x{A}",
     "a\\x0A?bc",
     "[\\x{A}]",
+    "[\\x{A}-\\x{A}]",
+    "[\\x{0}\\x{0}]",
+    "[\\x{A}\\x0A]",
   ])("refuses %s", async (pattern) => {
     const parity = await on(escapes).compare("rg", pattern, "{root}/t.txt");
     agree(parity);
@@ -380,7 +393,7 @@ describe.skipIf(!REAL_RG)("rg reads a file with a UTF-16 byte order mark", () =>
   it("-U matches across decoded lines", async () => {
     agree(await on(wide).compare("rg", "-U", "one\\nother", "{root}/le.txt"));
   });
-  it.each(["-n", "-c", "-l", "-o", "-m1"])(
+  it.each(["-n", "-c", "-l", "-o", "-m1", "-v", "-lv", "-qv", "-cv"])(
     "stops at a NUL among the characters: %s",
     async (flag) => {
       for (const name of Object.keys(NULS)) {
@@ -391,13 +404,28 @@ describe.skipIf(!REAL_RG)("rg reads a file with a UTF-16 byte order mark", () =>
       agree(await on(nuls).compare("rg", flag, "--no-filename", "NEEDLE", "{root}"));
     },
   );
+  it.each([["-U"], ["-U", "-m1"], ["-U", "-c"], ["-U", "-e", "NEEDLE\\n"]])(
+    "stops at a NUL in a multiline search: %s %s %s",
+    async (...argv) => {
+      const pattern = argv.includes("-e") ? [] : ["NEEDLE"];
+      for (const path of [...Object.keys(NULS).map((name) => `{root}/${name}`), "{root}"]) {
+        agree(await on(nuls).compare("rg", ...argv, ...pattern, path));
+      }
+    },
+  );
 });
 
 describe.skipIf(!REAL_RG || !REAL_BASH)("rg reports binary data on standard input", () => {
   async function compare(source: string): Promise<void> {
     agreeWithBash(
       await compareWithBash(source, {
-        tree: { "late.bin": LATE_NUL, "wide.txt": UTF16["le.txt"], "nul.txt": NULS["early.txt"] },
+        tree: {
+          "late.bin": LATE_NUL,
+          "later.bin": LATER_NUL,
+          "split.bin": SPLIT_NUL,
+          "wide.txt": UTF16["le.txt"],
+          "nul.txt": NULS["early.txt"],
+        },
       }),
     );
   }
@@ -427,9 +455,20 @@ describe.skipIf(!REAL_RG || !REAL_BASH)("rg reports binary data on standard inpu
     "rg -n -A1 NEEDLE < late.bin",
     "rg -B1 NEEDLE < late.bin",
     "rg -c NEEDLE < late.bin",
+    "rg NEEDLE < later.bin",
+    "rg -n -C1 NEEDLE < later.bin",
+    "rg NEEDLE < split.bin",
+    "cat split.bin nofile 2>/dev/null | rg -c NEEDLE",
     "rg -n NEEDLE < wide.txt",
     "rg NEEDLE < nul.txt",
   ])("%s", async (source) => {
     await compare(source);
+  });
+  it("asks the stage before it for no more than it needs", async () => {
+    const shell = on(fixture).shell;
+    const direct = await shell.run("cat a.ts missing | grep NEEDLE | head -1");
+    const run = await shell.run("cat a.ts missing | rg NEEDLE | head -1");
+    expect(run).toEqual(direct);
+    expect(run.stderr).toBe("");
   });
 });

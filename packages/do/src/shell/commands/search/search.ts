@@ -15,11 +15,20 @@
 // `readFileHandles` (one statement per byte budget). Either way the generator
 // is pulled lazily, so a consumer that stops — `| head -20` — stops it here.
 
-import { type ByteStream, drainBounded, encode, firstNul, lines, one } from "../../exec/bytes.js";
+import {
+  type ByteStream,
+  drainBounded,
+  encode,
+  firstNul,
+  lines,
+  NEWLINE,
+  one,
+} from "../../exec/bytes.js";
 import type { BoundedFs } from "../../exec/context.js";
 import { displayUnder } from "../../exec/display.js";
 import { compileIncludeGlob, type GlobDialect } from "../../exec/glob.js";
-import { decodedReads, utf16Encoding } from "./search-input.js";
+import { compileRecordPattern } from "./regex.js";
+import { DecodedInput, FILE_FIRST_READ, utf16Encoding } from "./search-input.js";
 import { matchesAnywhere, testLine } from "./search-matches.js";
 import { type LineLabel, type OnlyMatching, renderSelected } from "./search-output.js";
 import { emitRecords, type JsonStats, jsonSummary, newJsonStats } from "./search-records.js";
@@ -302,7 +311,8 @@ async function* emit(
 
 /**
  * A UTF-16 file is decoded one read at a time, so it costs no second copy in
- * memory. Records need the whole text; there the copy is held on the budget.
+ * memory. `--json`, and `-U` with a pattern that spans lines, need the whole
+ * text; there the copy is held on the budget.
  */
 async function* emitUtf16(
   path: string,
@@ -314,26 +324,51 @@ async function* emitUtf16(
   retained: BoundedFs["retained"],
   stats: JsonStats,
 ): AsyncGenerator<Uint8Array, void, undefined> {
-  if (request.json || request.multiline) {
-    const held = await drainBounded(decodedReads(one(stored)), retained, "search decoded file");
-    try {
-      yield* emit(path, held.bytes, request, withFilename, noteMatch, binary, retained, stats);
-    } finally {
-      held.release();
+  const policy = binary === "skip" ? "quit" : "convert";
+  const record = request.multiline ? compileRecordPattern(request.pattern, true) : null;
+  const spansLines = record?.multiline === true;
+  if (!request.json && !spansLines) {
+    const found = searchStream(
+      one(stored),
+      {
+        ...request,
+        pattern: record?.pattern ?? request.pattern,
+        name: path,
+        withFilename,
+        decoding: policy,
+        firstRead: FILE_FIRST_READ,
+      },
+      retained,
+    );
+    for await (const chunk of found.stdout) {
+      if (found.matched()) noteMatch();
+      yield chunk;
     }
+    if (found.matched()) noteMatch();
     return;
   }
-  const decoding = binary === "skip" ? "quit" : "convert";
-  const found = searchStream(
-    one(stored),
-    { ...request, name: path, withFilename, decoding },
-    retained,
-  );
-  for await (const chunk of found.stdout) {
-    if (found.matched()) noteMatch();
-    yield chunk;
+
+  const input = new DecodedInput(one(stored), FILE_FIRST_READ);
+  const text = spansLines ? input.raw() : input.read(policy);
+  const held = await drainBounded(text, retained, "search decoded file");
+  try {
+    let content = held.bytes;
+    if (policy === "quit") {
+      // Up to the NUL's read rg searches whole lines; a search across lines sees none.
+      if (spansLines && firstNul(content) >= 0) content = content.subarray(0, 0);
+      if (input.nulOffset !== null) {
+        content = content.subarray(0, content.lastIndexOf(NEWLINE) + 1);
+      }
+      if (content.length === 0) {
+        if (request.json) stats.searches++;
+        return;
+      }
+    }
+    const lineNul = spansLines ? undefined : input.nulOffset;
+    yield* emitRecords(path, content, request, withFilename, noteMatch, retained, stats, lineNul);
+  } finally {
+    held.release();
   }
-  if (found.matched()) noteMatch();
 }
 
 function* chunk(bytes: Uint8Array): ByteStream {

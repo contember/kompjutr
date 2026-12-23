@@ -31,6 +31,8 @@ export interface StreamSearch {
   readonly onlyMatching: OnlyMatching | null;
   /** Decode by byte order mark and watch for NUL bytes, as rg does; null searches the raw bytes. */
   readonly decoding: BinaryPolicy | null;
+  /** The size of the first read of UTF-16, when it is not standard input's. */
+  readonly firstRead?: number;
   readonly maxCount?: number | undefined;
   /** Whether `-c` prints a zero count. GNU grep does; rg prints nothing. */
   readonly zeroCounts: boolean;
@@ -70,11 +72,15 @@ export function searchStream(
       yield* renderSelected(line, text, isMatch, options.invert, options.onlyMatching, retained);
     }
 
-    const decoded = options.decoding === null ? null : new DecodedInput(stdin, options.decoding);
+    const { decoding } = options;
+    const decoded = decoding === null ? null : new DecodedInput(stdin, options.firstRead);
+    const input = decoded === null || decoding === null ? stdin : decoded.read(decoding);
+    // Under `-v` alone, rg reads on past the line that decides `-l`, up to a NUL.
+    const readsOn = decoding === "quit" && options.invert && options.maxCount === undefined;
     try {
-      for await (const text of lines(decoded === null ? stdin : decoded.read(), retained)) {
+      for await (const text of lines(input, retained)) {
         // The unfinished line before the NUL is not searched.
-        if (options.decoding === "quit" && decoded?.nulOffset != null) break;
+        if (decoding === "quit" && decoded?.nulOffset != null) break;
         number++;
         const releaseDecoded = retained.retain(text.length * 2, "search decoded line");
         let hit: boolean;
@@ -99,7 +105,7 @@ export function searchStream(
           matched = true;
           hits++;
           // `-l` needs one selected line; the rest of the input is not read.
-          if (options.mode === "files") break;
+          if (options.mode === "files" && !readsOn) break;
           if (options.mode === "content") {
             // `-B n`: the lines held back, oldest first.
             for (let index = 0; index < history.length; index++) {
@@ -136,11 +142,11 @@ export function searchStream(
     }
 
     const nul = decoded?.nulOffset ?? null;
-    if (options.decoding !== null && nul !== null) {
+    if (decoding !== null && nul !== null) {
       if (options.mode === "content" && matched) {
-        yield binaryNotice(options.decoding, options.withFilename ? label : null, nul);
-      } else if (options.mode === "count" && options.decoding === "quit") {
-        // A count cut short is not reported at all.
+        yield binaryNotice(decoding, options.withFilename ? label : null, nul);
+      } else if (options.mode !== "content" && decoding === "quit") {
+        // A search cut short reports neither a count nor a name.
         matched = false;
         return;
       }

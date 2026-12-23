@@ -149,16 +149,19 @@ function translateEre(pattern: string): string {
 /** ripgrep's grammar to JS: ERE, with its hexadecimal escapes spelled as JS spells them. */
 function translateRust(pattern: string, multiline: boolean): string {
   reject(pattern);
-  const source = replaceHexEscapes(pattern, (point, alone) => {
-    if (alone && (point === 0 || (point === 0x0a && !multiline))) {
-      throw new PatternError(
-        "escape",
-        `a ${point === 0 ? "NUL" : "newline"} is impossible to match${point === 0 ? "" : " without --multiline"}`,
-      );
-    }
-    const hex = point.toString(16);
-    return point > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
-  });
+  const source = replaceHexEscapes(
+    pattern,
+    (point) => {
+      const hex = point.toString(16);
+      return point > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
+    },
+    (point) => {
+      if (point === 0) throw new PatternError("escape", "a NUL is impossible to match");
+      if (point === 0x0a && !multiline) {
+        throw new PatternError("escape", "a newline is impossible to match without --multiline");
+      }
+    },
+  );
   return expandPosixClasses(source);
 }
 
@@ -168,24 +171,41 @@ const HEX_WIDTH: ReadonlyMap<string, number> = new Map([
   ["U", 8],
 ]);
 
+/** A class of nothing but hexadecimal escapes and ranges of them, without its brackets. */
+const HEX_CLASS = /^(?:\\[xuU](?:\{[^}]*\}|[0-9A-Fa-f]+)(?:-\\[xuU](?:\{[^}]*\}|[0-9A-Fa-f]+))?)+$/;
+
 /**
  * Replace `\xHH`, `\uHHHH`, `\UHHHHHHHH` and their `{H…}` forms, refusing what
- * Rust's `regex` refuses. `alone` is false for one member of a larger class,
- * where a character that can never match is harmless.
+ * Rust's `regex` refuses. `required` hears of each character the pattern asks
+ * for by itself: outside a class, or as all that a class holds.
  */
 function replaceHexEscapes(
   pattern: string,
-  replace: (point: number, alone: boolean) => string,
+  replace: (point: number) => string,
+  required: (point: number) => void = () => {},
 ): string {
   const token = /\[:\^?\w+:\]|\\(?:([xuU])(?:\{([^}]*)\}|([0-9A-Fa-f]{0,8}))|[\s\S])|\[\^?\]?|\]/g;
   let classStart = -1;
+  let members = new Set<number>();
   let out = "";
   let copied = 0;
   for (const match of pattern.matchAll(token)) {
     const [text, kind, braced, bare = ""] = match;
     if (kind === undefined) {
-      if (text === "]") classStart = -1;
-      else if (text.startsWith("[") && !text.startsWith("[:") && classStart < 0) {
+      if (text === "]") {
+        const [only] = members;
+        const negated = pattern[classStart - 1] === "^";
+        if (
+          only !== undefined &&
+          members.size === 1 &&
+          !negated &&
+          HEX_CLASS.test(pattern.slice(classStart, match.index))
+        ) {
+          required(only);
+        }
+        classStart = -1;
+        members = new Set();
+      } else if (text.startsWith("[") && !text.startsWith("[:") && classStart < 0) {
         classStart = match.index + text.length;
       }
       continue;
@@ -198,9 +218,9 @@ function replaceHexEscapes(
       throw new PatternError("escape", `invalid hexadecimal escape in pattern: ${text}`);
     }
     const end = match.index + 2 + (braced === undefined ? width : braced.length + 2);
-    const onlyMember =
-      classStart === match.index && pattern[classStart - 1] === "[" && pattern[end] === "]";
-    out += pattern.slice(copied, match.index) + replace(point, classStart < 0 || onlyMember);
+    if (classStart < 0) required(point);
+    else members.add(point);
+    out += pattern.slice(copied, match.index) + replace(point);
     copied = end;
   }
   return out + pattern.slice(copied);
