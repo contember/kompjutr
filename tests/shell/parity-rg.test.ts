@@ -358,11 +358,18 @@ describe.skipIf(!REAL_RG)("rg reads hexadecimal escapes as ripgrep does", () => 
     ["-o", "\\x{1F600}"],
     ["-U", "\\x{A}xbc"],
     ["-U", "\\x{1F600}bc"],
+    ["-U", "[\\x{61}\\]]bc"],
+    ["-U", "[]\\x{61}\\]]bc"],
+    ["-U", "[^\\]\\x{A}]bc"],
     ["-l", "-e", "\\x{1F600}", "-e", "absent"],
   ])("follows %s %s", async (...argv) => {
     agree(await on(escapes).compare("rg", ...argv, "{root}/t.txt"));
   });
   // A known gap: `\-` compiles only without the `u` flag, which has no escape above FFFF.
+  it("refuses a set difference rather than reading a range", async () => {
+    const { ours } = await on(escapes).compare("rg", "[]--\\x{5E}]b", "{root}/t.txt");
+    expect(ours).toMatchObject({ stdout: "", exitCode: 2 });
+  });
   it.each([[["\\x{1F600}\\-"]], [["-e", "\\-", "-e", "\\x{1F600}"]]])(
     "refuses what it cannot translate rather than matching nothing: %j",
     async (argv) => {

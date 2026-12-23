@@ -101,7 +101,9 @@ export function compileRecordPattern(pattern: RegExp, multiline: boolean): Recor
     const char = pattern.source[index];
     if (char === "[" || char === "\\") {
       const end =
-        char === "[" ? readClass(pattern.source, index).end : escapeEnd(pattern.source, index);
+        char === "["
+          ? readClass(pattern.source, index, true).end
+          : escapeEnd(pattern.source, index);
       const atom = pattern.source.slice(index, end);
       const newline = new RegExp(atom, pattern.flags.replace(/[gym]/g, "")).exec("\n");
       if (newline?.[0] === "\n") consumesNewline = true;
@@ -230,6 +232,9 @@ function replaceHexEscapes(
     if (classStart < 0) required(point);
     else members.add(point);
     if (classStart >= 0 && leadingBracket >= copied) {
+      if (pattern.startsWith("--", leadingBracket + 1)) {
+        throw new PatternError("character class", "a set difference in a class is not supported");
+      }
       const dash = pattern[leadingBracket + 1] === "-";
       out += `${pattern.slice(copied, leadingBracket)}\\u005d${dash ? "\\u002d" : ""}`;
       copied = leadingBracket + (dash ? 2 : 1);
@@ -339,12 +344,16 @@ function expandPosixClasses(pattern: string): string {
   });
 }
 
-/** The text of a `[...]` class, brackets included. */
-function readClass(pattern: string, open: number): { text: string; end: number } {
+/** The text of a `[...]` class, brackets included. POSIX has no escapes in one; JS has. */
+function readClass(pattern: string, open: number, escapes = false): { text: string; end: number } {
   let index = open + 1;
   if (pattern.charAt(index) === "^") index++;
   if (pattern.charAt(index) === "]") index++;
   while (index < pattern.length) {
+    if (escapes && pattern.charAt(index) === "\\") {
+      index += 2;
+      continue;
+    }
     if (pattern.startsWith("[:", index)) {
       const close = pattern.indexOf(":]", index);
       if (close !== -1) {
