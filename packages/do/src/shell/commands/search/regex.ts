@@ -16,7 +16,8 @@ export class PatternError extends Error {
   }
 }
 
-export type Dialect = "bre" | "ere" | "fixed";
+/** `rust` is ripgrep's: ERE plus the hexadecimal escapes of Rust's `regex`. */
+export type Dialect = "bre" | "ere" | "rust" | "fixed";
 
 export interface PatternOptions {
   readonly dialect: Dialect;
@@ -25,6 +26,8 @@ export interface PatternOptions {
   readonly wholeWord: boolean;
   /** `-x`: the match must be the whole line. */
   readonly wholeLine: boolean;
+  /** `-U`: a `rust` escape may name a newline. */
+  readonly multiline?: boolean;
 }
 
 /** POSIX classes JS has no syntax for. */
@@ -50,7 +53,9 @@ export function compilePattern(pattern: string, options: PatternOptions): RegExp
       ? escapeLiteral(pattern)
       : options.dialect === "bre"
         ? translateBre(pattern)
-        : translateEre(pattern);
+        : options.dialect === "rust"
+          ? translateRust(pattern, options.multiline ?? false)
+          : translateEre(pattern);
 
   if (options.wholeLine) source = `^(?:${source})$`;
   else if (options.wholeWord) source = `(?<![A-Za-z0-9_])(?:${source})(?![A-Za-z0-9_])`;
@@ -60,6 +65,7 @@ export function compilePattern(pattern: string, options: PatternOptions): RegExp
   } catch {
     // The `u` flag rejects some escapes GNU accepts; retry without it before
     // giving up, so a pattern like `\d` in a byte-oriented search still runs.
+    if (options.dialect === "rust") rejectAstralEscape(source);
     try {
       return new RegExp(source, options.ignoreCase ? "gi" : "g");
     } catch (error) {
@@ -74,22 +80,30 @@ export function compilePatternSet(patterns: readonly string[], options: PatternO
   const first = compiled[0];
   if (first === undefined) throw new PatternError("pattern", "at least one pattern is required");
   if (compiled.length === 1) return first;
+  if (options.dialect === "rust" && !first.unicode) {
+    for (const { source } of compiled) rejectAstralEscape(source);
+  }
   return new RegExp(compiled.map((pattern) => `(?:${pattern.source})`).join("|"), first.flags);
 }
 
 export interface RecordPattern {
   readonly pattern: RegExp;
   readonly multiline: boolean;
+  /** Whether it holds `^` or `$`, for which ripgrep's `-U` also searches the text as one. */
+  readonly anchored: boolean;
 }
 
 export function compileRecordPattern(pattern: RegExp, multiline: boolean): RecordPattern {
   let source = "";
   let consumesNewline = false;
+  let anchored = false;
   for (let index = 0; index < pattern.source.length; ) {
     const char = pattern.source[index];
     if (char === "[" || char === "\\") {
       const end =
-        char === "[" ? readClass(pattern.source, index).end : escapeEnd(pattern.source, index);
+        char === "["
+          ? readClass(pattern.source, index, true).end
+          : escapeEnd(pattern.source, index);
       const atom = pattern.source.slice(index, end);
       const newline = new RegExp(atom, pattern.flags.replace(/[gym]/g, "")).exec("\n");
       if (newline?.[0] === "\n") consumesNewline = true;
@@ -97,6 +111,7 @@ export function compileRecordPattern(pattern: RegExp, multiline: boolean): Recor
       index = end;
       continue;
     }
+    if (char === "^" || char === "$") anchored = true;
     if (char === "^") source += multiline ? "(?<![^\\n])" : "(?<![\\s\\S])";
     else if (char === "$") source += multiline ? "(?![^\\n])" : "(?![\\s\\S])";
     else if (char === ".") source += "[^\\n\\ud800-\\udfff]";
@@ -109,6 +124,7 @@ export function compileRecordPattern(pattern: RegExp, multiline: boolean): Recor
   return {
     pattern: new RegExp(source, `${pattern.flags.replace(/[gym]/g, "")}g`),
     multiline: multiline && consumesNewline,
+    anchored,
   };
 }
 
@@ -135,6 +151,119 @@ function escapeLiteral(value: string): string {
 function translateEre(pattern: string): string {
   reject(pattern);
   return expandPosixClasses(pattern);
+}
+
+/** ripgrep's grammar to JS: ERE, with its hexadecimal escapes spelled as JS spells them. */
+function translateRust(pattern: string, multiline: boolean): string {
+  reject(pattern);
+  const source = replaceHexEscapes(
+    pattern,
+    (point) => {
+      const hex = point.toString(16);
+      return point > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, "0")}`;
+    },
+    (point) => {
+      if (point === 0) throw new PatternError("escape", "a NUL is impossible to match");
+      if (point === 0x0a && !multiline) {
+        throw new PatternError("escape", "a newline is impossible to match without --multiline");
+      }
+    },
+  );
+  return expandPosixClasses(source);
+}
+
+const HEX_WIDTH: ReadonlyMap<string, number> = new Map([
+  ["x", 2],
+  ["u", 4],
+  ["U", 8],
+]);
+
+const CLASS_ESCAPE = String.raw`\\(?:n|[xuU]\{[^}]*\}|x[^{].|u[^{].{3}|U[^{].{7})`;
+/** What a class holds when that is only hexadecimal escapes, `\n` and ranges of them. */
+const HEX_CLASS = new RegExp(String.raw`^(?=.*\\[xuU])(?:${CLASS_ESCAPE}(?:-${CLASS_ESCAPE})?)+$`);
+
+/**
+ * Replace `\xHH`, `\uHHHH`, `\UHHHHHHHH` and their `{H…}` forms, refusing what
+ * Rust's `regex` refuses. `required` hears of each character the pattern asks
+ * for by itself: outside a class, or as all that a class holds.
+ */
+function replaceHexEscapes(
+  pattern: string,
+  replace: (point: number) => string,
+  required: (point: number) => void = () => {},
+): string {
+  const token = /\[:\^?\w+:\]|\\(?:([xuU])(?:\{([^}]*)\}|([0-9A-Fa-f]{0,8}))|[\s\S])|\[\^?\]?|\]/g;
+  let classStart = -1;
+  let members = new Set<number>();
+  // A `]` that opens a class is literal in Rust, and so is a `-` after it; JS closes the class.
+  let leadingBracket = -1;
+  let out = "";
+  let copied = 0;
+  for (const match of pattern.matchAll(token)) {
+    const [text, kind, braced, bare = ""] = match;
+    if (kind === undefined) {
+      if (text === "]") {
+        const [only] = members;
+        if (
+          only !== undefined &&
+          members.size === 1 &&
+          HEX_CLASS.test(pattern.slice(classStart, match.index))
+        ) {
+          required(only);
+        }
+        classStart = -1;
+        members = new Set();
+      } else if (text.startsWith("[") && !text.startsWith("[:") && classStart < 0) {
+        classStart = match.index + 1;
+        leadingBracket = text.endsWith("]") ? match.index + text.length - 1 : -1;
+      } else if (text === "\\n" && classStart >= 0) {
+        members.add(0x0a);
+      }
+      continue;
+    }
+    const width = HEX_WIDTH.get(kind) ?? 0;
+    const digits = braced ?? bare.slice(0, width);
+    const point = Number.parseInt(digits, 16);
+    const written = braced === undefined ? digits.length === width : /^[0-9A-Fa-f]+$/.test(digits);
+    if (!written || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) {
+      throw new PatternError("escape", `invalid hexadecimal escape in pattern: ${text}`);
+    }
+    const end = match.index + 2 + (braced === undefined ? width : braced.length + 2);
+    if (classStart < 0) required(point);
+    else members.add(point);
+    if (classStart >= 0 && leadingBracket >= copied) {
+      if (pattern.startsWith("--", leadingBracket + 1)) {
+        throw new PatternError("character class", "a set difference in a class is not supported");
+      }
+      const dash = pattern[leadingBracket + 1] === "-";
+      out += `${pattern.slice(copied, leadingBracket)}\\u005d${dash ? "\\u002d" : ""}`;
+      copied = leadingBracket + (dash ? 2 : 1);
+    }
+    out += pattern.slice(copied, match.index) + replace(point);
+    copied = end;
+  }
+  return out + pattern.slice(copied);
+}
+
+/** Without the `u` flag JS reads `\u{1f600}` as a repeated `u`: refuse, never match nothing. */
+function rejectAstralEscape(source: string): void {
+  if (/(?<!\\)(?:\\\\)*\\u\{/.test(source)) {
+    throw new PatternError(
+      "escape",
+      "an escape above FFFF cannot be combined with the other escapes of this pattern",
+    );
+  }
+}
+
+/** Whether `-S` makes the pattern case-sensitive; an escape counts as the character it names. */
+export function hasUppercase(pattern: string, dialect: Dialect): boolean {
+  if (dialect !== "rust") return /[A-Z]/.test(pattern);
+  let named = false;
+  const rest = replaceHexEscapes(pattern, (point) => {
+    if (/\p{Uppercase}/u.test(String.fromCodePoint(point))) named = true;
+    return "";
+  });
+  return named || /[A-Z]/.test(rest);
 }
 
 /**
@@ -215,12 +344,16 @@ function expandPosixClasses(pattern: string): string {
   });
 }
 
-/** The text of a `[...]` class, brackets included. */
-function readClass(pattern: string, open: number): { text: string; end: number } {
+/** The text of a `[...]` class, brackets included. POSIX has no escapes in one; JS has. */
+function readClass(pattern: string, open: number, escapes = false): { text: string; end: number } {
   let index = open + 1;
   if (pattern.charAt(index) === "^") index++;
   if (pattern.charAt(index) === "]") index++;
   while (index < pattern.length) {
+    if (escapes && pattern.charAt(index) === "\\") {
+      index += 2;
+      continue;
+    }
     if (pattern.startsWith("[:", index)) {
       const close = pattern.indexOf(":]", index);
       if (close !== -1) {

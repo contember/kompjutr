@@ -365,6 +365,17 @@ repeated `-e`/`--regexp`, `-g`/`--glob`, and `-t`/`--type`. Known types are
 `ts`, `js`, `md`, `json`, `css`, `html`, `py`, `go`, `rust`, `sh`, `yaml`,
 `toml`, and `sql`. Ignore files are deliberately not read.
 
+A pattern may name a character as `\xHH`, `\uHHHH`, `\UHHHHHHHH`, or `\x{H…}`,
+`\u{H…}`, `\U{H…}`, also inside a class. An escape ripgrep refuses exits 2, and so
+does one above `FFFF` beside an escape JavaScript's Unicode mode rejects (`\-`).
+
+`rg` decodes a file or stdin that starts with a UTF-16 byte order mark, one read
+at a time; `--json`, and `--multiline` with a pattern that spans lines, hold the
+decoded text under `maxRetainedBytes`. A NUL on stdin gives ripgrep's `binary file
+matches` notice in place of the matching lines. As in ripgrep, lines matched in an
+earlier read are printed before it, and a walked UTF-16 file stops there with a
+warning. A chunk from the stage before `rg` ends a read, so `rg` never waits for more.
+
 File searches also support `-m`/`--max-count`, `-U`/`--multiline`, and `--json`.
 JSON records carry UTF-8 byte offsets and grouped submatches; multiline searches
 can span source lines. Non-UTF-8 record content uses base64 `bytes` fields; named

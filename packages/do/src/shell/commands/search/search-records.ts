@@ -1,9 +1,9 @@
 import { encode, firstNul } from "../../exec/bytes.js";
 import type { BoundedFs } from "../../exec/context.js";
-import { compileRecordPattern } from "./regex.js";
+import { compileRecordPattern, type RecordPattern } from "./regex.js";
 import type { SearchRequest } from "./search.js";
 import { matchGroups } from "./search-matches.js";
-import { renderLine } from "./search-output.js";
+import { type BinaryPolicy, binaryNotice, renderLine } from "./search-output.js";
 import { jsonText, searchText } from "./search-text.js";
 
 export interface JsonStats {
@@ -45,6 +45,16 @@ export function jsonSummary(stats: JsonStats, duration: number): Uint8Array {
   );
 }
 
+/** What is known of a text decoded from UTF-16 before its matches are looked for. */
+export interface DecodedText {
+  /** The pattern, when it is compiled already. */
+  readonly compiled: RecordPattern | null;
+  /** Where rg has met a NUL by then. */
+  readonly metNul: number | null;
+  /** What it does at a NUL in the lines of a match; null when it does not look there. */
+  readonly atMatch: BinaryPolicy | null;
+}
+
 export async function* emitRecords(
   path: string,
   content: Uint8Array,
@@ -53,22 +63,34 @@ export async function* emitRecords(
   noteMatch: () => void,
   retained: BoundedFs["retained"],
   totals: JsonStats,
+  decoded?: DecodedText,
 ): AsyncGenerator<Uint8Array> {
-  const compiled = compileRecordPattern(request.pattern, request.multiline ?? false);
+  const compiled =
+    decoded?.compiled ?? compileRecordPattern(request.pattern, request.multiline ?? false);
   const input = searchText(content, retained);
   const nul = firstNul(content);
-  const binaryOffset = nul < 0 ? null : nul;
+  let binaryOffset = decoded !== undefined ? decoded.metNul : nul < 0 ? null : nul;
   const started = performance.now();
   const stats = newJsonStats();
   stats.searches = 1;
   let began = false;
   let count = 0;
   let searchedEnd = content.length;
+  let stopped = false;
   try {
     for (const group of matchGroups(input, content, compiled, retained, request.maxCount)) {
-      noteMatch();
-      count++;
       const selected = content.subarray(group.start, group.end);
+      if (decoded?.atMatch != null && binaryOffset === null) {
+        const at = firstNul(selected);
+        if (at >= 0) binaryOffset = group.start + at;
+        if (at >= 0 && decoded.atMatch === "quit") {
+          stopped = true;
+          break;
+        }
+      }
+      // A count that a NUL cuts short is not reported, and neither is a match.
+      if (request.mode !== "count") noteMatch();
+      count++;
       stats.matches += group.submatches.length;
       let lineCount = selected[selected.length - 1] === 10 ? 0 : 1;
       for (const byte of selected) if (byte === 10) lineCount++;
@@ -125,12 +147,17 @@ export async function* emitRecords(
         break;
       }
     }
-    if (request.mode === "count" && stats.matches > 0) {
+    if (stopped && !request.json && request.mode === "content" && count > 0) {
+      yield binaryNotice("quit", withFilename ? path : null, binaryOffset ?? 0);
+    }
+    if (request.mode === "count" && stats.matches > 0 && !stopped) {
+      noteMatch();
       yield encode(
         `${withFilename ? `${path}:` : ""}${compiled.multiline ? stats.matches : count}\n`,
       );
     }
-    stats.bytes_searched = Math.min(binaryOffset ?? content.length, searchedEnd);
+    const readTo = decoded?.atMatch != null ? binaryOffset : nul < 0 ? null : nul;
+    stats.bytes_searched = Math.min(readTo ?? content.length, searchedEnd);
     stats.duration = performance.now() - started;
     if (began)
       yield encode(

@@ -84,6 +84,7 @@ export interface DiscoverFilesPage {
 export interface ContentSearchOptions {
   after?: RealPath;
   limit?: number;
+  /** Drop files with a NUL byte. One with a UTF-16 byte order mark is `undecided` instead. */
   excludeBinary?: boolean;
 }
 

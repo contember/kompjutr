@@ -6,11 +6,16 @@
 // its input as its consumer asks for, so `… | grep x | head -5` still stops
 // the source behind it.
 
-import { type ByteStream, concat, decode, encode, lines } from "../../exec/bytes.js";
+import { type ByteStream, decode, encode, lines } from "../../exec/bytes.js";
 import type { CommandResult, RetainedBudget } from "../../exec/context.js";
 import type { SearchMode } from "./search.js";
-import { type OnlyMatching, renderSelected } from "./search-output.js";
-import { withoutBom } from "./search-text.js";
+import { DecodedInput } from "./search-input.js";
+import {
+  type BinaryPolicy,
+  binaryNotice,
+  type OnlyMatching,
+  renderSelected,
+} from "./search-output.js";
 
 export interface StreamSearch {
   readonly pattern: RegExp;
@@ -24,40 +29,17 @@ export interface StreamSearch {
   readonly name: string | null;
   /** `-o`: matches replace whole lines. */
   readonly onlyMatching: OnlyMatching | null;
-  /** rg drops a leading UTF-8 BOM before searching; GNU grep keeps the bytes. */
-  readonly stripBom: boolean;
+  /** Decode by byte order mark and watch for NUL bytes, as rg does; null searches the raw bytes. */
+  readonly decoding: BinaryPolicy | null;
+  /** The size of the first read of UTF-16, when it is not standard input's. */
+  readonly firstRead?: number;
+  readonly maxCount?: number | undefined;
   /** Whether `-c` prints a zero count. GNU grep does; rg prints nothing. */
   readonly zeroCounts: boolean;
 }
 
 export interface StreamSearchResult extends CommandResult {
   matched(): boolean;
-}
-
-const BOM = new Uint8Array([0xef, 0xbb, 0xbf]);
-
-/** Drops a leading UTF-8 BOM before lines are split, so a BOM-only input is empty. */
-async function* withoutLeadingBom(stream: ByteStream): ByteStream {
-  let head: Uint8Array = new Uint8Array(0);
-  let decided = false;
-  for await (const chunk of stream) {
-    if (decided) {
-      yield chunk;
-      continue;
-    }
-    head = head.length === 0 ? chunk : concat([head, chunk]);
-    if (
-      head.length < BOM.length &&
-      BOM.subarray(0, head.length).every((byte, index) => head[index] === byte)
-    ) {
-      continue;
-    }
-    decided = true;
-    const rest = withoutBom(head);
-    if (rest.length > 0) yield rest;
-  }
-  // A strict prefix of the BOM is content.
-  if (!decided && head.length > 0) yield head;
 }
 
 export function searchStream(
@@ -90,9 +72,15 @@ export function searchStream(
       yield* renderSelected(line, text, isMatch, options.invert, options.onlyMatching, retained);
     }
 
+    const { decoding } = options;
+    const decoded = decoding === null ? null : new DecodedInput(stdin, options.firstRead);
+    const input = decoded === null || decoding === null ? stdin : decoded.read(decoding);
+    // Under `-v` alone, rg reads on past the line that decides `-l`, up to a NUL.
+    const readsOn = decoding === "quit" && options.invert && options.maxCount === undefined;
     try {
-      const input = options.stripBom ? withoutLeadingBom(stdin) : stdin;
       for await (const text of lines(input, retained)) {
+        // The unfinished line before the NUL is not searched.
+        if (decoding === "quit" && decoded?.nulOffset != null) break;
         number++;
         const releaseDecoded = retained.retain(text.length * 2, "search decoded line");
         let hit: boolean;
@@ -103,11 +91,21 @@ export function searchStream(
           releaseDecoded();
         }
 
-        if (hit) {
+        // Past a NUL, rg stops at the first line it would print. A context line held
+        // before the match stops it too, and then the match itself goes unreported.
+        if (options.mode === "content" && decoded?.nulOffset != null && (hit || pendingAfter > 0)) {
+          const first = hit ? number - history.length : number;
+          if (context && emitted > 0 && first > emitted + 1) yield encode("--\n");
+          if (hit && history.length === 0) matched = true;
+          break;
+        }
+
+        // Context past `-m` still marks a line that matches, without counting it.
+        if (hit && hits !== options.maxCount) {
           matched = true;
           hits++;
           // `-l` needs one selected line; the rest of the input is not read.
-          if (options.mode === "files") break;
+          if (options.mode === "files" && !readsOn) break;
           if (options.mode === "content") {
             // `-B n`: the lines held back, oldest first.
             for (let index = 0; index < history.length; index++) {
@@ -120,6 +118,7 @@ export function searchStream(
             yield* put(number, text, true);
             pendingAfter = options.after;
           }
+          if (hits === options.maxCount && pendingAfter === 0) break;
           continue;
         }
 
@@ -127,7 +126,8 @@ export function searchStream(
 
         if (pendingAfter > 0) {
           pendingAfter--;
-          yield* put(number, text, false);
+          yield* put(number, text, hit);
+          if (hits === options.maxCount && pendingAfter === 0) break;
           continue;
         }
 
@@ -139,6 +139,17 @@ export function searchStream(
       }
     } finally {
       for (const held of history) held.release();
+    }
+
+    const nul = decoded?.nulOffset ?? null;
+    if (decoding !== null && nul !== null) {
+      if (options.mode === "content" && matched) {
+        yield binaryNotice(decoding, options.withFilename ? label : null, nul);
+      } else if (options.mode !== "content" && decoding === "quit") {
+        // A search cut short reports neither a count nor a name.
+        matched = false;
+        return;
+      }
     }
 
     if (options.mode === "count" && (hits > 0 || options.zeroCounts)) {

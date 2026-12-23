@@ -14,7 +14,9 @@
 // piece at a time, so a file of more than one chunk may contain the needle
 // without any single chunk containing it. Those files come back as
 // `undecided` rather than being dropped: a false negative here would be a
-// search that silently misses a file, which is worse than a slow one.
+// search that silently misses a file, which is worse than a slow one. A file
+// with a UTF-16 byte order mark is undecided under `excludeBinary` as well: its
+// text holds NUL bytes and does not hold the needle as the caller spells it.
 
 import type { SqlDatabase } from "../../db/db.js";
 import { comparePaths } from "../path.js";
@@ -46,13 +48,17 @@ function searchSql(excludeBinary: boolean): string {
        max(CASE WHEN instr(fs_chunks.bytes, X'00') > 0 THEN 1 ELSE 0 END) AS nul`
     : "";
   const having = excludeBinary
-    ? "(hit = 1 AND nul = 0) OR single_chunk = 0"
-    : "hit = 1 OR single_chunk = 0";
+    ? "(hit = 1 AND nul = 0) OR decidable = 0"
+    : "hit = 1 OR decidable = 0";
+  // Only a single chunk is asked about, so its first bytes are the file's.
+  const utf16 = excludeBinary
+    ? ` AND coalesce(max(substr(fs_chunks.bytes, 1, 2) IN (X'FFFE', X'FEFF')), 0) = 0`
+    : "";
   return `SELECT fs_paths.path AS path,
        fs_paths.inode AS inode,
        fs_nodes.size AS size,
        fs_nodes.rev AS rev,
-       CASE WHEN fs_nodes.size <= ? THEN 1 ELSE 0 END AS single_chunk,
+       CASE WHEN fs_nodes.size <= ?${utf16} THEN 1 ELSE 0 END AS decidable,
        max(CASE WHEN instr(fs_chunks.bytes, ?) > 0 THEN 1 ELSE 0 END) AS hit${binary}
   FROM fs_paths
   JOIN fs_nodes ON fs_nodes.inode = fs_paths.inode
@@ -76,7 +82,7 @@ interface SearchRow {
   inode: number;
   size: number;
   rev: number;
-  single_chunk: number;
+  decidable: number;
   hit: number;
 }
 
@@ -123,7 +129,7 @@ export function discoverFilesContaining(
       rev: row.rev,
     };
     // A single-chunk hit is proven. Everything else the caller verifies.
-    if (row.single_chunk === 1 && row.hit === 1) matched.push(handle);
+    if (row.decidable === 1 && row.hit === 1) matched.push(handle);
     else undecided.push(handle);
   }
 
