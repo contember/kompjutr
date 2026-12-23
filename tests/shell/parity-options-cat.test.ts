@@ -130,6 +130,160 @@ describe.skipIf(!REAL_BASH)("cat options match uutils cat", () => {
   });
 });
 
+describe.skipIf(!REAL_BASH)("cat exits with the number of failed inputs", () => {
+  it.each([
+    "cat dir missing.txt; echo $?",
+    "cat -n dir missing.txt g.txt gone.txt; echo $?",
+    "cat missing.txt missing.txt missing.txt; echo $?",
+    "cat g.txt missing.txt | cat - dir gone.txt; echo $?",
+    "cat g.txt g.txt dir g.txt missing.txt >> g.txt; echo $?; cat g.txt",
+    "cat - g.txt missing.txt < g.txt >> g.txt; echo $?; cat g.txt",
+    "cat --foo missing.txt dir; echo $?",
+  ])("%j", async (source) => {
+    agreeWithBash(await compareWithBash(source, { tree: TREE }));
+  });
+
+  it.each([255, 256, 257])("keeps one byte of %i failures", async (count) => {
+    const operands = Array.from({ length: count }, (_, index) => `m${index}`).join(" ");
+    for (const flags of ["", "-n "]) {
+      agreeWithBash(await compareWithBash(`cat ${flags}${operands}; echo $?`, { tree: TREE }));
+    }
+  });
+});
+
+describe.skipIf(!REAL_BASH)("cat recognises its output through a link", () => {
+  it.each([
+    "ln -s g.txt link; cat g.txt >> link; echo $?; cat g.txt",
+    "ln -s g.txt link; cat link >> g.txt; echo $?; cat g.txt",
+    "ln -s g.txt link; cat link >> link; echo $?; cat g.txt",
+    "ln -s g.txt a; ln -s a b; cat -n b crlf.txt a >> g.txt; echo $?; cat g.txt",
+    "ln g.txt hard; cat hard >> g.txt; echo $?; cat g.txt",
+    "ln -s g.txt lg; ln g.txt hg; cat lg hg >> g.txt; echo $?; cat g.txt",
+    "ln g.txt hg; ln g.txt hg2; cat f.txt hg hg2 >> g.txt; echo $?; cat g.txt",
+    "ln f.txt hf; ln -s g.txt lg; cat f.txt hf lg >> g.txt; echo $?; cat g.txt",
+    "ln f.txt hf; cat f.txt crlf.txt hf f.txt missing.txt hf >> g.txt; echo $?; cat g.txt",
+    "ln -s dir d; cat d/inner.txt >> dir/inner.txt; echo $?; cat dir/inner.txt",
+    "ln -s g.txt link; env cat link >> g.txt; echo $?; cat g.txt",
+    "ln -s g.txt link; cat link > other; echo $?; cat other",
+    "ln -s g.txt link; cat link >> other; echo $?; cat other",
+    ": > e; ln -s e link; cat link >> e; echo $?; cat e",
+    ": > e; ln -s e link; cat g.txt link >> e; echo $?; cat e",
+    ": > e; cat g.txt e >> e; echo $?; cat e",
+    ": > e; cat e g.txt >> e; echo $?; cat e",
+    "printf '\\r' > cr; : > e; cat -E cr e >> e; echo $?; cat e",
+    "printf '\\r' > cr; : > e; cat -E cr g.txt e >> e; echo $?; cat e",
+    "ln -s new link; cat g.txt link >> new; echo $?; cat new",
+    "ln -s new link; cat g.txt new >> link; echo $?; cat new",
+    "printf 'one\\n\\n\\ntwo\\n' > twin; cat twin >> g.txt; echo $?; cat g.txt",
+    "ln -s g.txt link; cat crlf.txt link f.txt link >> g.txt; echo $?; cat g.txt",
+    "printf '%2000001s' x > big; ln -s big link; cat g.txt link g.txt >> big; echo $?; wc -c < big",
+    "printf '%2000001s' x > big; ln -s g.txt link; cat big crlf.txt link f.txt >> g.txt; echo $?; wc -c < g.txt",
+    "printf '%2000001s' x > big; ln -s big link; cat big crlf.txt link f.txt >> other; echo $?; wc -c < other",
+    "ln -s nowhere link; cat link g.txt >> other; echo $?; cat other",
+    "printf '%2000001s' x > big; ln -s big link; cat big >> link; echo $?; wc -c < big",
+    "printf '%2000001s' x > big; ln -s big link; cat link >> big; echo $?; wc -c < big",
+  ])("%j", async (source) => {
+    agreeWithBash(await compareWithBash(source, { tree: TREE }));
+  });
+});
+
+describe.skipIf(!REAL_BASH)("cat loses no operand around a file read by itself", () => {
+  const big = "printf '%2000001s' x > big";
+  it.each([
+    "cat big /dev/null",
+    "cat /dev/null big",
+    "cat /dev/null big /dev/null",
+    "cat g.txt big /dev/null f.txt",
+    "cat g.txt big f.txt /dev/null",
+    "cat g.txt big g.txt",
+    "cat g.txt big f.txt big g.txt",
+    "cat big g.txt /dev/null big g.txt",
+    "cat g.txt big missing.txt /dev/null dir f.txt",
+    "cat /dev/null /dev/null",
+  ])("%s", async (command) => {
+    for (const redirection of ["> new", ">> new", ">> crlf.txt"]) {
+      const target = redirection.replace(/^>+ /, "");
+      const source = `${big}; ${command} ${redirection}; echo $?; wc -c < ${target}; head -c 40 ${target}; tail -c 40 ${target}`;
+      const parity = await compareWithBash(source, { tree: TREE });
+      agreeWithBash(parity);
+      expect(new TextDecoder().decode(parity.ours.stderr)).toBe(
+        new TextDecoder().decode(parity.bash.stderr),
+      );
+    }
+  });
+});
+
+describe("cat's same-file check costs a stat of the output for each batched read", () => {
+  // Without the check each source here is one read and one append. An operand is asked
+  // for its inode only when it has the output's size.
+  it.each([
+    ["cat a b > out", 2],
+    ["printf x | cat >> out", 1],
+    ["cat a >> new", 3],
+    ["cat a >> out", 3],
+    ["cat a b >> out", 3],
+    ["cat a >> twin", 4],
+  ])("%s: %i operations", async (source, operations) => {
+    const fs = createFilesystem(new TestDatabase());
+    const bytes = new TextEncoder().encode("x\n");
+    fs.writeFiles([
+      ...["a", "b", "twin"].map((name) => ({ path: `/repo/${name}`, bytes })),
+      { path: "/repo/out", bytes: new TextEncoder().encode("longer\n") },
+    ]);
+    const run = await createShell({ fs, cwd: "/repo" }).run(source);
+    expect(run).toMatchObject({ exitCode: 0, operations });
+  });
+
+  it("appends thousands of files within the operation limit", async () => {
+    const fs = createFilesystem(new TestDatabase());
+    const files = Array.from({ length: 9_000 }, (_, index) => ({
+      path: `/repo/many/${index}`,
+      bytes: new TextEncoder().encode("x\n"),
+    }));
+    fs.writeFiles([...files, { path: "/repo/out", bytes: new TextEncoder().encode("longer\n") }]);
+    const run = await createShell({ fs, cwd: "/repo" }).run("cat many/* >> out");
+    expect(run).toMatchObject({ stderr: "", exitCode: 0 });
+    expect(run.operations).toBeLessThan(50);
+    expect(fs.stat("/repo/out")?.size).toBe(7 + 9_000 * 2);
+  });
+
+  it("finds the output among many operands without looking them all up each time", async () => {
+    const fs = createFilesystem(new TestDatabase());
+    const files = Array.from({ length: 3_000 }, (_, index) => ({
+      path: `/repo/many/${index}`,
+      bytes: new TextEncoder().encode("x\n"),
+    }));
+    // `big` fills a batch by itself, so the output has grown when the next one is read.
+    fs.writeFiles([...files, { path: "/repo/big", bytes: new Uint8Array(2_000_000) }]);
+    const shell = createShell({ fs, cwd: "/repo" });
+    const run = await shell.run(
+      "printf 'longer\\n' > out; ln -s out l; cat big many/* l big >> out",
+    );
+    expect(run).toMatchObject({ stderr: "cat: l: input file is output file\n", exitCode: 1 });
+    expect(run.operations).toBeLessThan(100);
+    expect(fs.stat("/repo/out")?.size).toBe(7 + 4_000_000 + 3_000 * 2);
+  });
+
+  it("names each operand of one path as it was typed", async () => {
+    const fs = createFilesystem(new TestDatabase());
+    fs.writeFiles([{ path: "/repo/g", bytes: new Uint8Array([10]) }]);
+    const run = await createShell({ fs, cwd: "/repo" }).run("ln -s g lg; cat ./lg lg >> g");
+    expect(run.stderr).toBe(
+      "cat: ./lg: input file is output file\ncat: lg: input file is output file\n",
+    );
+  });
+
+  it("writes the operands before one that cannot be looked up", async () => {
+    const fs = createFilesystem(new TestDatabase());
+    fs.writeFiles(
+      ["f", "o"].map((name) => ({ path: `/repo/${name}`, bytes: new Uint8Array([10]) })),
+    );
+    const shell = createShell({ fs, cwd: "/repo" });
+    expect((await shell.run("ln -s loop loop; cat f loop o >> o")).exitCode).toBe(1);
+    expect(fs.stat("/repo/o")?.size).toBe(2);
+  });
+});
+
 describe("cat refuses what describes the host binary", () => {
   it.each(["cat --help", "cat -h", "cat --version", "cat -V"])("%s", async (source) => {
     const fs = createFilesystem(new TestDatabase());

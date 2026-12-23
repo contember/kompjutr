@@ -3,6 +3,7 @@
 // read. The ones that do name a file lower to `readRange`, so `head -20` of
 // a 40 MB file is one statement over a few kilobytes.
 
+import { hasErrorCode } from "../../fs/errors.js";
 import type { Stat } from "../../fs/types.js";
 import { type ByteStream, concat, empty, encode, NEWLINE, restoreUnused } from "../exec/bytes.js";
 import {
@@ -35,38 +36,51 @@ export const cat: Command = (context) => {
   const { render, operands } = parsed;
   const guard = new SameFileGuard(context);
   if (render === null && !operands.includes("-") && !guard.names(operands)) {
-    return plainCat(context, operands);
+    return plainCat(context, operands, guard);
   }
 
-  let status = 0;
+  let failures = 0;
   const renderer = render === null ? null : new CatRenderer(render);
   const stream = (async function* (): ByteStream {
     for (const operand of operands.length === 0 ? ["-"] : operands) {
-      if (guard.refuses(operand)) {
-        status = 1;
+      if (guard.refusesNamed(operand)) {
+        failures++;
         continue;
       }
-      for await (const chunk of catSource(context, operand, () => {
-        status = 1;
+      for await (const chunk of catSource(context, operand, guard, () => {
+        failures++;
       })) {
-        if (renderer === null) {
-          yield chunk;
-          continue;
-        }
-        yield* held(context, renderer.push(chunk));
+        const shown = renderer === null ? chunk : renderer.push(chunk);
+        if (shown.length > 0) guard.wrote = true;
+        if (renderer === null) yield shown;
+        else yield* held(context, shown);
       }
     }
     if (renderer !== null) yield* held(context, renderer.finish());
   })();
-  return { stdout: stream, status: () => status, truncated: () => false };
+  return { stdout: stream, status: () => failureStatus(failures), truncated: () => false };
 };
 
-function catSource(context: CommandContext, operand: string, failed: () => void): ByteStream {
+/** uutils cat exits with how many inputs failed; the system keeps one byte, so 256 exit 0. */
+function failureStatus(failures: number): number {
+  return failures % 256;
+}
+
+function catSource(
+  context: CommandContext,
+  operand: string,
+  guard: SameFileGuard,
+  failed: () => void,
+): ByteStream {
   if (operand === "-") return context.stdin ?? empty();
   const path = resolve(context.cwd, operand);
   const stat = context.fs.statTarget(path);
   if (stat === null || stat.type === "dir") {
     context.warn(unreadable(operand, stat));
+    failed();
+    return empty();
+  }
+  if (guard.refusesInode(operand, stat.ino)) {
     failed();
     return empty();
   }
@@ -90,13 +104,31 @@ function unreadable(operand: string, stat: Stat | null): string {
     : `${operand}: Is a directory`;
 }
 
-function plainCat(context: CommandContext, operands: readonly string[]): CommandResult {
+function readBatch(context: CommandContext, paths: readonly string[], guard: SameFileGuard) {
+  try {
+    return context.fs.readFiles(paths, {
+      budget: context.fs.readBudget,
+      maxBytes: context.fs.retained.available,
+      deferOversized: true,
+    });
+  } catch (error) {
+    // A batch holds neither an output being appended to nor two links to one file.
+    if (!guard.appends || !hasErrorCode(error, "EIO")) throw error;
+    return null;
+  }
+}
+
+function plainCat(
+  context: CommandContext,
+  operands: readonly string[],
+  guard: SameFileGuard,
+): CommandResult {
   if (operands.length === 0) {
     return result(context.stdin ?? empty());
   }
   const paths = operands.map((operand) => resolve(context.cwd, operand));
   // Diagnostics name the operand as typed, as GNU cat does.
-  const operandOf = new Map(paths.map((path, index) => [path, operands[index] ?? path]));
+  const nameOf = (index: number): string => operands[index] ?? paths[index] ?? "";
 
   // `cat big.log | head -20` is the one place the planner's demand hint pays
   // for itself: without it `cat` reads the whole file and `head` throws the
@@ -105,35 +137,42 @@ function plainCat(context: CommandContext, operands: readonly string[]): Command
     const only = paths[0] ?? "";
     const stat = context.fs.stat(only);
     if (stat === null) {
-      return fail(context, unreadable(operandOf.get(only) ?? only, null));
+      return fail(context, unreadable(nameOf(0), null));
     }
     return result(headOfFile(context, only, stat.size, context.limitHint));
   }
 
-  let status = 0;
+  let failures = 0;
   const stream = (function* (): ByteStream {
-    let pending: readonly string[] = paths;
-    while (pending.length > 0) {
+    let next = 0;
+    let most = paths.length;
+    while (next < paths.length) {
       if (context.fs.retained.available === 0) {
         context.fs.retained.retain(1, "cat batch");
       }
-      const batch = context.fs.readFiles(pending, {
-        budget: context.fs.readBudget,
-        maxBytes: context.fs.retained.available,
-        deferOversized: true,
-      });
-      const consumed = pending.length - batch.remaining.length;
-      if (consumed === 0) {
+      const pending = paths.slice(next, next + most);
+      const batch = readBatch(context, pending, guard);
+      if (batch === null && pending.length > 1) {
+        // Halving finds the operand to take alone without looking the rest up each time.
+        most = Math.ceil(pending.length / 2);
+        continue;
+      }
+      most *= 2;
+      const consumed = batch === null ? 0 : pending.length - batch.remaining.length;
+      if (batch === null || consumed === 0) {
         const path = pending[0];
         if (path === undefined) return;
         const stat = context.fs.statTarget(path);
         if (stat === null || stat.type === "dir") {
-          context.warn(unreadable(operandOf.get(path) ?? path, stat));
-          status = 1;
+          context.warn(unreadable(nameOf(next), stat));
+          failures++;
+        } else if (guard.refusesInode(nameOf(next), stat.ino)) {
+          failures++;
         } else {
+          guard.wrote = true;
           yield* streamFile(context, path, stat.size, "cat file");
         }
-        pending = pending.slice(1);
+        next++;
         continue;
       }
 
@@ -141,22 +180,28 @@ function plainCat(context: CommandContext, operands: readonly string[]): Command
       for (const bytes of batch.files.values()) held += bytes.length;
       const release = context.fs.retained.retain(held, "cat batch");
       try {
+        const output = guard.afterBatch();
         for (let index = 0; index < consumed; index++) {
           const path = pending[index];
           if (path === undefined) continue;
           const bytes = batch.files.get(path);
           if (bytes === undefined) {
-            context.warn(unreadable(operandOf.get(path) ?? path, context.fs.statTarget(path)));
-            status = 1;
-          } else yield bytes;
+            context.warn(unreadable(nameOf(next + index), context.fs.statTarget(path)));
+            failures++;
+          } else if (guard.refusesRead(nameOf(next + index), bytes.length, output)) {
+            failures++;
+          } else {
+            if (bytes.length > 0) guard.wrote = true;
+            yield bytes;
+          }
         }
       } finally {
         release();
       }
-      pending = batch.remaining;
+      next += consumed;
     }
   })();
-  return { stdout: stream, status: () => status, truncated: () => false };
+  return { stdout: stream, status: () => failureStatus(failures), truncated: () => false };
 }
 
 export const head: Command = (context) => {

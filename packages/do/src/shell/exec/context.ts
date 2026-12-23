@@ -276,7 +276,10 @@ export class BoundedFs {
     const batch: ReadBatch =
       others.length === 0 ? { files: new Map(), remaining: [] } : this.readFiles(others, options);
     batch.files.set(DEV_NULL, new Uint8Array());
-    return batch;
+    // `remaining` is the end of the caller's own list, so what was taken out belongs in it.
+    let from = paths.length;
+    for (let left = batch.remaining.length; left > 0; ) if (paths[--from] !== DEV_NULL) left--;
+    return { files: batch.files, remaining: paths.slice(from) };
   }
 
   glob(root: string, pattern: string, options?: { limit?: number }): string[] {
