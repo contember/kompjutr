@@ -238,7 +238,6 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
       before,
       after,
       onlyMatching: onlyMatching ? onlyMatchingFor(compiled, "grep") : null,
-      stripBom: false,
       // GNU prints `path:0` for every file it searched.
       zeroCounts: true,
     };
@@ -259,6 +258,7 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
           pattern: compiled,
           withFilename: withFilename ?? false,
           name: null,
+          decoding: null,
         },
         context.fs.retained,
       );
@@ -277,6 +277,8 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
       skipHidden: false,
       withFilename: named,
       walkedBinaries: "report",
+      // GNU grep keeps a byte order mark as content.
+      decodesBom: false,
       warn: (message: string) => {
         if (!suppressErrors) context.warn(message);
       },
@@ -298,7 +300,7 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
           if (operands[start] === "-") {
             const piped = searchStream(
               stdin,
-              { ...shared, pattern: compiled, withFilename: named, name: null },
+              { ...shared, pattern: compiled, withFilename: named, name: null, decoding: null },
               context.fs.retained,
             );
             return { stream: piped.stdout, status: piped.status, matched: piped.matched };

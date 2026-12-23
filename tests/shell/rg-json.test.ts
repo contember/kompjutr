@@ -22,6 +22,7 @@ function records(output: string): unknown[] {
 }
 
 describe.skipIf(!REAL_RG)("rg structured matches", () => {
+  const utf16Units = Array.from("\uFEFF\u00E9 hello\nhello\n", (char) => char.charCodeAt(0));
   const longNonUtf8Line = new Uint8Array(70_000).fill(0xff);
   longNonUtf8Line.set(new TextEncoder().encode("hello\n"), longNonUtf8Line.length - 6);
   const corpus = {
@@ -125,6 +126,13 @@ describe.skipIf(!REAL_RG)("rg structured matches", () => {
       name: "capped single-line byte offsets before EOF",
       corpus: { "file.txt": "é\nhello\nother\n" },
       args: ["-m", "1", "hello"],
+    },
+    {
+      name: "UTF-16 text",
+      corpus: {
+        "file.txt": new Uint8Array(utf16Units.flatMap((unit) => [unit & 0xff, unit >> 8])),
+      },
+      args: ["hello"],
     },
     {
       name: "named binary with no match",

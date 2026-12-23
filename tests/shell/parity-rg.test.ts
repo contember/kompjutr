@@ -7,6 +7,18 @@
 // wrong set of files.
 import { afterAll, describe, expect, it } from "vitest";
 import { agree, lines, ParityFixture, REAL_RG } from "../helpers/parity.js";
+import { agreeWithBash, compareWithBash, REAL_BASH } from "../helpers/shell-parity.js";
+
+/** `text` as a UTF-16 file: a byte order mark, then two bytes per code unit. */
+function utf16(text: string, order: "le" | "be"): Uint8Array {
+  const bytes = new Uint8Array(2 + text.length * 2);
+  const view = new DataView(bytes.buffer);
+  view.setUint16(0, 0xfeff, order === "le");
+  for (let index = 0; index < text.length; index++) {
+    view.setUint16(2 + index * 2, text.charCodeAt(index), order === "le");
+  }
+  return bytes;
+}
 
 const CORPUS = {
   "a.ts": "one\nNEEDLE here\ntwo\n",
@@ -29,8 +41,29 @@ const ESCAPES = {
     `${"x".repeat(61)}bc\nU00000061bc\nu{61}bc\na-b\n`,
 };
 const escapes = REAL_RG ? new ParityFixture(ESCAPES) : null;
+const WIDE = "NEEDLE one\nother\nNEEDLE \u00E9\u{1F600}\nlast";
+// Past one read, so ripgrep prints the first match before it sees the NUL.
+const LATE_NUL = `NEEDLE\n${"zz\n".repeat(3_000)}\0\nNEEDLE\n`;
+const UTF16 = {
+  "a.txt": "NEEDLE in UTF-8\n",
+  "be.txt": utf16(WIDE, "be"),
+  "bom-only.txt": utf16("", "le"),
+  "han.txt": utf16("\u6162\u6364\n", "le"),
+  "le.txt": utf16(WIDE, "le"),
+  "lone.txt": utf16("NEEDLE \uD800x\n", "le"),
+  "none.txt": utf16("other\n", "le"),
+  "odd.txt": new Uint8Array([...utf16("NEEDLE\nq", "le"), 0x61]),
+  "twice.txt": utf16("\uFEFFNEEDLE\n", "le"),
+  "z.txt": "NEEDLE after them\n",
+};
+const wide = REAL_RG ? new ParityFixture(UTF16) : null;
+const NULS = {
+  "early.txt": utf16("NEEDLE\n\0zz\nNEEDLE\n", "le"),
+  "late.txt": utf16(LATE_NUL, "le"),
+};
+const nuls = REAL_RG ? new ParityFixture(NULS) : null;
 afterAll(() => {
-  for (const each of [fixture, escapes]) each?.cleanup();
+  for (const each of [fixture, escapes, wide, nuls]) each?.cleanup();
 });
 describe("the parity suite has something to compare against", () => {
   it("found ripgrep", () => {
@@ -309,4 +342,94 @@ describe.skipIf(!REAL_RG)("rg reads hexadecimal escapes as ripgrep does", () => 
       expect(ours.stderr).toContain("above FFFF");
     },
   );
+});
+
+describe.skipIf(!REAL_RG)("rg reads a file with a UTF-16 byte order mark", () => {
+  const options = [
+    ["-n"],
+    ["-c"],
+    ["-l"],
+    ["-q"],
+    ["-o"],
+    ["-v"],
+    ["-i"],
+    ["-vc"],
+    ["-m1"],
+    ["-m1", "-c"],
+    ["-m1", "-n", "-A2"],
+    ["-n", "-C1"],
+    ["-U"],
+  ];
+  it.each(options.map((argv) => [argv]))("named: %j", async (argv) => {
+    for (const name of Object.keys(UTF16)) {
+      agree(await on(wide).compare("rg", ...argv, "NEEDLE", `{root}/${name}`));
+    }
+  });
+  // Without context: ripgrep also separates files with `--`, which the walk does not.
+  it.each(
+    options.filter((argv) => !argv.some((flag) => /^-[AC]/.test(flag))).map((argv) => [argv]),
+  )("walked: %j", async (argv) => {
+    agree(await on(wide).compare("rg", ...argv, "NEEDLE", "{root}"));
+    agree(await on(wide).compare("rg", ...argv, "NEED.E", "{root}"));
+  });
+  it("does not take the stored bytes for text", async () => {
+    // U+6162 U+6364 is stored as the bytes of "badc".
+    agree(await on(wide).compare("rg", "-l", "badc", "{root}"));
+    agree(await on(wide).compare("rg", "-l", "\u6162", "{root}"));
+  });
+  it("-U matches across decoded lines", async () => {
+    agree(await on(wide).compare("rg", "-U", "one\\nother", "{root}/le.txt"));
+  });
+  it.each(["-n", "-c", "-l", "-o", "-m1"])(
+    "stops at a NUL among the characters: %s",
+    async (flag) => {
+      for (const name of Object.keys(NULS)) {
+        agree(await on(nuls).compare("rg", flag, "-A1", "NEEDLE", `{root}/${name}`));
+        agree(await on(nuls).compare("rg", flag, "NEEDLE", `{root}/${name}`));
+      }
+      agree(await on(nuls).compare("rg", flag, "NEEDLE", "{root}"));
+      agree(await on(nuls).compare("rg", flag, "--no-filename", "NEEDLE", "{root}"));
+    },
+  );
+});
+
+describe.skipIf(!REAL_RG || !REAL_BASH)("rg reports binary data on standard input", () => {
+  async function compare(source: string): Promise<void> {
+    agreeWithBash(
+      await compareWithBash(source, {
+        tree: { "late.bin": LATE_NUL, "wide.txt": UTF16["le.txt"], "nul.txt": NULS["early.txt"] },
+      }),
+    );
+  }
+  it.each([
+    "rg abc",
+    "rg -n abc",
+    "rg --with-filename abc",
+    "rg -c abc",
+    "rg -cv abc",
+    "rg -l abc",
+    "rg -q abc",
+    "rg -v abc",
+    "rg -o abc",
+    "rg -A1 abc",
+    "rg -B1 abc",
+    "rg absent",
+    "rg '^abc$'",
+  ])("%s", async (command) => {
+    await compare(`printf 'abc\\0\\n' | ${command}`);
+    await compare(`printf 'abc\\nq\\0abc\\nabc\\n' | ${command}`);
+    await compare(`printf 'zz\\0\\nabc\\n' | ${command}`);
+  });
+  it.each([
+    "printf 'a\\nbc\\0\\n' | rg a",
+    "printf '\\xef\\xbb\\xbfa\\nbc\\0\\n' | rg a",
+    "rg NEEDLE < late.bin",
+    "rg -n -A1 NEEDLE < late.bin",
+    "rg -B1 NEEDLE < late.bin",
+    "rg -c NEEDLE < late.bin",
+    "rg -n NEEDLE < wide.txt",
+    "rg NEEDLE < nul.txt",
+  ])("%s", async (source) => {
+    await compare(source);
+  });
 });

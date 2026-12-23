@@ -90,6 +90,27 @@ describe("excluding binary files", () => {
     expect(paths(text.matched)).toEqual(["/repo/text.ts"]);
   });
 
+  it("leaves a UTF-16 file undecided instead of taking it for binary", () => {
+    const { fs } = open();
+    fs.writeFiles([
+      // Without a NUL, and holding the needle's bytes: still not a proven match.
+      { path: "/repo/be.ts", bytes: new Uint8Array([0xfe, 0xff, 78, 69, 69, 68, 76, 69]) },
+      { path: "/repo/bin.ts", bytes: new Uint8Array([0xff, 0, 0xfe]) },
+      { path: "/repo/empty.ts", bytes: new Uint8Array() },
+      { path: "/repo/le.ts", bytes: new Uint8Array([0xff, 0xfe, 78, 0]) },
+    ]);
+    const root = fs.realpath("/repo");
+    const needle = ENCODER.encode("NEEDLE");
+
+    const text = fs.discoverFilesContaining(root, "*.ts", needle, { excludeBinary: true });
+    expect(paths(text.matched)).toEqual([]);
+    expect(paths(text.undecided)).toEqual(["/repo/be.ts", "/repo/le.ts"]);
+
+    const all = fs.discoverFilesContaining(root, "*.ts", needle);
+    expect(paths(all.matched)).toEqual(["/repo/be.ts"]);
+    expect(paths(all.undecided)).toEqual([]);
+  });
+
   it("still costs one statement", () => {
     const { fs, storage } = open();
     fs.writeFiles(

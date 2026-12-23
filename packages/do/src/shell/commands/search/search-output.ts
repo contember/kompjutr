@@ -25,6 +25,26 @@ export function renderLine(label: LineLabel, text: Uint8Array, isMatch: boolean)
   return out;
 }
 
+/**
+ * What ripgrep does at a NUL: `convert` reads on, taking it for a line end,
+ * and `quit` stops there, as it does for a file a walk turned up.
+ */
+export type BinaryPolicy = "convert" | "quit";
+
+/** ripgrep's notice in place of the lines of a matching binary input. */
+export function binaryNotice(
+  policy: BinaryPolicy,
+  name: string | null,
+  offset: number,
+): Uint8Array {
+  const text =
+    policy === "convert"
+      ? "binary file matches"
+      : "WARNING: stopped searching binary file after match";
+  const label = name === null ? "" : `${name}: `;
+  return encode(`${label}${text} (found "\\0" byte around offset ${offset})\n`);
+}
+
 export interface OnlyMatching {
   /** A global copy of the search pattern; its `lastIndex` is owned here. */
   readonly pattern: RegExp;

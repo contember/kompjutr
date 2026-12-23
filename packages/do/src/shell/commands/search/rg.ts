@@ -13,7 +13,6 @@
 // tty-dependent defaults resolve to the piped form: no heading, and line
 // numbers only with `-n`. There is no terminal here.
 
-import { encode } from "../../exec/bytes.js";
 import { type Command, fail } from "../../exec/context.js";
 import { resolve } from "../../exec/execute.js";
 import { compileIncludeGlob, GlobError } from "../../exec/glob.js";
@@ -26,7 +25,7 @@ import {
   PatternError,
 } from "./regex.js";
 import { type SearchRequest, search } from "./search.js";
-import { onlyMatchingFor, quietly } from "./search-output.js";
+import { binaryNotice, onlyMatchingFor, quietly } from "./search-output.js";
 import { searchStream } from "./search-stream.js";
 
 /** `-t ts` and friends. Lowered to the same glob `-g` produces. */
@@ -300,7 +299,6 @@ export const rg: Command = (context) => {
       before,
       after,
       onlyMatching: onlyMatching ? onlyMatchingFor(compiled, "rg") : null,
-      stripBom: true,
       // rg lists only files that matched, where GNU prints `path:0` for all
       // of them. That is why `rg -c` keeps the SQL predicate and `grep -c`
       // cannot: the predicate returns matches, which is exactly rg's answer.
@@ -318,6 +316,7 @@ export const rg: Command = (context) => {
           pattern: compiled,
           withFilename: withFilename ?? false,
           name: "<stdin>",
+          decoding: "convert",
         },
         context.fs.retained,
       );
@@ -343,15 +342,14 @@ export const rg: Command = (context) => {
       withFilename,
       // rg drops a binary file a walk turned up; a named one it searches.
       walkedBinaries: "skip",
+      decodesBom: true,
       warn: (message: string) => {
         context.warn(message);
       },
       // rg puts its notice on stdout, with the offset of the byte that
       // decided it.
       reportBinary: (path: string, offset: number, withName: boolean) =>
-        encode(
-          `${withName ? `${path}: ` : ""}binary file matches (found "\\0" byte around offset ${offset})\n`,
-        ),
+        binaryNotice("convert", withName ? path : null, offset),
     });
     if (quiet) return quietly(outcome.stream, outcome.status, outcome.matched);
     return { stdout: outcome.stream, status: outcome.status, truncated: () => false };

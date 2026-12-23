@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { createFilesystem } from "../../packages/do/src/fs/filesystem.js";
 import { CHUNK_SIZE } from "../../packages/do/src/fs/schema.js";
 import type { Filesystem } from "../../packages/do/src/fs/types.js";
-import { createShell, type Shell } from "../../packages/do/src/shell/index.js";
+import { createShell, DEFAULT_LIMITS, type Shell } from "../../packages/do/src/shell/index.js";
 import { TestDatabase } from "../helpers/db.js";
 
 const ENCODER = new TextEncoder();
@@ -150,5 +150,40 @@ describe("the case the database cannot decide", () => {
   it("does not claim a multi-chunk file that has no match", async () => {
     fs.writeFiles([{ path: "/repo/big.log", bytes: ENCODER.encode("z".repeat(CHUNK_SIZE + 10)) }]);
     expect((await shell.run("grep -rl NEEDLE /repo")).stdout).not.toContain("big.log");
+  });
+});
+describe("a walk over UTF-16 files", () => {
+  const mark = [0xff, 0xfe];
+  it("costs the predicate one read, and keeps path order", async () => {
+    const plain = await shell.run("rg -l NEEDLE /repo");
+    const units = Array.from("NEEDLE", (char) => [char.charCodeAt(0), 0]).flat();
+    const wide = new Uint8Array([...mark, ...units]);
+    fs.writeFiles([
+      { path: "/repo/aa.txt", bytes: wide },
+      { path: "/repo/sub/b.txt", bytes: wide },
+      { path: "/repo/zz.txt", bytes: wide },
+    ]);
+    const run = await shell.run("rg -l NEEDLE /repo");
+    expect(run.stdout).toBe(
+      "/repo/a.ts\n/repo/aa.txt\n/repo/sub/b.txt\n/repo/sub/c.ts\n/repo/zz.txt\n",
+    );
+    expect(run.operations).toBe(plain.operations + 1);
+  });
+  it("does not hold a decoded copy beside the file", async () => {
+    // Three bytes of UTF-8 for two of UTF-16: a whole copy would need 2.5 times the file.
+    const bytes = new Uint8Array(2 * CHUNK_SIZE).fill(0x62);
+    for (let at = 200; at < bytes.length; at += 200) bytes.set([0x0a, 0], at);
+    bytes.set(mark);
+    bytes.set([0x61, 0x61], bytes.length - 2);
+    fs.writeFiles([{ path: "/repo/han.txt", bytes }]);
+    const bounded = createShell({
+      fs,
+      cwd: "/repo",
+      limits: { ...DEFAULT_LIMITS, maxRetainedBytes: bytes.length + 4_096 },
+    });
+    for (const pattern of ["\u6161", "[\u6161]"]) {
+      const run = await bounded.run(`rg -c '${pattern}' /repo`);
+      expect(run).toMatchObject({ stdout: "/repo/han.txt:1\n", stderr: "", exitCode: 0 });
+    }
   });
 });
