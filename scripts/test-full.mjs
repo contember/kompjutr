@@ -13,8 +13,8 @@ const rootExcludes = [
   "--exclude=tests/pack.test.ts",
   "--exclude=tests/protocol.test.ts",
 ];
-// Measured seconds per slice, as in `weight` below. The root shards differ up to
-// 30 times, because vitest splits files by hash and not by cost.
+// Measured seconds per slice, as in `weight` below. The root shards take 6 to
+// 205, because vitest splits files by hash and not by cost.
 const rootShardWeights = [127, 81, 63, 32, 71, 118, 177, 44, 83, 59, 50, 70, 21, 205, 79, 6];
 const rootShardCount = rootShardWeights.length;
 const packSlices = [
