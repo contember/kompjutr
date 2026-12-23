@@ -187,6 +187,32 @@ describe.skipIf(!REAL_BASH)("cat recognises its output through a link", () => {
   });
 });
 
+describe.skipIf(!REAL_BASH)("cat loses no operand around a file read by itself", () => {
+  const big = "printf '%2000001s' x > big";
+  it.each([
+    "cat big /dev/null",
+    "cat /dev/null big",
+    "cat /dev/null big /dev/null",
+    "cat g.txt big /dev/null f.txt",
+    "cat g.txt big f.txt /dev/null",
+    "cat g.txt big g.txt",
+    "cat g.txt big f.txt big g.txt",
+    "cat big g.txt /dev/null big g.txt",
+    "cat g.txt big missing.txt /dev/null dir f.txt",
+    "cat /dev/null /dev/null",
+  ])("%s", async (command) => {
+    for (const redirection of ["> new", ">> new", ">> crlf.txt"]) {
+      const target = redirection.replace(/^>+ /, "");
+      const source = `${big}; ${command} ${redirection}; echo $?; wc -c < ${target}; head -c 40 ${target}; tail -c 40 ${target}`;
+      const parity = await compareWithBash(source, { tree: TREE });
+      agreeWithBash(parity);
+      expect(new TextDecoder().decode(parity.ours.stderr)).toBe(
+        new TextDecoder().decode(parity.bash.stderr),
+      );
+    }
+  });
+});
+
 describe("cat's same-file check costs a stat of the output for each batched read", () => {
   // Without the check each source here is one read and one append. An operand is asked
   // for its inode only when it has the output's size.
