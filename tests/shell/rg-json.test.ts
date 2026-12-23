@@ -22,11 +22,12 @@ function records(output: string): unknown[] {
 }
 
 describe.skipIf(!REAL_RG)("rg structured matches", () => {
-  const utf16Units = Array.from("\uFEFF\u00E9 hello\nhello\n", (char) => char.charCodeAt(0));
   const lateNul = `\uFEFFhello\n${"zz\n".repeat(3_000)}\0there\nhello\n`;
-  const utf16LateNul = new Uint8Array(
-    Array.from(lateNul, (char) => char.charCodeAt(0)).flatMap((unit) => [unit & 0xff, unit >> 8]),
-  );
+  const laterNul = `\uFEFFhello\nhello\n${"zz\n".repeat(30_000)}hello\0\nzz\nhello\n`;
+  const utf16 = (text: string): Uint8Array =>
+    new Uint8Array(
+      Array.from(text, (char) => char.charCodeAt(0)).flatMap((unit) => [unit & 0xff, unit >> 8]),
+    );
   const longNonUtf8Line = new Uint8Array(70_000).fill(0xff);
   longNonUtf8Line.set(new TextEncoder().encode("hello\n"), longNonUtf8Line.length - 6);
   const corpus = {
@@ -133,25 +134,30 @@ describe.skipIf(!REAL_RG)("rg structured matches", () => {
     },
     {
       name: "UTF-16 text",
-      corpus: {
-        "file.txt": new Uint8Array(utf16Units.flatMap((unit) => [unit & 0xff, unit >> 8])),
-      },
+      corpus: { "file.txt": utf16("\uFEFF\u00E9 hello\nhello\n") },
       args: ["hello"],
     },
     ...["file.txt", "."].flatMap((path) =>
       ["hello", "^there$", "absent"].map((pattern) => ({
         name: `UTF-16 text with a late NUL, ${pattern} in ${path}`,
-        corpus: { "file.txt": utf16LateNul },
+        corpus: { "file.txt": utf16(lateNul) },
         args: [pattern],
         path,
       })),
     ),
-    {
-      name: "a UTF-16 NUL in a search across lines",
-      corpus: { "file.txt": utf16LateNul },
-      args: ["-U", "hello\\n"],
-      path: "file.txt",
-    },
+    ...["file.txt", "."].flatMap((path) =>
+      [
+        { at: "the first 64 KiB", text: utf16(lateNul) },
+        { at: "a later line that matches", text: utf16(laterNul) },
+      ].flatMap(({ at, text }) =>
+        ["hello\\n", "^hello", "hello[^x]"].map((pattern) => ({
+          name: `a UTF-16 NUL in ${at}, ${pattern} across lines in ${path}`,
+          corpus: { "file.txt": text },
+          args: ["-U", pattern],
+          path,
+        })),
+      ),
+    ),
     {
       name: "named binary with no match",
       corpus: { "file.txt": "other\0there\n" },

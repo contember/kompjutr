@@ -89,11 +89,14 @@ export function compilePatternSet(patterns: readonly string[], options: PatternO
 export interface RecordPattern {
   readonly pattern: RegExp;
   readonly multiline: boolean;
+  /** Whether it holds `^` or `$`, for which ripgrep's `-U` also searches the text as one. */
+  readonly anchored: boolean;
 }
 
 export function compileRecordPattern(pattern: RegExp, multiline: boolean): RecordPattern {
   let source = "";
   let consumesNewline = false;
+  let anchored = false;
   for (let index = 0; index < pattern.source.length; ) {
     const char = pattern.source[index];
     if (char === "[" || char === "\\") {
@@ -106,6 +109,7 @@ export function compileRecordPattern(pattern: RegExp, multiline: boolean): Recor
       index = end;
       continue;
     }
+    if (char === "^" || char === "$") anchored = true;
     if (char === "^") source += multiline ? "(?<![^\\n])" : "(?<![\\s\\S])";
     else if (char === "$") source += multiline ? "(?![^\\n])" : "(?![\\s\\S])";
     else if (char === ".") source += "[^\\n\\ud800-\\udfff]";
@@ -118,6 +122,7 @@ export function compileRecordPattern(pattern: RegExp, multiline: boolean): Recor
   return {
     pattern: new RegExp(source, `${pattern.flags.replace(/[gym]/g, "")}g`),
     multiline: multiline && consumesNewline,
+    anchored,
   };
 }
 
@@ -171,8 +176,9 @@ const HEX_WIDTH: ReadonlyMap<string, number> = new Map([
   ["U", 8],
 ]);
 
-/** A class of nothing but hexadecimal escapes and ranges of them, without its brackets. */
-const HEX_CLASS = /^(?:\\[xuU](?:\{[^}]*\}|[0-9A-Fa-f]+)(?:-\\[xuU](?:\{[^}]*\}|[0-9A-Fa-f]+))?)+$/;
+const CLASS_ESCAPE = String.raw`\\(?:n|[xuU]\{[^}]*\}|x[^{].|u[^{].{3}|U[^{].{7})`;
+/** What a class holds when that is only hexadecimal escapes, `\n` and ranges of them. */
+const HEX_CLASS = new RegExp(String.raw`^(?=.*\\[xuU])(?:${CLASS_ESCAPE}(?:-${CLASS_ESCAPE})?)+$`);
 
 /**
  * Replace `\xHH`, `\uHHHH`, `\UHHHHHHHH` and their `{H…}` forms, refusing what
@@ -187,6 +193,8 @@ function replaceHexEscapes(
   const token = /\[:\^?\w+:\]|\\(?:([xuU])(?:\{([^}]*)\}|([0-9A-Fa-f]{0,8}))|[\s\S])|\[\^?\]?|\]/g;
   let classStart = -1;
   let members = new Set<number>();
+  // A `]` that opens a class is literal in Rust, and so is a `-` after it; JS closes the class.
+  let leadingBracket = -1;
   let out = "";
   let copied = 0;
   for (const match of pattern.matchAll(token)) {
@@ -194,11 +202,9 @@ function replaceHexEscapes(
     if (kind === undefined) {
       if (text === "]") {
         const [only] = members;
-        const negated = pattern[classStart - 1] === "^";
         if (
           only !== undefined &&
           members.size === 1 &&
-          !negated &&
           HEX_CLASS.test(pattern.slice(classStart, match.index))
         ) {
           required(only);
@@ -206,7 +212,10 @@ function replaceHexEscapes(
         classStart = -1;
         members = new Set();
       } else if (text.startsWith("[") && !text.startsWith("[:") && classStart < 0) {
-        classStart = match.index + text.length;
+        classStart = match.index + 1;
+        leadingBracket = text.endsWith("]") ? match.index + text.length - 1 : -1;
+      } else if (text === "\\n" && classStart >= 0) {
+        members.add(0x0a);
       }
       continue;
     }
@@ -220,6 +229,11 @@ function replaceHexEscapes(
     const end = match.index + 2 + (braced === undefined ? width : braced.length + 2);
     if (classStart < 0) required(point);
     else members.add(point);
+    if (classStart >= 0 && leadingBracket >= copied) {
+      const dash = pattern[leadingBracket + 1] === "-";
+      out += `${pattern.slice(copied, leadingBracket)}\\u005d${dash ? "\\u002d" : ""}`;
+      copied = leadingBracket + (dash ? 2 : 1);
+    }
     out += pattern.slice(copied, match.index) + replace(point);
     copied = end;
   }

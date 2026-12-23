@@ -301,6 +301,19 @@ describe.skipIf(!REAL_RG)("rg reads hexadecimal escapes as ripgrep does", () => 
     "[^\\x{A}]bc",
     "[\\x{0}\\x{A}]",
     "[\\x{A}-]",
+    "[\\x0Ab]bc",
+    "[\\x0A0]bc",
+    "[\\x00a]bc",
+    "[\\u000Ab]bc",
+    "[\\U0000000Ab]bc",
+    "[\\x0A-\\x0Ab]bc",
+    "[]\\x{A}]",
+    "[]\\x{61}]bc",
+    "[^]\\x{A}]bc",
+    "[^]\\x{61}]bc",
+    "[]-\\x{61}x]b",
+    "[]-\\x{A}]bc",
+    "[\\x{0}\\n]",
     "[\\x{0}-\\x{61}]bc",
     "\\x{61}\\-b",
   ])("matches %s", async (pattern) => {
@@ -325,6 +338,9 @@ describe.skipIf(!REAL_RG)("rg reads hexadecimal escapes as ripgrep does", () => 
     "[\\x{A}-\\x{A}]",
     "[\\x{0}\\x{0}]",
     "[\\x{A}\\x0A]",
+    "[\\u000A]",
+    "[\\x{A}\\n]",
+    "[\\n-\\x{A}]",
   ])("refuses %s", async (pattern) => {
     const parity = await on(escapes).compare("rg", pattern, "{root}/t.txt");
     agree(parity);
@@ -413,6 +429,42 @@ describe.skipIf(!REAL_RG)("rg reads a file with a UTF-16 byte order mark", () =>
       }
     },
   );
+});
+
+describe.skipIf(!REAL_RG)("rg -U looks for a NUL in the whole decoded text", () => {
+  // ripgrep looks at the first 64 KiB, then only at the lines of each match.
+  const long = `NEEDLE\nNEEDLE\n${"zz\n".repeat(40_000)}`;
+  const texts = {
+    "early.txt": `NEEDLE\n${"zz\n".repeat(5_000)}NEEDLE\n\0\nNEEDLE\n`,
+    "edge.txt": `${long.slice(0, 65_535)}\0\n`,
+    "past.txt": `${long.slice(0, 65_536)}\0\n`,
+    "matched.txt": `${long}NEEDLE\0\nzz\nNEEDLE\n`,
+    "line.txt": "NEEDLE\0\n",
+    "clean.txt": "NEEDLE\nNEEDLE two\nzz\nx NEEDLE\n",
+  };
+  const parity = REAL_RG
+    ? new ParityFixture(
+        Object.fromEntries(Object.entries(texts).map(([name, text]) => [name, utf16(text, "le")])),
+      )
+    : null;
+  afterAll(() => parity?.cleanup());
+  it.each([
+    ["^NEEDLE"],
+    ["NEEDLE$"],
+    ["(^|z)NEEDLE"],
+    ["NEEDLE\\n"],
+    ["NEEDLE[^x]"],
+    ["-x", "NEEDLE"],
+    ["-w", "NEEDLE"],
+    ["\\^NEEDLE|[$]"],
+    ["^absent"],
+  ])("%s %s", async (...pattern) => {
+    for (const flags of [[], ["-n"], ["-l"], ["-q"], ["-c"], ["-m1"], ["-m1", "-c"]]) {
+      for (const path of ["{root}", ...Object.keys(texts).map((name) => `{root}/${name}`)]) {
+        agree(await on(parity).compare("rg", "-U", ...flags, ...pattern, path));
+      }
+    }
+  });
 });
 
 describe.skipIf(!REAL_RG || !REAL_BASH)("rg reports binary data on standard input", () => {

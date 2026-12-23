@@ -105,6 +105,9 @@ function readAround({ bytes, readEnds }: Piece, offset: number): [number, number
   }
 }
 
+/** How much of a text searched as one rg checks for a NUL before it looks for matches. */
+export const WHOLE_TEXT_PROBE = LARGE_READ;
+
 /** The first read of a UTF-16 file by its path: the mark's own read, then a full one. */
 export const FILE_FIRST_READ = MARK_BYTES + SMALL_READ;
 
@@ -144,15 +147,24 @@ export class DecodedInput {
         if (start > 0) yield bytes.subarray(0, start);
         this.#nulOffset = offset + nul;
         if (policy === "quit") return;
-        yield withoutNul(bytes.subarray(start));
+        yield* withoutNul(bytes.subarray(start));
       } else {
-        yield withoutNul(bytes);
+        yield* withoutNul(bytes);
       }
       offset += bytes.length;
     }
   }
 }
 
-function withoutNul(bytes: Uint8Array): Uint8Array {
-  return bytes.map((byte) => (byte === 0 ? NEWLINE : byte));
+/** Copies only the blocks that hold a NUL, one at a time; the rest is handed on as it is. */
+function* withoutNul(bytes: Uint8Array): Generator<Uint8Array> {
+  let kept = 0;
+  for (let start = 0; start < bytes.length; start += LARGE_READ) {
+    const block = bytes.subarray(start, start + LARGE_READ);
+    if (firstNul(block) < 0) continue;
+    if (start > kept) yield bytes.subarray(kept, start);
+    yield block.map((byte) => (byte === 0 ? NEWLINE : byte));
+    kept = start + block.length;
+  }
+  if (kept < bytes.length) yield bytes.subarray(kept);
 }

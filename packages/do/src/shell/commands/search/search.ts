@@ -28,7 +28,7 @@ import type { BoundedFs } from "../../exec/context.js";
 import { displayUnder } from "../../exec/display.js";
 import { compileIncludeGlob, type GlobDialect } from "../../exec/glob.js";
 import { compileRecordPattern } from "./regex.js";
-import { DecodedInput, FILE_FIRST_READ, utf16Encoding } from "./search-input.js";
+import { DecodedInput, FILE_FIRST_READ, utf16Encoding, WHOLE_TEXT_PROBE } from "./search-input.js";
 import { matchesAnywhere, testLine } from "./search-matches.js";
 import { type LineLabel, type OnlyMatching, renderSelected } from "./search-output.js";
 import { emitRecords, type JsonStats, jsonSummary, newJsonStats } from "./search-records.js";
@@ -326,7 +326,7 @@ async function* emitUtf16(
 ): AsyncGenerator<Uint8Array, void, undefined> {
   const policy = binary === "skip" ? "quit" : "convert";
   const record = request.multiline ? compileRecordPattern(request.pattern, true) : null;
-  const spansLines = record?.multiline === true;
+  const spansLines = record !== null && (record.multiline || record.anchored);
   if (!request.json && !spansLines) {
     const found = searchStream(
       one(stored),
@@ -353,19 +353,24 @@ async function* emitUtf16(
   const held = await drainBounded(text, retained, "search decoded file");
   try {
     let content = held.bytes;
-    if (policy === "quit") {
-      // Up to the NUL's read rg searches whole lines; a search across lines sees none.
-      if (spansLines && firstNul(content) >= 0) content = content.subarray(0, 0);
-      if (input.nulOffset !== null) {
-        content = content.subarray(0, content.lastIndexOf(NEWLINE) + 1);
-      }
+    let metNul = input.nulOffset;
+    if (spansLines) {
+      const nul = firstNul(content.subarray(0, WHOLE_TEXT_PROBE));
+      if (nul >= 0) metNul = nul;
+    }
+    if (policy === "quit" && metNul !== null) {
+      // Up to the NUL's read rg searches whole lines; a text searched as one it gives up.
+      content = content.subarray(0, spansLines ? 0 : content.lastIndexOf(NEWLINE) + 1);
       if (content.length === 0) {
         if (request.json) stats.searches++;
         return;
       }
     }
-    const lineNul = spansLines ? undefined : input.nulOffset;
-    yield* emitRecords(path, content, request, withFilename, noteMatch, retained, stats, lineNul);
+    yield* emitRecords(path, content, request, withFilename, noteMatch, retained, stats, {
+      compiled: spansLines ? { ...record, multiline: true } : record,
+      metNul,
+      atMatch: spansLines ? policy : null,
+    });
   } finally {
     held.release();
   }
