@@ -23,8 +23,14 @@ const CORPUS = {
   "bin.dat": new Uint8Array([78, 69, 69, 68, 76, 69, 0, 116, 97, 105, 108, 10]),
 };
 const fixture = REAL_RG ? new ParityFixture(CORPUS) : null;
+const ESCAPES = {
+  "t.txt":
+    "abc\nxbc\nABC\n\u{1F600}bc\nq\uFEFFabc\nx{61}bc\n\u00E9\n\u00C9\n" +
+    `${"x".repeat(61)}bc\nU00000061bc\nu{61}bc\na-b\n`,
+};
+const escapes = REAL_RG ? new ParityFixture(ESCAPES) : null;
 afterAll(() => {
-  fixture?.cleanup();
+  for (const each of [fixture, escapes]) each?.cleanup();
 });
 describe("the parity suite has something to compare against", () => {
   it("found ripgrep", () => {
@@ -223,4 +229,84 @@ describe.skipIf(!REAL_RG)("rg matches ripgrep", () => {
       agree(await compare("-q", "NEEDLE", "{root}/missing.ts", "{root}/a.ts"));
     });
   });
+});
+
+function on(parity: ParityFixture | null): ParityFixture {
+  if (parity === null) throw new Error("no fixture");
+  return parity;
+}
+
+describe.skipIf(!REAL_RG)("rg reads hexadecimal escapes as ripgrep does", () => {
+  it.each([
+    "\\x{61}bc",
+    "\\x{FEFF}abc",
+    "\\x61bc",
+    "\\u{61}bc",
+    "\\u0061bc",
+    "\\U{61}bc",
+    "\\U00000061bc",
+    "\\x{0000000000061}bc",
+    "\\x{61}{1}bc",
+    "\\x{2e}bc",
+    "\\\\x{61}bc",
+    "[\\x{61}]bc",
+    "[\\x{61}-\\x{63}]bc",
+    "[^\\x{61}]bc",
+    "[\\U{61}\\u{78}]bc",
+    "\\x{1F600}bc",
+    "\\U0001F600bc",
+    "\\u{1F600}+bc",
+    "[\\x{1F600}-\\x{1F610}]bc",
+    "[\\x{A}x]bc",
+    "[\\x{0}-\\x{61}]bc",
+    "\\x{61}\\-b",
+  ])("matches %s", async (pattern) => {
+    agree(await on(escapes).compare("rg", "-n", pattern, "{root}/t.txt"));
+  });
+  it.each([
+    "\\x{D800}",
+    "\\ud83d\\ude00",
+    "\\x{110000}",
+    "\\x{}",
+    "\\x{zz}",
+    "\\x{ 61 }",
+    "\\x{61",
+    "\\x6",
+    "\\u61",
+    "\\U0061",
+    "\\x{0}",
+    "\\x00",
+    "\\x{A}",
+    "a\\x0A?bc",
+    "[\\x{A}]",
+  ])("refuses %s", async (pattern) => {
+    const parity = await on(escapes).compare("rg", pattern, "{root}/t.txt");
+    agree(parity);
+    expect(parity.ours.exitCode).toBe(2);
+    expect(parity.ours.stderr).not.toBe("");
+  });
+  it.each([
+    ["-S", "\\x{41}bc"],
+    ["-S", "\\x{FEFF}abc"],
+    ["-S", "\\x{c9}"],
+    ["-S", "\\x{e9}"],
+    ["-i", "\\x{41}bc"],
+    ["-F", "x{61}bc"],
+    ["-w", "\\x{61}bc"],
+    ["-o", "\\x{1F600}"],
+    ["-U", "\\x{A}xbc"],
+    ["-U", "\\x{1F600}bc"],
+    ["-l", "-e", "\\x{1F600}", "-e", "absent"],
+  ])("follows %s %s", async (...argv) => {
+    agree(await on(escapes).compare("rg", ...argv, "{root}/t.txt"));
+  });
+  // A known gap: `\-` compiles only without the `u` flag, which has no escape above FFFF.
+  it.each([[["\\x{1F600}\\-"]], [["-e", "\\-", "-e", "\\x{1F600}"]]])(
+    "refuses what it cannot translate rather than matching nothing: %j",
+    async (argv) => {
+      const { ours } = await on(escapes).compare("rg", ...argv, "{root}/t.txt");
+      expect(ours).toMatchObject({ stdout: "", exitCode: 2 });
+      expect(ours.stderr).toContain("above FFFF");
+    },
+  );
 });
