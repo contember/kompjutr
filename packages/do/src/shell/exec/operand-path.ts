@@ -15,6 +15,9 @@ import { isFilesystemError } from "./errno.js";
 /** More distinct parents than one command names; past it the memory starts over. */
 const REMEMBERED_MAX = 256;
 
+/** The links the kernel follows in one path before it calls it a loop. */
+const LINKS_MAX = 40;
+
 /** Where paths are resolved from. */
 export interface PathBase {
   readonly fs: BoundedFs;
@@ -67,10 +70,25 @@ export function resolve(base: PathBase, operand: string): string {
   const end = parentStepEnd(path);
   if (end === -1) return normalize(path);
   const parent = base.fs.parents.at(base.fs, path.slice(0, end));
-  if (parent === null) return path;
+  if (parent === null || followsTooManyLinks(base.fs, path)) return path;
   const rest = normalize(path.slice(end));
   // Nothing follows the `..`, so the result must be the directory, never a link to it.
   return rest === "/" ? parent.real : join(parent.spelled, rest);
+}
+
+/**
+ * Each call to the store counts links anew, so a path split at its `..` could
+ * follow more than the kernel does. Only a path this long is worth the lookup.
+ */
+function followsTooManyLinks(fs: BoundedFs, path: string): boolean {
+  if (path.split("/").length <= LINKS_MAX) return false;
+  try {
+    fs.realpath(path.slice(0, path.lastIndexOf("/")));
+  } catch (error) {
+    if (hasErrorCode(error, "ELOOP")) return true;
+    if (!isFilesystemError(error)) throw error;
+  }
+  return false;
 }
 
 /**

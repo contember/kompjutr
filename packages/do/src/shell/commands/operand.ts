@@ -5,6 +5,7 @@
 import type { Stat } from "../../fs/types.js";
 import type { BoundedFs } from "../exec/context.js";
 import { strerror } from "../exec/errno.js";
+import { hasParentStep } from "../exec/operand-path.js";
 import { isFilesystemError } from "../exec/redirections.js";
 
 export type Opened =
@@ -25,6 +26,28 @@ export function openForRead(fs: BoundedFs, path: string): Opened {
   } catch (error) {
     if (!isFilesystemError(error)) throw error;
     return { kind: "unreadable", reason: strerror(error) };
+  }
+}
+
+/** The entry `path` names, a link as itself, or the C library's reason why there is none. */
+export function entryAt(fs: BoundedFs, path: string): Stat | string {
+  try {
+    return fs.stat(path) ?? NO_SUCH_FILE;
+  } catch (error) {
+    if (!isFilesystemError(error)) throw error;
+    return strerror(error);
+  }
+}
+
+/** Why the kernel refuses the `..` still in a resolved path, or null when it has none. */
+export function refusal(fs: BoundedFs, path: string): string | null {
+  if (!hasParentStep(path)) return null;
+  try {
+    fs.realpath(path);
+    return null;
+  } catch (error) {
+    if (!isFilesystemError(error)) throw error;
+    return strerror(error);
   }
 }
 

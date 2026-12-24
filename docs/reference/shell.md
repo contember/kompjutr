@@ -228,6 +228,15 @@ the way there. Paths without a `..` cost nothing more. `git` costs one lookup.
 
 `rm`, `mv`, `cp`, and `mkdir` resolve a later operand when its turn comes, so
 `rm link link/../f` fails for the second one and `mkdir a a/../b` makes both.
+An operand that is refused is reported and the rest are still done, with status 1.
+
+A glob with a `*` before a `..` makes a few lookups for each directory it goes
+through, all counted against `maxOperations`. A glob that ends in a slash matches
+directories only.
+
+The working directory is remembered by its logical path. Once the link it was
+entered through is removed or replaced, a relative operand is refused or leads
+where the new link does, unlike in a process.
 
 ### Functions
 

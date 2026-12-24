@@ -127,17 +127,18 @@ function linkInto(
     return false;
   }
   let succeeded = true;
+  // Resolved once: the working directory may have been entered through the link that goes.
+  const path = resolve(context, directory);
   for (const source of sources) {
-    let destination: string;
+    let linked: boolean;
     if (settings.noDereference && settings.force) {
       // uutils replaces a symlinked target directory itself rather than linking inside it.
-      const path = resolve(context, directory);
       if (context.fs.stat(path)?.type === "symlink") context.fs.removeFiles([path]);
-      destination = directory;
+      linked = linkOne(context, output, settings, source, directory, path);
     } else {
-      destination = joinName(directory, source);
+      linked = linkOne(context, output, settings, source, joinName(directory, source));
     }
-    if (!linkOne(context, output, settings, source, destination)) succeeded = false;
+    if (!linked) succeeded = false;
   }
   return succeeded;
 }
@@ -148,8 +149,9 @@ function linkOne(
   settings: Settings,
   source: string,
   destination: string,
+  path = resolve(context, destination),
 ): boolean {
-  const target = settings.relative ? relativeTarget(context, source, destination) : source;
+  const target = settings.relative ? relativeTarget(context, source, path) : source;
   const report = (message: string): boolean => {
     context.warn(
       settings.symbolic
@@ -163,7 +165,6 @@ function linkOne(
     return report("No such file or directory");
   }
 
-  const path = resolve(context, destination);
   try {
     const existing = context.fs.stat(path);
     if (existing !== null && settings.force) {
@@ -194,8 +195,8 @@ function linkOne(
 }
 
 /** `-r`: the target spelled from the link's directory, both sides fully resolved. */
-function relativeTarget(context: CommandContext, source: string, destination: string): string {
-  const from = canonicalize(context.fs, dirname(resolve(context, destination)), "missing");
+function relativeTarget(context: CommandContext, source: string, path: string): string {
+  const from = canonicalize(context.fs, dirname(path), "missing");
   const to = canonicalize(context.fs, unresolved(context.cwd, source), "missing");
   return relativeTo(from, to);
 }

@@ -165,6 +165,35 @@ describe.skipIf(!REAL_BASH)("an operand is resolved when its turn comes", () => 
     await does(source);
   });
 
+  // What cannot be done is reported, and the operands after it still have their turn.
+  it.each([
+    "mkdir a a/../b a/../a c; ls -d a b c",
+    "mkdir nope/../made after; ls -d after",
+    "mkdir loop1/../made after; ls -d after",
+    "mkdir -p f/../made after; ls -d after",
+    "touch nope/../made after; ls after",
+    "mv sub sub/../f g e",
+    "mv loop1/../f g e",
+    "cp loop1/../f g e",
+    "rm sub sub/../f g",
+    "rm f/../g g",
+    "rm loop1/../f g",
+    "rm -f loop1/../f g",
+    "rm sub/.. g",
+  ])("%s", async (source) => {
+    await does(source);
+  });
+
+  // The kernel follows 40 links in one path, on both sides of a `..` together.
+  it.each([
+    `ln -s . d/here; rm sub/../${"here/".repeat(39)}f`,
+    `ln -s . d/here; rm sub/../${"here/".repeat(40)}f`,
+    `ln -s . d/here; echo new > sub/../${"here/".repeat(40)}f`,
+    `ln -s . d/here; rm d/../d/${"here/".repeat(41)}f`,
+  ])("%s", async (source) => {
+    await does(source);
+  });
+
   it.each([
     "cp -r ld/s/../s/. e",
     "cp -r ld/s/../s e; ls e/s",
@@ -208,6 +237,15 @@ describe.skipIf(!REAL_BASH)("an operand below a linked working directory", () =>
     "sort ../s/x -o ../new",
   ])("cd sub; %s", async (source) => {
     await does(`(cd sub; ${source})`);
+  });
+
+  it.each([
+    "ln -sfn e ../ld",
+    "ln -sfnT e ../ld",
+    "ln -sfnr ../e ../ld",
+    "ln -sf ../g ../f .",
+  ])("cd ld; %s", async (source) => {
+    await does(`(cd ld; ${source}); readlink ld; readlink d/f d/g`);
   });
 });
 
@@ -353,8 +391,20 @@ describe.skipIf(!REAL_BASH)("a glob keeps `..` where it stands", () => {
     await agrees(source);
   });
 
-  it("rm below a link", async () => {
-    await does("rm ld/*/../../f");
+  it.each(["rm ld/*/../../f", "rm ld/*/../f*/", "rm sub/../f*/", "rm f*/"])(
+    "%s",
+    async (source) => {
+      await does(source);
+    },
+  );
+
+  it.each([
+    "echo ld/*/../f*/ ld/*/../f/ */../s/ sub/../s*/ sub/../f*/",
+    "echo */../s// */../f// e/../d*///",
+    "echo d*/ d*// f*/ l*/ sub*/ */",
+    "mkdir d.x; echo d*/ d*; echo */../d*/",
+  ])("a trailing slash admits directories only: %s", async (source) => {
+    await agrees(source);
   });
 
   it("rm */../f", async () => {
