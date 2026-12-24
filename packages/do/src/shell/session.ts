@@ -20,6 +20,7 @@ interface SessionRow {
 
 export class ShellSession {
   #cwd: string | null = null;
+  #entered = false;
 
   constructor(
     private readonly db: SqlDatabase,
@@ -35,7 +36,13 @@ export class ShellSession {
       this.sessionId,
     );
     this.#cwd = row?.cwd ?? this.initialCwd;
+    this.#entered = row !== undefined;
     return this.#cwd;
+  }
+
+  /** Whether a `cd` checked the directory `cwd()` returned; the initial one may not exist. */
+  get entered(): boolean {
+    return this.#entered;
   }
 
   /**
@@ -51,6 +58,7 @@ export class ShellSession {
       path,
     );
     this.#cwd = path;
+    this.#entered = true;
   }
 
   /** Drop the cache, as an eviction would. Used by tests. */

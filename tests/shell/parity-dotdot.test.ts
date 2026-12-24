@@ -46,7 +46,7 @@ const STATE = [
 
 async function agrees(source: string): Promise<void> {
   agreeWithBash(
-    await compareWithBash(`${LINKS}; ${source}`, { tree: TREE, env: { name: "", W: "" } }),
+    await compareWithBash(`${LINKS}; ${source}`, { tree: TREE, env: { name: "", W: "", p: "" } }),
   );
 }
 
@@ -275,6 +275,39 @@ describe.skipIf(!REAL_BASH)("a `..` that only climbs from the working directory"
     'W=$(pwd); cd sub; find "$W/sub" "$W/d/s/../only" ../f -delete',
   ])("is not moved by the command: %s", async (source) => {
     await does(`(${source})`);
+  });
+});
+
+// The directory belongs to the command, whatever it starts and whatever runs beside it.
+describe.skipIf(!REAL_BASH)("a command keeps the directory it started in", () => {
+  const MOVED =
+    "W=$(pwd); mkdir -p a e/s/t d/s/t; ln -s e a/ld; echo three > e/f; echo wrong > e/s/x";
+  it.each([
+    // What `find` runs starts there too.
+    'W=$(pwd); cd sub; find "$W/sub" ../f -exec true \\; -delete',
+    `${MOVED}; cd ld/s; find "$W/a/ld" ../f -exec mv {} "$W" \\;`,
+    `${MOVED}; cd ld/s; find "$W/a/ld" ../f t/../x -exec mv {} "$W" \\;`,
+    `${MOVED}; cd ld/s; find ../../a/ld ../t/../f -exec mv {} "$W" \\;`,
+    'W=$(pwd); cd sub; find "$W/sub" "$W/e/keep" -exec mv {} ../s \\;',
+    `W=$(pwd); cd sub; printf '%s\\n' "$W/sub" ../f ../only | xargs -n 1 rm`,
+    `${MOVED}; cd ld/s; printf '%s\\n' "$W/a/ld" ../f t/../x | xargs -I{} mv {} ../..`,
+    // A neighbour in the pipeline does not make it forget.
+    'W=$(pwd); mkdir d/s/t; cd ld/s; find "$W/ld" t/../x -print -delete | while read p; do echo "$p" > /dev/null; done',
+    `${MOVED}; cd ld/s; mv "$W/a/ld" ../f "$W" | cat; cat "$W/f"`,
+    // The same operand twice, before and after the way there changed.
+    `${MOVED}; cd ld/s; mv t/../x ../../a/ld t/../x ../..`,
+    `${MOVED}; cd ld/s; cp -r t/../x ../../a/. t/../x ../..`,
+    `${MOVED}; cd ld/s; mv ../s/../f ../../a/ld ../s/../f ../..`,
+    `${MOVED}; cd ld/s; rm ../../ld t/../x ../../e/f ../f`,
+  ])("%s", async (source) => {
+    await does(`(${source})`);
+  });
+
+  it.each([
+    "mkdir -p q/z; touch q/a{1..1000}; echo hi > q/a1; echo old > q/z/a1; cp -r q/. q/z; echo $?; cat q/z/a1",
+    "cp -r d/. d; echo $?; cp -r d/. ld; echo $?; cp -r e/. sub; echo $?; ls d/s; cp -r e/. d/s; echo $?",
+  ])("cp refuses a copy into itself before it copies: %s", async (source) => {
+    await does(source);
   });
 });
 

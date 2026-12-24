@@ -142,16 +142,26 @@ describe("arguments that are not paths, or lead nowhere", () => {
     expect((await run("ln -s sub/../f l > out")).operations).toBe(4);
   });
 
+  it("ask for the working directory only when a later operand needs it", async () => {
+    // As many as `rm f`, and one for where the `..` leads.
+    expect((await run("rm d/s/../s/x")).operations).toBe(3);
+    expect((await run("cd d/s; rm ../s/x")).operations).toBe(4);
+    expect((await run("cd d/s; rm ../s/../s/x")).operations).toBe(4);
+    expect((await run("cd d/s; find ../s/../s/x -delete")).operations).toBe(4);
+  });
+
   it("cost one lookup when they share a refused parent", async () => {
     const shared = await run(`rm -f${" no/../f".repeat(500)}`);
     expect(shared.exitCode).toBe(0);
-    expect(shared.operations).toBeLessThanOrEqual(501);
+    // One more for the working directory, which the later operands start from.
+    expect(shared.operations).toBeLessThanOrEqual(502);
   });
 
-  it("copy the contents of a directory for a look at it, a page, and the copy", async () => {
-    // `mkdir` takes two operations and the look at the destination one.
-    expect((await run("mkdir e; cp -r d/. e")).operations).toBe(3 + 3);
-    expect((await run(`mkdir e; cp -r${" d/.".repeat(50)} e`)).operations).toBe(3 + 50 * 3);
+  it("copy the contents of a directory at the cost of copying it", async () => {
+    // `mkdir` takes two operations and the look at the destination one; then a look at each
+    // source, its own entry, a page of what it holds, and the copy of that.
+    expect((await run("mkdir e; cp -r d/. e")).operations).toBe(3 + 4);
+    expect((await run(`mkdir e; cp -r${" d/.".repeat(50)} e`)).operations).toBe(3 + 50 * 4);
     expect((await run("mkdir e; cp d/. e")).operations).toBe(3 + 1);
   });
 });

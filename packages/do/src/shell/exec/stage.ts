@@ -104,7 +104,6 @@ export async function prepareStage(
   runtime: Runtime,
   stdin: StdinCursor | null,
 ): Promise<Preparation> {
-  runtime.fs.parents.forget();
   const lineNumber = reportedLine(frame, planned.line);
   const expansion = new ShellExpansion(
     frame,

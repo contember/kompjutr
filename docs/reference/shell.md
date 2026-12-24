@@ -248,11 +248,17 @@ last `..`. A path with more than 40 in total may therefore be taken where a host
 `Too many levels of symbolic links`. It leads to the file it names, and a loop is
 still refused.
 
-The working directory is remembered by its logical path, unlike in a process. Once
-the link it was entered through, or the directory itself, is moved or removed, the
-next command's `..` below it is refused, and other relative operands are missing or
-lead where a new link does. Within one command an operand with a `..` still starts
-where the command did, unless that command moves the directory itself.
+Each command keeps the directory it started in, also for the commands it starts, as
+in `find -exec`: an operand with a `..` still starts there after the command moved or
+removed the link that directory was entered through. It does not follow the directory
+itself when the command moves that.
+
+Between commands the shell remembers only the logical path, unlike a process. Once
+the link the directory was entered through, or the directory itself, is moved or
+removed, the next command's `..` below it is refused. If another link or directory
+has taken that place, the `..` and other relative operands lead where that one does.
+A shell may also start in a directory that was never made; until a `cd`, its `..` is
+then read as text.
 
 ### Functions
 

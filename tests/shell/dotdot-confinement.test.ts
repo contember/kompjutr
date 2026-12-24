@@ -45,6 +45,30 @@ describe("`..` at the root", () => {
   });
 });
 
+describe("a shell started in a directory that was never made", () => {
+  const started = (): Shell => {
+    const fs = createFilesystem(new TestDatabase());
+    fs.writeFiles([{ path: "/etc/f", bytes: ENCODER.encode("one\n") }]);
+    return createShell({ fs, cwd: "/work" });
+  };
+
+  it("reads and writes above it", async () => {
+    const run = await started().run(
+      "cat ../etc/f; cat ../etc/../etc/f; echo ../etc/*; echo hi > ../new; cp ../etc/f ../etc/g; " +
+        "mkdir -p ../x/y; mv ../new ../x/../etc; rm ../etc/f; find ../etc | sort; ls ..",
+    );
+    expect(run).toMatchObject({ exitCode: 0, stderr: "" });
+    expect(run.stdout).toBe("one\none\n../etc/f\n../etc\n../etc/g\n../etc/new\netc\nx\n");
+  });
+
+  it("refuses a `..` once a `cd` made it a real one that is gone", async () => {
+    const shell = started();
+    await shell.run("mkdir -p /work/in; cd in");
+    await shell.run("rm -r /work");
+    expect(await shell.run("cat ../../etc/f")).toMatchObject({ exitCode: 1, stdout: "" });
+  });
+});
+
 describe("a mounted view", () => {
   let base: Filesystem;
   let view: Filesystem;

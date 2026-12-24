@@ -80,7 +80,7 @@ function devNullStat(): Stat {
  * `/dev/null` is served here, without a query, so every command reads it.
  */
 export class BoundedFs {
-  readonly #ledger: { operations: number };
+  readonly #ledger: { operations: number; changes: number };
   readonly #signal: AbortSignal | null;
   readonly retained: RetainedBudget;
   readonly parents: ParentDirectories;
@@ -90,26 +90,39 @@ export class BoundedFs {
     private readonly limits: Limits,
     shared?: {
       readonly retained: RetainedBudget;
-      readonly ledger: { operations: number };
-      readonly signal: AbortSignal;
+      readonly ledger: { operations: number; changes: number };
+      readonly signal: AbortSignal | null;
       readonly parents: ParentDirectories;
     },
   ) {
     this.retained =
       shared?.retained ?? new RetainedBudget(limits.maxRetainedBytes ?? DEFAULT_RETAINED_BYTES);
-    this.#ledger = shared?.ledger ?? { operations: 0 };
+    this.#ledger = shared?.ledger ?? { operations: 0, changes: 0 };
     this.#signal = shared?.signal ?? null;
-    this.parents = shared?.parents ?? new ParentDirectories();
+    this.parents = shared?.parents ?? new ParentDirectories(this.#ledger, null);
   }
 
-  /** The same budgets through a view whose every call fails once `signal` aborts. */
-  until(signal: AbortSignal): BoundedFs {
-    return new BoundedFs(this.fs, this.limits, {
-      retained: this.retained,
-      ledger: this.#ledger,
-      parents: this.parents,
-      signal: this.#signal === null ? signal : AbortSignal.any([this.#signal, signal]),
-    });
+  /**
+   * The same budgets for one command, which gets its own memory of where `..` leads.
+   * `assumedCwd` is its working directory when no `cd` ever checked it.
+   */
+  forCommand(assumedCwd: string | null): BoundedFs {
+    // A command such as `git` writes on its own, so each start counts as a change.
+    this.#ledger.changes++;
+    return this.#view(new ParentDirectories(this.#ledger, assumedCwd), this.#signal);
+  }
+
+  /** For a command this one starts. Every call fails once `signal` aborts. */
+  forInvocation(signal: AbortSignal | undefined): BoundedFs {
+    this.#ledger.changes++;
+    const signals = [this.#signal, signal].filter((one) => one instanceof AbortSignal);
+    const either = signals.length > 1 ? AbortSignal.any(signals) : (signals[0] ?? null);
+    return this.#view(this.parents.inherit(), either);
+  }
+
+  #view(parents: ParentDirectories, signal: AbortSignal | null): BoundedFs {
+    const { retained } = this;
+    return new BoundedFs(this.fs, this.limits, { retained, ledger: this.#ledger, signal, parents });
   }
 
   get operations(): number {
@@ -124,14 +137,10 @@ export class BoundedFs {
     return this.retained.max;
   }
 
-  /**
-   * `reroute` marks a call that may take away a link or a directory some `..` went
-   * through, `create` one that may make what a refused `..` missed.
-   */
-  #charge(effect?: "reroute" | "create"): void {
+  /** `change` marks a call that may change where a `..` leads. */
+  #charge(effect?: "change"): void {
     if (this.#signal?.aborted === true) throw new CommandStoppedError();
-    if (effect === "reroute") this.parents.forgetRerouted();
-    if (effect === "create") this.parents.forgetRefused();
+    if (effect === "change") this.#ledger.changes++;
     this.#ledger.operations++;
     if (this.#ledger.operations > this.limits.maxOperations) {
       throw new ShellLimitError(
@@ -238,7 +247,7 @@ export class BoundedFs {
   }
 
   writeFiles(entries: readonly WriteEntry[], options?: WriteOptions): void {
-    this.#charge("reroute");
+    this.#charge("change");
     this.fs.writeFiles(entries, options);
   }
 
@@ -246,7 +255,7 @@ export class BoundedFs {
     // Copying /dev/null reads it: the destination becomes an empty file.
     const fromNull = entries.filter((entry) => entry.source === DEV_NULL);
     if (fromNull.length === 0) {
-      this.#charge("reroute");
+      this.#charge("change");
       return this.fs.copyFiles(entries, options);
     }
     this.writeFiles(
@@ -259,22 +268,22 @@ export class BoundedFs {
   }
 
   touchFiles(paths: readonly string[], options?: TouchOptions): void {
-    this.#charge("create");
+    this.#charge("change");
     this.fs.touchFiles(paths, options);
   }
 
   writeFileStream(path: string, chunks: Iterable<Uint8Array>, options?: StreamWriteOptions): void {
-    this.#charge("create");
+    this.#charge("change");
     this.fs.writeFileStream(path, chunks, options);
   }
 
   makeDirectories(paths: readonly string[]): void {
-    this.#charge("create");
+    this.#charge("change");
     this.fs.makeDirectories(paths);
   }
 
   removeFiles(paths: readonly string[], options?: RemoveOptions): void {
-    this.#charge("reroute");
+    this.#charge("change");
     this.fs.removeFiles(paths, options);
   }
 
@@ -288,7 +297,7 @@ export class BoundedFs {
 
   rename(oldPath: string, newPath: string): void {
     const name = newName(this, newPath);
-    this.#charge("reroute");
+    this.#charge("change");
     this.fs.rename(oldPath, name);
   }
 
@@ -299,13 +308,13 @@ export class BoundedFs {
 
   symlink(target: string, path: string): void {
     const name = newName(this, path);
-    this.#charge("create");
+    this.#charge("change");
     this.fs.symlink(target, name);
   }
 
   link(existingPath: string, newPath: string): void {
     const name = newName(this, newPath);
-    this.#charge("create");
+    this.#charge("change");
     this.fs.link(existingPath, name);
   }
 
@@ -315,7 +324,7 @@ export class BoundedFs {
   }
 
   rmdir(path: string): void {
-    this.#charge("reroute");
+    this.#charge("change");
     this.fs.rmdir(path);
   }
 }

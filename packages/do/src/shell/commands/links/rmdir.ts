@@ -57,7 +57,7 @@ function run(context: CommandContext): CommandResult {
 
   const output = new HeldOutput(context);
   let status = 0;
-  holdWorkingDirectory(context, parsed.operands);
+  holdWorkingDirectory(context, parsed.operands.slice(1));
   for (const operand of parsed.operands) {
     let current: string | null = operand;
     while (current !== null) {

@@ -39,14 +39,19 @@ export const cp: Command = (context) => {
       (flag) => flag.name === "-r" || flag.name === "-R" || flag.name === "--recursive",
     );
     const operands = parsed.operands;
-    holdWorkingDirectory(context, operands.slice(0, -1));
+    holdWorkingDirectory(context, operands.slice(1, -1));
     const paths = operands.map((operand) => resolve(context, operand));
     const destination = paths.pop();
     if (destination === undefined || paths.length === 0) {
       return fail(context, "usage: cp [-r] SOURCE... DEST", 2);
     }
 
-    const intoDirectory = namesDirectory(context.fs, destination);
+    // For `cp -r from/. to` a look at `to` itself tells whether it is a link, at no extra cost.
+    const itself = recursive && operands.slice(0, -1).some(namesItself);
+    const found = itself ? entryAt(context.fs, destination) : NO_SUCH_FILE;
+    const plain = typeof found !== "string" && found.type === "dir";
+    const intoDirectory = plain || namesDirectory(context.fs, destination);
+    let contentsTo = plain ? destination : null;
     const destinationOperand = operands[paths.length] ?? "";
     if (paths.length > 1 && !intoDirectory) {
       return fail(context, `target '${destinationOperand}' is not a directory`, 2);
@@ -79,8 +84,14 @@ export const cp: Command = (context) => {
         continue;
       }
       // `cp -r from/. to` and `from/..` copy what the directory holds, not the directory.
-      const contents = intoDirectory && stat.type === "dir" && namesItself(operand);
-      const target = intoDirectory && !contents ? join(destination, basename(source)) : destination;
+      const contents = recursive && intoDirectory && stat.type === "dir" && namesItself(operand);
+      if (contents) contentsTo ??= context.fs.realpath(destination);
+      const target =
+        contents && contentsTo !== null
+          ? contentsTo
+          : intoDirectory
+            ? join(destination, basename(source))
+            : destination;
 
       // A copied link or directory may be on the way to a later `..`.
       rerouted ||= stat.type !== "file";
@@ -94,7 +105,8 @@ export const cp: Command = (context) => {
         status = 1;
         continue;
       }
-      if (!contents) copyEntries(context, [{ source, destination: target }]);
+      // Also refuses a copy into itself before anything is copied.
+      copyEntries(context, [{ source, destination: target }]);
       copySubtree(context, source, target);
     }
 
@@ -144,7 +156,7 @@ function copySubtree(context: CommandContext, source: string, target: string): v
 
 export const mv: Command = (context) => {
   const operands = context.argv;
-  holdWorkingDirectory(context, operands.slice(0, -1));
+  holdWorkingDirectory(context, operands.slice(1, -1));
   const paths = operands.map((operand) => resolve(context, operand));
   const destination = paths.pop();
   if (destination === undefined || paths.length === 0) {
@@ -193,7 +205,7 @@ export const rm: Command = (context) => {
     let status = 0;
     let paths: string[] = [];
     let rerouting = false;
-    holdWorkingDirectory(context, parsed.operands);
+    holdWorkingDirectory(context, parsed.operands.slice(1));
     for (const operand of parsed.operands) {
       // Removing a link or a directory may change where a later `..` leads, so that
       // one waits for it; everything else is removed in one call.

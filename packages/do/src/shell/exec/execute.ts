@@ -34,6 +34,8 @@ export { resolve } from "./operand-path.js";
 export interface ExecOptions {
   readonly fs: Filesystem;
   readonly cwd: string;
+  /** Whether a `cd` of the session checked `cwd`. */
+  readonly entered?: boolean;
   readonly commands: ReadonlyMap<string, Command>;
   readonly limits?: Limits;
   readonly stdin?: Uint8Array | string;
@@ -78,7 +80,12 @@ export async function execute(plan: Plan, options: ExecOptions): Promise<ExecRes
   try {
     try {
       runInput = prepareRunInput(options.stdin, options.env, fs);
-      shell = ShellState.initial(normalize(options.cwd), runInput?.env, fs.retained);
+      shell = ShellState.initial(
+        normalize(options.cwd),
+        runInput?.env,
+        fs.retained,
+        options.entered === true,
+      );
       const frame: Frame = {
         shell,
         io: {

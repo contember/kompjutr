@@ -14,17 +14,14 @@ export interface SubstitutionStatus {
 }
 
 export class ShellExpansion implements Expansion {
-  readonly fs: BoundedFs;
-
   constructor(
     private readonly frame: Frame,
     private readonly runtime: Runtime,
     private readonly io: SubstitutionIO,
     readonly status: SubstitutionStatus,
     readonly parameters: Parameters = frame.shell.parameters(),
-  ) {
-    this.fs = runtime.fs;
-  }
+    readonly fs: BoundedFs = runtime.fs.forCommand(frame.shell.assumedCwd),
+  ) {}
 
   get cwd(): string {
     return this.frame.shell.cwd;
@@ -45,6 +42,7 @@ export class ShellExpansion implements Expansion {
       { ...this.io, stderr },
       this.status,
       this.parameters,
+      this.fs,
     );
   }
 
@@ -69,6 +67,7 @@ export class ShellExpansion implements Expansion {
       { ...this.io, exports: values },
       this.status,
       parameters,
+      this.fs,
     );
   }
 }

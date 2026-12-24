@@ -44,11 +44,8 @@ export const find: Command = (context) => {
   const deleter = expressionNodes.some((node) => node.kind === "delete")
     ? new Deleter(context, live)
     : null;
-  const exec = new ExecRunner(
-    context,
-    expressionNodes.flatMap((node) => (node.kind === "exec" ? [node] : [])),
-    () => deleter?.flush(),
-  );
+  const commands = expressionNodes.flatMap((node) => (node.kind === "exec" ? [node] : []));
+  const exec = new ExecRunner(context, commands, () => deleter?.flush());
   const evaluation: Evaluation = { now: context.now(), newer, exec };
   const needsEmptiness = expressionNodes.some(
     (node) => node.kind === "empty" || node.kind === "delete",
@@ -60,7 +57,13 @@ export const find: Command = (context) => {
     missing = true;
   };
   const stream = (async function* (): AsyncGenerator<Uint8Array, void, undefined> {
-    if (deleter !== null) holdWorkingDirectory(context, command.startingPoints);
+    if (live) {
+      // What it runs may remove the way to the names found, and to its own arguments.
+      const words = commands.flatMap((node) => node.argv);
+      holdWorkingDirectory(context, [...command.startingPoints, ...words]);
+    } else if (deleter !== null) {
+      holdWorkingDirectory(context, command.startingPoints.slice(1));
+    }
     for (const operand of command.startingPoints) {
       // What was deleted before may be on the way to this one.
       if (mayBeRerouted(operand)) deleter?.flush();
