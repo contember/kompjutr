@@ -228,11 +228,18 @@ the way there. Paths without a `..` cost nothing more. `git` costs one lookup.
 
 `rm`, `mv`, `cp`, and `mkdir` resolve a later operand when its turn comes, so
 `rm link link/../f` fails for the second one and `mkdir a a/../b` makes both.
-An operand that is refused is reported and the rest are still done, with status 1.
+An operand that is missing, or whose `..` is refused, is reported and the rest
+are still done, with status 1. An error from the write itself still stops the
+command: `mkdir -p file new` makes neither.
 
 A glob with a `*` before a `..` makes a few lookups for each directory it goes
 through, all counted against `maxOperations`. A glob that ends in a slash matches
 directories only.
+
+A path may follow 40 links, as in the kernel, but the count starts again after its
+last `..`. A path with more than 40 in total is therefore taken where a host says
+`Too many levels of symbolic links`. It leads to the file it names, and a loop is
+still refused.
 
 The working directory is remembered by its logical path. Once the link it was
 entered through is removed or replaced, a relative operand is refused or leads

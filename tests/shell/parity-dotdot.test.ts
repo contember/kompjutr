@@ -184,11 +184,10 @@ describe.skipIf(!REAL_BASH)("an operand is resolved when its turn comes", () => 
     await does(source);
   });
 
-  // The kernel follows 40 links in one path, on both sides of a `..` together.
+  // The kernel follows 40 links in one path. The shell counts anew after a `..`, so only one side
+  // with more than 40 is compared (docs/reference/shell.md).
   it.each([
     `ln -s . d/here; rm sub/../${"here/".repeat(39)}f`,
-    `ln -s . d/here; rm sub/../${"here/".repeat(40)}f`,
-    `ln -s . d/here; echo new > sub/../${"here/".repeat(40)}f`,
     `ln -s . d/here; rm d/../d/${"here/".repeat(41)}f`,
   ])("%s", async (source) => {
     await does(source);
@@ -244,9 +243,20 @@ describe.skipIf(!REAL_BASH)("an operand below a linked working directory", () =>
     "ln -sfnT e ../ld",
     "ln -sfnr ../e ../ld",
     "ln -sf ../g ../f .",
+    "ln -fn ../g ../ld",
+    "ln -fT ../g ../ld",
+    "ln -fnT ../g ../ld",
   ])("cd ld; %s", async (source) => {
-    await does(`(cd ld; ${source}); readlink ld; readlink d/f d/g`);
+    await does(`(cd ld; ${source}); readlink ld d/f d/g; [ -f ld ] && cat ld`);
   });
+
+  // `sub` does not stand beside its target, so a `..` read as text names the other `f`.
+  it.each(["ln -fn ../f ../../sub", "ln -sfnr ../f ../../sub", "ln -sfnrT ../f ../../sub"])(
+    "cd sub; %s",
+    async (source) => {
+      await does(`(cd sub; ${source}); readlink sub; cat sub`);
+    },
+  );
 });
 
 describe.skipIf(!REAL_BASH)("cd is logical and falls back to the physical directory", () => {

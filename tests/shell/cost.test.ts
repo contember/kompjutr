@@ -95,6 +95,19 @@ describe("a `..` in a path", () => {
     );
   });
 });
+describe("a glob that ends in a slash", () => {
+  it("reads types from the listing, not one by one", async () => {
+    const fs = createFilesystem(new TestDatabase());
+    const names = Array.from({ length: 1_500 }, (_, at) => String(at).padStart(4, "0"));
+    fs.makeDirectories(names.map((name) => `/repo/dir${name}`));
+    fs.writeFiles(names.map((name) => ({ path: `/repo/file${name}`, bytes: ENCODER.encode("") })));
+    fs.symlink("dir0000", "/repo/link");
+    const run = await createShell({ fs, cwd: "/repo" }).run("echo */ | wc -w");
+    expect(run.stdout.trim()).toBe("1501");
+    // Two to find the directory, a page per 1,000 entries, one for the link.
+    expect(run.operations).toBeLessThanOrEqual(8);
+  });
+});
 describe("a search does not scale with the tree", () => {
   it("stays within the statement target on a 10x bigger tree", async () => {
     const small = tree(200);

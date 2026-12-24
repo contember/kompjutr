@@ -129,15 +129,12 @@ function linkInto(
   let succeeded = true;
   // Resolved once: the working directory may have been entered through the link that goes.
   const path = resolve(context, directory);
+  // uutils replaces a symlinked target directory itself rather than linking inside it.
+  const replaced = settings.noDereference && settings.force;
   for (const source of sources) {
-    let linked: boolean;
-    if (settings.noDereference && settings.force) {
-      // uutils replaces a symlinked target directory itself rather than linking inside it.
-      if (context.fs.stat(path)?.type === "symlink") context.fs.removeFiles([path]);
-      linked = linkOne(context, output, settings, source, directory, path);
-    } else {
-      linked = linkOne(context, output, settings, source, joinName(directory, source));
-    }
+    const linked = replaced
+      ? linkOne(context, output, settings, source, directory, path)
+      : linkOne(context, output, settings, source, joinName(directory, source));
     if (!linked) succeeded = false;
   }
   return succeeded;
@@ -165,6 +162,8 @@ function linkOne(
     return report("No such file or directory");
   }
 
+  // Before anything is removed: the way to the source may lead through it.
+  const sourcePath = settings.symbolic ? null : resolve(context, source);
   try {
     const existing = context.fs.stat(path);
     if (existing !== null && settings.force) {
@@ -176,10 +175,9 @@ function linkOne(
       if (existing.type !== "dir") context.fs.removeFiles([path]);
     }
 
-    if (settings.symbolic) {
+    if (sourcePath === null) {
       context.fs.symlink(target, path);
     } else {
-      const sourcePath = resolve(context, source);
       if (context.fs.stat(sourcePath)?.type === "symlink") {
         throw new UsageError("hard links to symbolic links are not supported");
       }

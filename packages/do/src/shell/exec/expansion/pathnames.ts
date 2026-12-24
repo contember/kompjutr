@@ -2,6 +2,7 @@
 
 import { basename, comparePaths, join, normalize } from "../../../fs/path.js";
 import type { ListCursor } from "../../../fs/types.js";
+import { isFilesystemError } from "../errno.js";
 import {
   compileGlob,
   escapeGlob,
@@ -34,12 +35,15 @@ export function* expandGlob(pattern: string, base: PathBase): Generator<string> 
     yield* matchPattern(pattern, base);
     return;
   }
-  yield* collected(directoriesOf(matchPattern(named, base), base), base);
+  yield* collected(directoriesOf(named, base), base);
 }
 
-function* directoriesOf(matches: Iterable<string>, base: PathBase): Generator<string> {
-  for (const match of matches) {
-    if (realDirectory(match, base) !== null) yield `${match}/`;
+/** The directories `pattern` matches, each spelled with a slash at the end. */
+function* directoriesOf(pattern: string, base: PathBase): Generator<string> {
+  const { entered, components } = stepsOf(pattern);
+  const checked = hasGlobMetacharacter(components[components.length - 1] ?? "");
+  for (const path of enter(entered, components, base)) {
+    if (checked || isDirectory(path, base)) yield `${path}/`;
   }
 }
 
@@ -70,19 +74,28 @@ function* matchPattern(pattern: string, base: PathBase): Generator<string> {
     return;
   }
   const rest = pattern.slice(end);
-  const steps = pattern.slice(0, end).split(/(?<=\/)(?=[^/])/);
-  const first = steps.findIndex(hasGlobMetacharacter);
-  if (first === -1) {
-    yield* matchBelow(unescapeGlob(steps.join("")), rest, base);
+  const { entered, components } = stepsOf(pattern.slice(0, end));
+  if (components.length === 0) {
+    yield* matchBelow(entered, rest, base);
     return;
   }
-  const entered = unescapeGlob(steps.slice(0, first).join(""));
-  const components = steps.slice(first).map((step) => step.replace(/\/+$/, ""));
   // Bash joins what follows the first matched name with single slashes.
   yield* collected(
     leaveAll(enter(entered, components, base), rest.replace(/^\/+/, "/"), base),
     base,
   );
+}
+
+/** The text before the first component to match, slashes as typed, and the components from there. */
+function stepsOf(pattern: string): { entered: string; components: string[] } {
+  const steps = pattern.split(/(?<=\/)(?=[^/])/);
+  const first = steps.findIndex(hasGlobMetacharacter);
+  const literal = first === -1 ? steps : steps.slice(0, first);
+  const matched = first === -1 ? [] : steps.slice(first);
+  return {
+    entered: unescapeGlob(literal.join("")),
+    components: matched.map((step) => step.replace(/\/+$/, "")),
+  };
 }
 
 /** Matches of `rest` in each of the directories `parents` name. */
@@ -105,31 +118,38 @@ function* enter(entered: string, components: readonly string[], base: PathBase):
   const literal = components.slice(0, at).map((name) => `${unescapeGlob(name)}/`);
   const directory = `${entered}${literal.join("")}`;
   const matcher = compileGlob(pattern);
-  for (const name of passable(directory, base)) {
-    if (matcher.test(name)) yield* enter(`${directory}${name}/`, components.slice(at + 1), base);
+  const rest = components.slice(at + 1);
+  for (const name of subdirectories(directory, base)) {
+    if (!matcher.test(name)) continue;
+    if (rest.length === 0) yield `${directory}${name}`;
+    else yield* enter(`${directory}${name}/`, rest, base);
   }
 }
 
-/** The names in `directory` a path may go on through: anything but a regular file. */
-function* passable(directory: string, base: PathBase): Generator<string> {
-  const real = realDirectory(directory, base);
-  if (real === null) return;
+/** The names in `directory` that are directories or links to one. */
+function* subdirectories(directory: string, base: PathBase): Generator<string> {
+  const real = realpathOrNull(base.fs, unresolved(base.cwd, directory));
+  if (real === null || !isDirectory(real, base)) return;
   let after: ListCursor | undefined;
   for (;;) {
     const limit = PATH_PAGE_MAX;
     const page = base.fs.listEntries(real, after === undefined ? { limit } : { after, limit });
     for (const { entry } of page.items) {
-      if (entry !== null && entry.type !== "file") yield basename(entry.path);
+      if (entry === null || entry.type === "file") continue;
+      if (entry.type === "dir" || isDirectory(entry.path, base)) yield basename(entry.path);
     }
     if (page.next === null) return;
     after = page.next;
   }
 }
 
-/** Where `path` leads, or null when that is no directory. */
-function realDirectory(path: string, { fs, cwd }: PathBase): string | null {
-  const real = realpathOrNull(fs, unresolved(cwd, path));
-  return real !== null && fs.stat(real)?.type === "dir" ? real : null;
+function isDirectory(path: string, { fs, cwd }: PathBase): boolean {
+  try {
+    return fs.statTarget(unresolved(cwd, path))?.type === "dir";
+  } catch (error) {
+    if (isFilesystemError(error)) return false;
+    throw error;
+  }
 }
 
 /** Matches of `rest` in the directory `parent` names; `parent` ends with a `..`. */
