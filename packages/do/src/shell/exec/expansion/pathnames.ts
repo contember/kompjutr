@@ -1,6 +1,7 @@
 // Pathname expansion: the paths an unquoted pattern matches.
 
-import { comparePaths, join, normalize } from "../../../fs/path.js";
+import { basename, comparePaths, join, normalize } from "../../../fs/path.js";
+import type { ListCursor } from "../../../fs/types.js";
 import {
   compileGlob,
   escapeGlob,
@@ -9,7 +10,16 @@ import {
   sqlGlobFor,
   unescapeGlob,
 } from "../glob.js";
-import { hasParentStep, type PathBase, parentStepEnd, resolve } from "../operand-path.js";
+import {
+  hasParentStep,
+  type PathBase,
+  parentStepEnd,
+  realpathOrNull,
+  resolve,
+  unresolved,
+} from "../operand-path.js";
+import { utf8Bytes } from "../utf8.js";
+import { ARGUMENT_COUNT_MAX, argumentLimit } from "./failure.js";
 
 const PATH_PAGE_MAX = 1_000;
 
@@ -25,20 +35,66 @@ export function* expandGlob(pattern: string, base: PathBase): Generator<string> 
     yield* matchGlob(pattern, base);
     return;
   }
-  const parent = pattern.slice(0, end);
   const rest = pattern.slice(end);
-  if (!hasGlobMetacharacter(parent)) {
-    yield* matchBelow(unescapeGlob(parent), rest, base);
+  const steps = pattern.slice(0, end).split(/(?<=\/)(?=[^/])/);
+  const first = steps.findIndex(hasGlobMetacharacter);
+  if (first === -1) {
+    yield* matchBelow(unescapeGlob(steps.join("")), rest, base);
     return;
   }
-  // Every directory the pattern before the `..` matches is entered and left again.
-  // Bash joins such a match to the rest with one slash.
+  // Bash joins what follows the first matched name with single slashes.
   const joined = rest.replace(/^\/+/, "/");
+  const components = steps.slice(first).map((step) => step.replace(/\/+$/, ""));
   const found: string[] = [];
-  for (const match of expandGlob(parent.slice(0, -"/..".length), base)) {
-    for (const path of matchBelow(`${match}/..`, joined, base)) found.push(path);
+  const releases: Array<() => void> = [];
+  try {
+    for (const parent of enter(unescapeGlob(steps.slice(0, first).join("")), components, base)) {
+      for (const path of matchBelow(parent, joined, base)) {
+        if (found.length >= ARGUMENT_COUNT_MAX) throw argumentLimit();
+        releases.push(base.fs.retained.retain(utf8Bytes(path), "pathname expansion"));
+        found.push(path);
+      }
+    }
+    yield* found.sort(comparePaths);
+  } finally {
+    for (const release of releases) release();
   }
-  yield* found.sort(comparePaths);
+}
+
+/**
+ * The paths that `components` spell below `entered`, each component a directory
+ * to pass through. A name is matched in the directory the ones before it lead
+ * to, so a link among them is followed.
+ */
+function* enter(entered: string, components: readonly string[], base: PathBase): Generator<string> {
+  const at = components.findIndex(hasGlobMetacharacter);
+  const pattern = components[at];
+  if (pattern === undefined) {
+    yield `${entered}${components.map(unescapeGlob).join("/")}`;
+    return;
+  }
+  const literal = components.slice(0, at).map((name) => `${unescapeGlob(name)}/`);
+  const directory = `${entered}${literal.join("")}`;
+  const matcher = compileGlob(pattern);
+  for (const name of passable(directory, base)) {
+    if (matcher.test(name)) yield* enter(`${directory}${name}/`, components.slice(at + 1), base);
+  }
+}
+
+/** The names in `directory` a path may go on through: anything but a regular file. */
+function* passable(directory: string, { fs, cwd }: PathBase): Generator<string> {
+  const real = realpathOrNull(fs, unresolved(cwd, directory));
+  if (real === null || fs.stat(real)?.type !== "dir") return;
+  let after: ListCursor | undefined;
+  for (;;) {
+    const limit = PATH_PAGE_MAX;
+    const page = fs.listEntries(real, after === undefined ? { limit } : { after, limit });
+    for (const { entry } of page.items) {
+      if (entry !== null && entry.type !== "file") yield basename(entry.path);
+    }
+    if (page.next === null) return;
+    after = page.next;
+  }
 }
 
 /** Matches of `rest` in the directory `parent` names; `parent` ends with a `..`. */

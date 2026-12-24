@@ -217,12 +217,17 @@ that leaves a view leads nowhere, with or without a `..` after it.
 `cd` and the working directory stay logical, as in Bash: `cd link/..` returns to
 the link's own directory, while `cat ../f` below a linked directory reads beside
 its target. When the logical directory does not exist, `cd` tries the physical
-one. A command with a `..` in an operand costs one more lookup for each distinct
-directory the `..` leads to, not for each operand; other paths cost nothing more.
+one. `git` starts in the physical directory, as a process does, so the paths it
+prints and takes are relative to that one.
 
-A command resolves its operands before it changes anything. `rm` and `mv` resolve
-again after they take a link or a directory, so `rm link link/../f` fails for the
-second operand as it does on a host.
+A `..` costs a lookup for each distinct directory it leads to, not for each
+operand; a second one when that directory is spelled through a link. The answer
+holds for one command: its redirections and globs are resolved before it starts
+and ask separately, and so does every operand after a call that may have moved
+the way there. Paths without a `..` cost nothing more. `git` costs one lookup.
+
+`rm`, `mv`, `cp`, and `mkdir` resolve a later operand when its turn comes, so
+`rm link link/../f` fails for the second one and `mkdir a a/../b` makes both.
 
 ### Functions
 

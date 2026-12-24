@@ -96,8 +96,8 @@ export function absentAsNull(read: () => Stat | null): Stat | null {
 
 /**
  * The directories `..` led to, so `rm ../*` asks once and not once per operand.
- * Any change to the tree may move them: `BoundedFs` forgets them before each
- * one, and the executor before each command, since `git` writes on its own.
+ * `BoundedFs` forgets them before a call that may take away a link or a
+ * directory, and the executor before each command, since `git` writes on its own.
  */
 export class ParentDirectories {
   readonly #found = new Map<string, Parent>();
@@ -121,7 +121,8 @@ export class ParentDirectories {
   }
 }
 
-function realpathOrNull(fs: BoundedFs, path: string): string | null {
+/** The kernel's answer for `path`, or null when it refuses it. */
+export function realpathOrNull(fs: BoundedFs, path: string): string | null {
   try {
     return fs.realpath(path);
   } catch (error) {

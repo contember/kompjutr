@@ -89,9 +89,9 @@ function removeOne(
     if (path === "/") return "Device or resource busy";
     const last = finalComponent(operand);
     if (last === "." || last === "..") {
-      if (context.fs.statTarget(path) === null) {
-        return "No such file or directory";
-      }
+      const target = context.fs.statTarget(path);
+      if (target === null) return "No such file or directory";
+      if (target.type !== "dir") return "Not a directory";
       return last === "." ? "Invalid argument" : "Directory not empty";
     }
     if (operand.endsWith("/") && context.fs.stat(path)?.type === "symlink") {

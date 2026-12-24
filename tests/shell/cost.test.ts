@@ -83,6 +83,13 @@ describe("a `..` in a path", () => {
     expect(await statements(`cat ${spelled("../docs")}`)).toBe(
       (await statements(`cat ${spelled("/repo/docs")}`)) + 1,
     );
+    // A redirection is resolved before the command, which then asks for itself.
+    expect(await statements("cat ../docs/page00001.md > ../docs/new")).toBe(
+      (await statements("cat /repo/docs/page00001.md > /repo/docs/new")) + 2,
+    );
+    expect(await statements("touch ../docs/a ../docs/b; mkdir ../docs/c")).toBe(
+      (await statements("touch /repo/docs/a /repo/docs/b; mkdir /repo/docs/c")) + 2,
+    );
     expect(await statements("cd ..; cat docs/page00001.md")).toBe(
       await statements("cd /repo; cat docs/page00001.md"),
     );

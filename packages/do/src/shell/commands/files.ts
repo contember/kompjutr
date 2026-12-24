@@ -49,8 +49,10 @@ export const cp: Command = (context) => {
     // As GNU cp: a source that cannot be copied is reported and skipped, the
     // rest are copied, and the exit status is 1.
     let status = 0;
-    for (const [index, source] of paths.entries()) {
+    let rerouted = false;
+    for (const [index, path] of paths.entries()) {
       const operand = operands[index] ?? "";
+      const source = rerouted ? resolve(context, operand) : path;
       const stat = context.fs.stat(source);
       if (stat === null) {
         context.warn(`cannot stat '${operand}': No such file or directory`);
@@ -70,6 +72,8 @@ export const cp: Command = (context) => {
             ? join(destination, basename(source))
             : destination;
 
+      // A copied link or directory may be on the way to a later `..`.
+      rerouted ||= stat.type !== "file";
       if (stat.type !== "dir") {
         copyEntries(context, [{ source, destination: target }]);
         continue;
@@ -102,18 +106,23 @@ function copyEntries(context: CommandContext, entries: readonly CopyEntry[]): vo
 
 function copySubtree(context: CommandContext, source: string, target: string): void {
   let after: string | undefined;
+  let root: string | undefined;
   for (;;) {
     const page = context.fs.scan(
       source,
       after === undefined ? { limit: 1_000 } : { after, limit: 1_000 },
     );
-    if (page.length === 0) return;
+    const first = page[0];
+    if (first === undefined) return;
+    // The scan names entries by their real path, which differs below a linked directory.
+    root ??= first.path.startsWith(`${source}/`) ? source : context.fs.realpath(source);
+    const skipped = root === "/" ? 0 : root.length;
 
     copyEntries(
       context,
       page.map((entry) => ({
         source: entry.path,
-        destination: `${target}${entry.path.slice(source.length)}`,
+        destination: `${target}${entry.path.slice(skipped)}`,
       })),
     );
 
@@ -134,23 +143,24 @@ export const mv: Command = (context) => {
   if (paths.length > 1 && !intoDirectory) {
     return fail(context, `target '${operands[paths.length] ?? ""}' is not a directory`, 2);
   }
-  // A link or directory that moved may have been on the way to a later `..`.
-  let rerouted = false;
+  let status = 0;
   for (const [index, path] of paths.entries()) {
     const operand = operands[index] ?? "";
-    const source = rerouted ? resolve(context, operand) : path;
+    // What moved before, or the link it replaced, may be on the way to a later `..`.
+    const source = index === 0 ? path : resolve(context, operand);
     const stat = context.fs.stat(source);
     if (stat === null) {
       return fail(context, `cannot stat '${operand}': No such file or directory`);
     }
     if (namesItself(operand)) {
       const shown = `'${operand}' to '${operands[paths.length] ?? ""}'`;
-      return fail(context, `cannot move ${shown}: Device or resource busy`);
+      context.warn(`cannot move ${shown}: Device or resource busy`);
+      status = 1;
+      continue;
     }
-    rerouted ||= stat.type !== "file";
     context.fs.rename(source, intoDirectory ? join(destination, basename(source)) : destination);
   }
-  return result(nothing());
+  return result(nothing(), status);
 };
 
 export const rm: Command = (context) => {
@@ -215,18 +225,23 @@ export const mkdir: Command = (context) => {
     const parents = parsed.flags.some((flag) => flag.name === "-p" || flag.name === "--parents");
     if (parsed.operands.length === 0) return fail(context, "missing operand", 2);
 
-    const paths = parsed.operands.map((operand) => {
-      const path = resolve(context, operand);
-      if (!parents || !hasParentStep(path)) return path;
-      makeSteps(context, operand);
-      return resolve(context, operand);
-    });
-    if (!parents) {
-      for (const path of paths) {
-        if (context.fs.stat(path) !== null) {
-          return fail(context, `cannot create directory '${path}': File exists`);
-        }
+    let paths: string[] = [];
+    for (const operand of parsed.operands) {
+      let path = resolve(context, operand);
+      // An earlier operand may be the directory this one's `..` leaves.
+      if (paths.length > 0 && hasParentStep(path)) {
+        context.fs.makeDirectories(paths);
+        paths = [];
+        path = resolve(context, operand);
       }
+      if (parents && hasParentStep(path)) {
+        makeSteps(context, operand);
+        path = resolve(context, operand);
+      }
+      if (!parents && context.fs.stat(path) !== null) {
+        return fail(context, `cannot create directory '${path}': File exists`);
+      }
+      paths.push(path);
     }
     context.fs.makeDirectories(paths);
     return result(nothing());

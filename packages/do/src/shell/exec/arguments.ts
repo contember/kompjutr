@@ -7,6 +7,7 @@ import { expandTildes } from "../plan/tilde.js";
 import type { Argument, FlatPart } from "../plan/types.js";
 import { flatParts, generateWords, hasBraces } from "./braces.js";
 import { ShellLimitError } from "./context.js";
+import { ARGUMENT_COUNT_MAX, argumentLimit } from "./expansion/failure.js";
 import { fieldHasGlob, fieldPattern, fieldText, splitFields } from "./expansion/fields.js";
 import { expandGlob } from "./expansion/pathnames.js";
 import {
@@ -20,12 +21,12 @@ import {
 } from "./expansion/segments.js";
 import { utf8Bytes } from "./utf8.js";
 
-export const ARGUMENT_COUNT_MAX = 10_000;
 // A run that never ends would hold the Durable Object until the isolate's CPU
 // limit kills it (ADR-0027). Loop passes and function calls share one count,
 // sized by the same ceiling as argv.
 export const ITERATION_MAX = ARGUMENT_COUNT_MAX;
 
+export { ARGUMENT_COUNT_MAX } from "./expansion/failure.js";
 export type { Captured, Expansion, Parameters } from "./expansion/segments.js";
 export { ExpansionFailure } from "./expansion/segments.js";
 
@@ -141,13 +142,6 @@ async function expandSegments(argument: Argument, expansion: Expansion): Promise
   } finally {
     for (const release of held) release();
   }
-}
-
-function argumentLimit(): ShellLimitError {
-  return new ShellLimitError(
-    "arguments",
-    `E2BIG: expanded argv exceeds ${ARGUMENT_COUNT_MAX} entries`,
-  );
 }
 
 /**

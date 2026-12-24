@@ -147,6 +147,35 @@ describe.skipIf(!REAL_BASH)("`..` after a link to a directory is the target's pa
   });
 });
 
+// Each of these commands moves the way to one of its own later operands.
+describe.skipIf(!REAL_BASH)("an operand is resolved when its turn comes", () => {
+  const OUT = "mkdir a out; echo outer > out/f; cp g a/sub; ln -s ../d/s out/sub";
+  it.each([
+    `${OUT}; mv a/sub out/sub/../f out; ls a out; cat out/f`,
+    "mkdir a a/../b; ls -d a b",
+    "mkdir e/n e/n/../m",
+    "mkdir n n/s n/s/../t; ls n",
+    "cp -r d e/d/../../g e; ls e e/d",
+    "ln -s d/s new > new/../f",
+    "ln -s d/s new 2> new/../f",
+    "mkdir -p new/s > new/s/../f",
+    "mv sub/.. d/f e",
+    "mv g d/. d/f e",
+  ])("%s", async (source) => {
+    await does(source);
+  });
+
+  it.each([
+    "cp -r ld/s/../s/. e",
+    "cp -r ld/s/../s e; ls e/s",
+    "cp -r sub/../s e; ls e/s",
+    "mkdir -p d/s/deep/er; cp -r ld/s/../s/deep e; ls e/deep",
+    "mkdir -p d/s/deep/er; cp -r ld/s/. e; ls e/deep",
+  ])("copies a tree reached through a link: %s", async (source) => {
+    await does(source);
+  });
+});
+
 describe.skipIf(!REAL_BASH)("an operand below a linked working directory", () => {
   it.each([
     "cd sub && cat ../f",
@@ -284,7 +313,7 @@ describe.skipIf(!REAL_BASH)("a directory named by its own `.` or `..` stays wher
     await does(source);
   });
 
-  it.each(["rm -r sub/..", "rm -rf d/. d/s/../", "mv sub/.. new", "mv d/. new"])(
+  it.each(["rm -r sub/..", "rm -rf d/. d/s/../", "mv sub/.. new", "mv d/. new", "rmdir f/. e/."])(
     "says so as the host does: %s",
     async (source) => {
       await agrees(source);
@@ -307,6 +336,25 @@ describe.skipIf(!REAL_BASH)("a glob keeps `..` where it stands", () => {
     "cat */../only",
   ])("%s", async (source) => {
     await agrees(source);
+  });
+
+  // A component before the `..` is matched in the directory a link leads to.
+  it.each([
+    "echo ld/*/../f ld/*/../../f",
+    "echo ld/s*/..//* ld//s*/../f",
+    "echo */s/../f */*/../f */*/../../g",
+    "echo l*/s/../on* s*/../s/x",
+    "echo e/r*/../f e/*/../s/*",
+    "echo */../*/../f",
+    "echo */./../g ./*/../g",
+    "mkdir .hid; echo */../g .h*/../g [.]hid/../g",
+    "echo x*/../f f*/../g",
+  ])("%s", async (source) => {
+    await agrees(source);
+  });
+
+  it("rm below a link", async () => {
+    await does("rm ld/*/../../f");
   });
 
   it("rm */../f", async () => {

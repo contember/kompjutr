@@ -1,9 +1,9 @@
 // `sleep` waits for real. One shell run is one Durable Object request, so the
-// run's sleeps share one capped allowance (`exec/waits.ts`, ADR-0027).
+// run's sleeps share one capped allowance (`exec/limits.ts`, ADR-0027).
 
 import { empty, encode } from "../../exec/bytes.js";
 import { type Command, result } from "../../exec/context.js";
-import { MAX_SLEEP_SECONDS } from "../../exec/waits.js";
+import { MAX_SLEEP_SECONDS } from "../../exec/limits.js";
 import { type CommandSpec, parseCommandLine, parseFailure } from "./clap.js";
 
 const FAILED = 1;

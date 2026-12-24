@@ -8,6 +8,7 @@ import { createMountedFilesystem } from "../../packages/do/src/fs/mounted/view.j
 import type { Filesystem } from "../../packages/do/src/fs/types.js";
 import { createGitCommand } from "../../packages/do/src/git-shell.js";
 import { Workspace } from "../../packages/do/src/runtime/workspace.js";
+import { DEFAULT_LIMITS } from "../../packages/do/src/shell/exec/limits.js";
 import { createShell, type Shell } from "../../packages/do/src/shell/index.js";
 import { createGit } from "../../packages/git/src/client.js";
 import { TestDatabase } from "../helpers/db.js";
@@ -153,8 +154,36 @@ describe("a mounted view", () => {
   });
 });
 
+describe("a glob before a `..`", () => {
+  const crowded = (): Filesystem => {
+    const fs = createFilesystem(new TestDatabase());
+    fs.makeDirectories(
+      Array.from({ length: 200 }, (_, at) => `/repo/dir${String(at).padStart(3, "0")}`),
+    );
+    return fs;
+  };
+
+  it("stops at the argument limit while it collects", async () => {
+    const run = await createShell({ fs: crowded(), cwd: "/repo" }).run("echo */../*");
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr).toContain("E2BIG: expanded argv exceeds 10000 entries");
+  });
+
+  it("holds what it collects against the retained budget", async () => {
+    const shell = createShell({
+      fs: crowded(),
+      cwd: "/repo",
+      limits: { ...DEFAULT_LIMITS, maxRetainedBytes: 20_000 },
+    });
+    const run = await shell.run("echo */../*");
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr).toContain("pathname expansion exceeds the 20000-byte retained-memory limit");
+    expect(run.peakRetainedBytes).toBeLessThanOrEqual(20_000);
+  });
+});
+
 describe("git below a linked working directory", () => {
-  it("is started in the physical one, as a process is", async () => {
+  const repository = (): { readonly fs: Filesystem; readonly shell: Shell } => {
     const workspace = new Workspace({
       storage: new SqliteTestStorage(),
       git: createGit(),
@@ -168,9 +197,34 @@ describe("git below a linked working directory", () => {
       { path: "/repo/sub", target: "d/s" },
     ]);
     const commands = new Map([["git", createGitCommand(workspace.git)]]);
-    const shell = createShell({ fs, cwd: "/repo", commands });
+    return { fs, shell: createShell({ fs, cwd: "/repo", commands }) };
+  };
+
+  it("is started in the physical one, as a process is", async () => {
+    const { shell } = repository();
     const run = await shell.run("git init > log; cd sub; git add ../f; cd /repo; git ls-files");
     expect(run.stderr).toBe("");
     expect(run.stdout).toBe("d/f\n");
+  });
+
+  it("prints paths that lead back to the same files", async () => {
+    const { shell } = repository();
+    const run = await shell.run(
+      [
+        "git init > /log; git add .; git commit -m first >> /log",
+        "echo one more > f; echo two more > d/f; cd sub",
+        "git status --short",
+        "git status --short | tail -n 1 | cut -c4- | xargs git restore --",
+        "cat ../../f ../f",
+      ].join("\n"),
+    );
+    expect(run.stderr).toBe("");
+    expect(run.stdout).toBe(" M ../f\n M ../../f\none\ntwo more\n");
+  });
+
+  it("still starts when the working directory is gone", async () => {
+    const { shell } = repository();
+    await shell.run("git init > /log; mkdir gone; cd gone; rm -r ../gone");
+    expect((await shell.run("git rev-parse --show-toplevel")).stdout).toBe("/repo\n");
   });
 });

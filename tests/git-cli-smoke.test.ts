@@ -45,7 +45,8 @@ describe("Git CLI smoke", () => {
       stdout: "1\n",
       stderr: "",
       exitCode: 0,
-      operations: 0,
+      // The one lookup of the physical directory Git starts in.
+      operations: 1,
     });
   });
 });
