@@ -6,6 +6,7 @@ import type { ByteStream } from "../../exec/bytes.js";
 import { empty } from "../../exec/bytes.js";
 import { type Command, type CommandContext, result } from "../../exec/context.js";
 import { resolve } from "../../exec/execute.js";
+import { IS_A_DIRECTORY, openForRead } from "../operand.js";
 import { streamFile } from "../read.js";
 import { bytesToText, fromUnicode, toUnicode } from "./bytes.js";
 import { AwkFatalError, AwkRuntimeError, AwkSyntaxError, isStackOverflow } from "./errors.js";
@@ -90,13 +91,8 @@ function parseCommandLine(context: CommandContext): Invocation {
 }
 
 function readProgramFile(context: CommandContext, name: string): string {
-  const path = resolve(context.cwd, name);
-  const stat = context.fs.stat(path);
-  if (stat === null || stat.type !== "file") {
-    const reason = stat === null ? "No such file or directory" : "Is a directory";
-    throw new AwkFatalError(`cannot open "${name}" (${reason})`);
-  }
-  const release = context.fs.retained.retain(stat.size, "awk program file");
+  const { path, size } = openInput(context, name, name);
+  const release = context.fs.retained.retain(size, "awk program file");
   try {
     return bytesToText(context.fs.readFile(path));
   } finally {
@@ -105,11 +101,20 @@ function readProgramFile(context: CommandContext, name: string): string {
 }
 
 function openOperand(context: CommandContext, name: string): ByteStream {
-  const path = resolve(context.cwd, toUnicode(name));
-  const stat = context.fs.stat(path);
-  if (stat === null) throw new AwkFatalError(`cannot open "${name}" (No such file or directory)`);
-  if (stat.type !== "file") throw new AwkFatalError(`cannot open "${name}" (Is a directory)`);
-  return streamFile(context, path, stat.size, "awk input");
+  const { path, size } = openInput(context, toUnicode(name), name);
+  return streamFile(context, path, size, "awk input");
+}
+
+function openInput(
+  context: CommandContext,
+  name: string,
+  shown: string,
+): { readonly path: string; readonly size: number } {
+  const path = resolve(context.cwd, name);
+  const opened = openForRead(context.fs, path);
+  if (opened.kind === "file") return { path, size: opened.size };
+  const reason = opened.kind === "directory" ? IS_A_DIRECTORY : opened.reason;
+  throw new AwkFatalError(`cannot open "${shown}" (${reason})`);
 }
 
 export function awkCommand(name: string): Command {

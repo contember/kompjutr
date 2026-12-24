@@ -4,9 +4,15 @@
 // once, so a failed script leaves the file unchanged.
 
 import { type ByteStream, concat, decode, empty, encode, NEWLINE } from "../../exec/bytes.js";
-import { type Command, type RetainedBudget, result } from "../../exec/context.js";
+import {
+  type Command,
+  type CommandContext,
+  type RetainedBudget,
+  result,
+} from "../../exec/context.js";
 import { resolve } from "../../exec/execute.js";
 import { parseFlags, UsageError } from "../flags.js";
+import { IS_A_DIRECTORY, openForRead } from "../operand.js";
 import { streamFile } from "../read.js";
 import { type Address, parseScripts, type SedCommand, SedScriptError } from "./script.js";
 
@@ -46,11 +52,10 @@ export const sed: Command = async (context) => {
   const readable = (operand: string): ByteStream | null => {
     if (operand === "-" && !inPlace) return context.stdin ?? empty();
     const path = resolve(context.cwd, operand);
-    const stat = context.fs.stat(path);
-    if (stat?.type === "file") return streamFile(context, path, stat.size, "sed input");
-    context.warn(
-      `can't read ${operand}: ${stat === null ? "No such file or directory" : "Is a directory"}`,
-    );
+    const opened = openForRead(context.fs, path);
+    if (opened.kind === "file") return streamFile(context, path, opened.size, "sed input");
+    const reason = opened.kind === "directory" ? IS_A_DIRECTORY : opened.reason;
+    context.warn(`can't read ${operand}: ${reason}`);
     status = 2;
     return null;
   };
@@ -58,7 +63,12 @@ export const sed: Command = async (context) => {
   if (inPlace) {
     if (operands.length === 0) throw new UsageError("no input files");
     for (const operand of operands) {
-      const source = readable(operand);
+      const path = resolve(context.cwd, operand);
+      const entry = context.fs.stat(path);
+      const source =
+        entry?.type === "file"
+          ? streamFile(context, path, entry.size, "sed input")
+          : readable(operand);
       if (source === null) continue;
       const run = new Run(commands, quiet, context.fs.retained);
       const held: Uint8Array[] = [];
@@ -68,7 +78,8 @@ export const sed: Command = async (context) => {
           releases.push(context.fs.retained.retain(chunk.length, "sed -i output"));
           held.push(chunk);
         }
-        context.fs.writeFileStream(resolve(context.cwd, operand), held);
+        if (entry?.type === "symlink") replaceLink(context, path, held, releases);
+        else context.fs.writeFileStream(path, held);
       } finally {
         for (const release of releases) release();
       }
@@ -100,6 +111,19 @@ export const sed: Command = async (context) => {
     truncated: () => false,
   };
 };
+
+/** GNU `sed -i` puts a regular file in place of a symlink and leaves its target alone. */
+function replaceLink(
+  context: CommandContext,
+  path: string,
+  held: readonly Uint8Array[],
+  releases: Array<() => void>,
+): void {
+  const length = held.reduce((total, chunk) => total + chunk.length, 0);
+  releases.push(context.fs.retained.retain(length, "sed -i output"));
+  const mode = context.fs.statTarget(path)?.mode;
+  context.fs.writeFiles([{ path, bytes: concat(held), mode }]);
+}
 
 interface Cycle {
   readonly number: number;

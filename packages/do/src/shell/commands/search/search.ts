@@ -27,6 +27,7 @@ import {
 import type { BoundedFs } from "../../exec/context.js";
 import { displayUnder } from "../../exec/display.js";
 import { compileIncludeGlob, type GlobDialect } from "../../exec/glob.js";
+import { IS_A_DIRECTORY, openForRead } from "../operand.js";
 import { compileRecordPattern } from "./regex.js";
 import { DecodedInput, FILE_FIRST_READ, utf16Encoding, WHOLE_TEXT_PROBE } from "./search-input.js";
 import { matchesAnywhere, testLine } from "./search-matches.js";
@@ -128,18 +129,15 @@ export function search(fs: BoundedFs, request: SearchRequest): SearchOutcome {
     const several = request.roots.length > 1;
 
     for (const { path: root, operand } of request.roots) {
-      const stat = fs.stat(root);
-      if (stat === null) {
+      const opened = openForRead(fs, root);
+      if (opened.kind === "unreadable") {
         failed = true;
-        request.warn(`${operand}: No such file or directory`);
+        request.warn(`${operand}: ${opened.reason}`);
         continue;
       }
 
-      if (stat.type !== "dir") {
-        if (stat.size > fs.retained.available) {
-          fs.retained.retain(stat.size, "named search file");
-        }
-        const release = fs.retained.retain(stat.size, "named search file");
+      if (opened.kind === "file") {
+        const release = fs.retained.retain(opened.size, "named search file");
         try {
           const bytes = fs.readFile(root);
           // Named on the command line: searched whatever it holds.
@@ -163,7 +161,7 @@ export function search(fs: BoundedFs, request: SearchRequest): SearchOutcome {
 
       if (!request.recursive) {
         failed = true;
-        request.warn(`${operand}: Is a directory`);
+        request.warn(`${operand}: ${IS_A_DIRECTORY}`);
         continue;
       }
 

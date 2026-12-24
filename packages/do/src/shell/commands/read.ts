@@ -19,6 +19,7 @@ import { type CatArguments, parseCatArguments } from "./cat/options.js";
 import { CatRenderer } from "./cat/render.js";
 import { SameFileGuard } from "./cat/same-file.js";
 import { count, parseFlags, UsageError } from "./flags.js";
+import { IS_A_DIRECTORY, NO_SUCH_FILE, openForRead } from "./operand.js";
 import { ClapError } from "./uutils/arguments.js";
 
 /** Enough of a file to hold `count` lines, without reading all of it. */
@@ -135,11 +136,15 @@ function plainCat(
   // rest away. With it the read is a bounded range, same as `head big.log`.
   if (paths.length === 1 && context.limitHint !== null) {
     const only = paths[0] ?? "";
-    const stat = context.fs.stat(only);
-    if (stat === null) {
-      return fail(context, unreadable(nameOf(0), null));
+    const opened = openForRead(context.fs, only);
+    if (opened.kind === "file") {
+      return result(headOfFile(context, only, opened.size, context.limitHint));
     }
-    return result(headOfFile(context, only, stat.size, context.limitHint));
+    if (opened.kind === "directory") {
+      return fail(context, `${nameOf(0)}: ${IS_A_DIRECTORY}`);
+    }
+    const missing = opened.reason === NO_SUCH_FILE;
+    return fail(context, missing ? unreadable(nameOf(0), null) : `${nameOf(0)}: ${opened.reason}`);
   }
 
   let failures = 0;
@@ -247,8 +252,8 @@ export const head: Command = (context) => {
     if (operands.length > 0) {
       let status = 0;
       const select = allBut
-        ? (path: string, stat: Stat) =>
-            allButLast(context, streamFile(context, path, stat.size, "head input"), unit, wanted)
+        ? (path: string, size: number) =>
+            allButLast(context, streamFile(context, path, size, "head input"), unit, wanted)
         : null;
       const stdout = headFiles(
         context,
@@ -292,7 +297,7 @@ async function* headFiles(
   wanted: number,
   unit: "lines" | "bytes",
   headings: "auto" | "always" | "never",
-  select: ((path: string, stat: Stat) => ByteStream) | null,
+  select: ((path: string, size: number) => ByteStream) | null,
   selectStream: (source: ByteStream) => ByteStream,
   failed: () => void,
 ): ByteStream {
@@ -312,9 +317,9 @@ async function* headFiles(
       continue;
     }
     const path = resolve(context.cwd, operand);
-    const stat = context.fs.stat(path);
-    if (stat === null) {
-      context.warn(`${operand}: No such file or directory`);
+    const opened = openForRead(context.fs, path);
+    if (opened.kind === "unreadable") {
+      context.warn(`cannot open '${operand}' for reading: ${opened.reason}`);
       failed();
       continue;
     }
@@ -323,12 +328,19 @@ async function* headFiles(
       yield encode(`==> ${operand} <==\n`);
       emittedSection = true;
     }
+    if (opened.kind === "directory") {
+      if (wanted === 0 && select === null) continue;
+      // uutils head reports the failed copy this way and gives up on the operands left.
+      context.warn(`error writing 'standard output': ${IS_A_DIRECTORY} (os error 21)`);
+      failed();
+      return;
+    }
     if (select !== null) {
-      yield* select(path, stat);
+      yield* select(path, opened.size);
     } else if (unit === "lines") {
-      yield* headOfFile(context, path, stat.size, wanted);
+      yield* headOfFile(context, path, opened.size, wanted);
     } else if (wanted > 0) {
-      yield context.fs.readRange(path, 0, Math.min(stat.size, wanted));
+      yield context.fs.readRange(path, 0, Math.min(opened.size, wanted));
     }
   }
 }
@@ -357,20 +369,6 @@ function takeCountShorthand(argv: readonly string[]): {
     rest.push(arg);
   }
   return { argv: rest, shorthand };
-}
-
-export function fileStream(context: CommandContext, operands: readonly string[]): ByteStream {
-  return (function* (): ByteStream {
-    for (const operand of operands) {
-      const path = resolve(context.cwd, operand);
-      const stat = context.fs.stat(path);
-      if (stat === null) {
-        context.warn(`${operand}: No such file or directory`);
-        continue;
-      }
-      yield* streamFile(context, path, stat.size, "file input");
-    }
-  })();
 }
 
 export function* streamFile(

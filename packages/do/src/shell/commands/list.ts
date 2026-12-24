@@ -8,6 +8,7 @@ import { type Command, type CommandContext, DEV_NULL, fail } from "../exec/conte
 import { displayUnder } from "../exec/display.js";
 import { resolve } from "../exec/execute.js";
 import { parseFlags, UsageError } from "./flags.js";
+import { openForRead } from "./operand.js";
 
 export const ls: Command = (context) => {
   try {
@@ -31,7 +32,15 @@ export const ls: Command = (context) => {
       for (const operand of operands) {
         const path = resolve(context.cwd, operand);
         const stat = context.fs.stat(path);
-        if (stat === null) {
+        // Without `-l` or `-d`, or behind a trailing slash, a link to a directory is listed.
+        const follows = !flags.has("-d") && (long === null || operand.endsWith("/"));
+        if (follows && stat?.type === "symlink") {
+          if (openForRead(context.fs, path).kind === "directory") {
+            directories.push({ operand, path: context.fs.realpath(path) });
+          } else {
+            files.push({ operand, stat });
+          }
+        } else if (stat === null) {
           context.warn(`cannot access '${operand}': No such file or directory`);
           status = 2;
         } else if (stat.type !== "dir" || flags.has("-d")) {
