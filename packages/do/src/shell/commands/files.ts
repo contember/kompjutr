@@ -8,12 +8,7 @@ import { basename, dirname, join } from "../../fs/path.js";
 import type { CopyEntry } from "../../fs/types.js";
 import type { ByteStream } from "../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../exec/context.js";
-import {
-  hasParentStep,
-  holdWorkingDirectory,
-  mayBeRerouted,
-  resolve,
-} from "../exec/operand-path.js";
+import { hasParentStep, mayBeRerouted, resolve, resolveAgain } from "../exec/operand-path.js";
 import { isFilesystemError } from "../exec/redirections.js";
 import { parseFlags, UsageError } from "./flags.js";
 import {
@@ -39,7 +34,6 @@ export const cp: Command = (context) => {
       (flag) => flag.name === "-r" || flag.name === "-R" || flag.name === "--recursive",
     );
     const operands = parsed.operands;
-    holdWorkingDirectory(context, operands.slice(1, -1));
     const paths = operands.map((operand) => resolve(context, operand));
     const destination = paths.pop();
     if (destination === undefined || paths.length === 0) {
@@ -71,7 +65,8 @@ export const cp: Command = (context) => {
     let rerouted = false;
     for (const [index, path] of paths.entries()) {
       const operand = operands[index] ?? "";
-      const source = rerouted ? resolve(context, operand) : path;
+      const source =
+        rerouted && mayBeRerouted(operand) ? resolveAgain(context, operand, path) : path;
       const stat = entryAt(context.fs, source);
       if (typeof stat === "string") {
         context.warn(`cannot stat '${operand}': ${stat}`);
@@ -156,7 +151,6 @@ function copySubtree(context: CommandContext, source: string, target: string): v
 
 export const mv: Command = (context) => {
   const operands = context.argv;
-  holdWorkingDirectory(context, operands.slice(1, -1));
   const paths = operands.map((operand) => resolve(context, operand));
   const destination = paths.pop();
   if (destination === undefined || paths.length === 0) {
@@ -170,7 +164,8 @@ export const mv: Command = (context) => {
   for (const [index, path] of paths.entries()) {
     const operand = operands[index] ?? "";
     // What moved before, or the link it replaced, may be on the way to a later `..`.
-    const source = index === 0 ? path : resolve(context, operand);
+    const source =
+      index > 0 && mayBeRerouted(operand) ? resolveAgain(context, operand, path) : path;
     const stat = entryAt(context.fs, source);
     if (typeof stat === "string") {
       context.warn(`cannot stat '${operand}': ${stat}`);
@@ -205,16 +200,19 @@ export const rm: Command = (context) => {
     let status = 0;
     let paths: string[] = [];
     let rerouting = false;
-    holdWorkingDirectory(context, parsed.operands.slice(1));
-    for (const operand of parsed.operands) {
+    let removed = false;
+    const first = parsed.operands.map((operand) => ({ operand, path: resolve(context, operand) }));
+    for (const { operand, path: before } of first) {
       // Removing a link or a directory may change where a later `..` leads, so that
       // one waits for it; everything else is removed in one call.
       if (rerouting && mayBeRerouted(operand)) {
         context.fs.removeFiles(paths, { recursive, force });
         paths = [];
         rerouting = false;
+        removed = true;
       }
-      const path = resolve(context, operand);
+      const again = removed && mayBeRerouted(operand);
+      const path = again ? resolveAgain(context, operand, before) : before;
       const stat = entryAt(context.fs, path);
       if (stat === NO_SUCH_FILE && force) continue;
       const itself = namesItself(operand);

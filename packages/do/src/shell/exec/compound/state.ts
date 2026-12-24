@@ -240,20 +240,12 @@ export class ShellState {
     readonly functions: Map<string, PlannedCompound> = new Map(),
     /** `$1`…; a call swaps in its own and `shift` replaces the array. */
     public positional: readonly string[] = [],
-    /** `cwd` while no `cd` has checked it: a run may start in a directory not made yet. */
-    public assumedCwd: string | null = null,
   ) {}
-
-  enter(directory: string): void {
-    this.cwd = directory;
-    this.assumedCwd = null;
-  }
 
   static initial(
     cwd: string,
     env: Readonly<Record<string, string>> | undefined,
     retained: RetainedBudget,
-    entered: boolean,
   ): ShellState {
     return new ShellState(
       cwd,
@@ -261,9 +253,6 @@ export class ShellState {
       { errexit: false, nounset: false, pipefail: false },
       new Variables(env, retained),
       false,
-      new Map(),
-      [],
-      entered ? null : cwd,
     );
   }
 
@@ -277,7 +266,6 @@ export class ShellState {
       this.forked || forked,
       new Map(this.functions),
       this.positional,
-      this.assumedCwd,
     );
   }
 

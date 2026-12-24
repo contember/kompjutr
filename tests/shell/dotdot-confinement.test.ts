@@ -61,11 +61,18 @@ describe("a shell started in a directory that was never made", () => {
     expect(run.stdout).toBe("one\none\n../etc/f\n../etc\n../etc/g\n../etc/new\netc\nx\n");
   });
 
-  it("refuses a `..` once a `cd` made it a real one that is gone", async () => {
+  it("reads a `..` below a directory that is gone in the same way", async () => {
     const shell = started();
     await shell.run("mkdir -p /work/in; cd in");
     await shell.run("rm -r /work");
-    expect(await shell.run("cat ../../etc/f")).toMatchObject({ exitCode: 1, stdout: "" });
+    expect(await shell.run("cat ../../etc/f; cat ../../etc/../etc/f")).toMatchObject({
+      exitCode: 0,
+      stdout: "one\none\n",
+    });
+  });
+
+  it("is refused a `..` behind a name that is not there", async () => {
+    expect(await started().run("cat nope/../../etc/f")).toMatchObject({ exitCode: 1, stdout: "" });
   });
 });
 

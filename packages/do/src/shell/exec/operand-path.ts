@@ -7,7 +7,7 @@
 // which is safe because no resolved path has a `..` left in it.
 
 import { filesystemError, hasErrorCode } from "../../fs/errors.js";
-import { basename, dirname, join, normalize } from "../../fs/path.js";
+import { basename, join, normalize } from "../../fs/path.js";
 import type { Stat } from "../../fs/types.js";
 import type { BoundedFs } from "./context.js";
 import { isFilesystemError } from "./errno.js";
@@ -26,8 +26,8 @@ export interface PathBase {
 
 interface Parent {
   readonly real: string;
-  /** The text answer when it names the same directory, else `real`. */
-  readonly spelled: string;
+  /** The text answer when it names the same directory, else `real`; null until asked for. */
+  spelled: string | null;
 }
 
 /** Just past the last `..` component of `path`, or -1 when it has none. */
@@ -77,20 +77,35 @@ export function unresolved(cwd: string, operand: string): string {
  * as the kernel does, and `hasParentStep` tells the two apart.
  */
 export function resolve(base: PathBase, operand: string): string {
-  const { parents } = base.fs;
-  const path = parents.fromHeld(base.cwd, operand) ?? unresolved(base.cwd, operand);
+  const path = unresolved(base.cwd, operand);
   const end = parentStepEnd(path);
   if (end === -1) return normalize(path);
-  const parent = mayBeRerouted(operand)
-    ? parents.at(base.fs, path.slice(0, end))
-    : parents.above(base, path.slice(0, end));
+  const parent = base.fs.parents.at(base.fs, path.slice(0, end));
   if (parent === null) {
-    const outside = parents.fromAssumed(base, operand);
-    return outside === null ? path : resolve({ fs: base.fs, cwd: "/" }, outside);
+    // Without a working directory, never made or gone, only its text is left to go by.
+    return CLIMB.test(operand) && isGone(base) ? normalize(path) : path;
   }
   const rest = normalize(path.slice(end));
   // Nothing follows the `..`, so the result must be the directory, never a link to it.
-  return rest === "/" ? parent.real : join(parent.spelled, rest);
+  if (rest === "/") return parent.real;
+  // From the working directory never through a link, which the command may take away.
+  if (!operand.startsWith("/")) return join(parent.real, rest);
+  const lexical = normalize(path.slice(0, end));
+  parent.spelled ??= realpathOrNull(base.fs, lexical) === parent.real ? lexical : parent.real;
+  return join(parent.spelled, rest);
+}
+
+/**
+ * The operand once more, after the command changed something on the way there. When it
+ * took away the way to its own working directory, `first`, the answer from before, stands.
+ */
+export function resolveAgain(base: PathBase, operand: string, first: string): string {
+  const path = resolve(base, operand);
+  return path === first || operand.startsWith("/") || !isGone(base) ? path : first;
+}
+
+function isGone({ fs, cwd }: PathBase): boolean {
+  return realpathOrNull(fs, `${cwd}/..`) === null;
 }
 
 /**
@@ -133,67 +148,27 @@ export function mayBeSameFile(one: Named, other: Named): boolean {
 }
 
 /**
- * Fixes the working directory a command started in, before it moves or removes the
- * link that directory was entered through. Free unless one of the operands, which are
- * those it resolves after its first change, leaves that directory by a `..`.
- */
-export function holdWorkingDirectory(base: PathBase, operands: readonly string[]): void {
-  const relative = operands.filter((path) => !path.startsWith("/") && hasParentStep(path));
-  if (relative.some((path) => CLIMB.test(path))) base.fs.parents.hold(base);
-  if (relative.some((path) => !CLIMB.test(path))) base.fs.parents.holdItself(base);
-}
-
-/** Counts, for a whole run, the calls that may change where a `..` leads. */
-export interface Changes {
-  readonly changes: number;
-}
-
-/**
- * What one command knows of the directories its `..` lead to, so `rm x/../*` asks once
- * and not once per operand. Answers are dropped when anything in the run changed the
- * tree; the working directory is kept, as a process keeps it.
+ * The directories `..` led to, so `rm x/../*` asks once and not once per operand.
+ * `BoundedFs` forgets what a call may have changed; the executor forgets all
+ * before each command, since `git` writes on its own.
  */
 export class ParentDirectories {
   readonly #found = new Map<string, Parent>();
-  /** Climbs from the working directory; the same text may lead elsewhere from `/` by now. */
-  readonly #above = new Map<string, Parent>();
   readonly #refused = new Set<string>();
-  #held: { readonly cwd: string; readonly parent: string; readonly assumed: boolean } | null = null;
-  #gone: string | null = null;
-  #itself: { readonly cwd: string; readonly real: string | null } | null = null;
-  #seen: number;
-  #changed = false;
 
-  constructor(
-    private readonly run: Changes,
-    /** The working directory when no `cd` ever checked it: it may not exist. */
-    private readonly assumed: string | null,
-  ) {
-    this.#seen = run.changes;
-  }
-
-  /** For a command this one starts, which gets its working directory as a child process does. */
-  inherit(): ParentDirectories {
-    const child = new ParentDirectories(this.run, this.assumed);
-    child.#held = this.#held;
-    child.#gone = this.#gone;
-    child.#itself = this.#itself;
-    child.#changed = true;
-    return child;
-  }
-
-  #sync(): void {
-    if (this.#seen === this.run.changes) return;
-    this.#seen = this.run.changes;
-    this.#changed = true;
+  /** After a call that may have taken away a link or a directory on the way. */
+  forget(): void {
     this.#found.clear();
-    this.#above.clear();
+    this.#refused.clear();
+  }
+
+  /** After a call that may have made what was missing. */
+  forgetRefused(): void {
     this.#refused.clear();
   }
 
   /** The directory `path`, whose last component is `..`, names; null when refused. */
   at(fs: BoundedFs, path: string): Parent | null {
-    this.#sync();
     const known = this.#found.get(path);
     if (known !== undefined) return known;
     if (this.#refused.has(path)) return null;
@@ -203,67 +178,9 @@ export class ParentDirectories {
       this.#refused.add(path);
       return null;
     }
-    return this.#remember(this.#found, fs, path, real);
-  }
-
-  /** The same for a path that only climbs from the working directory. */
-  above(base: PathBase, path: string): Parent | null {
-    this.#sync();
-    const parent = this.hold(base);
-    if (parent === null) return null;
-    const known = this.#above.get(path);
-    if (known !== undefined) return known;
-    // The first `..` leads from the working directory, here any name, to that parent.
-    const real = normalize(`${parent}/-/${path.slice(base.cwd.length)}`);
-    return this.#remember(this.#above, base.fs, path, real);
-  }
-
-  /** The physical parent of the working directory, or null when that directory is gone. */
-  hold({ fs, cwd }: PathBase): string | null {
-    if (this.#held?.cwd === cwd) return this.#held.parent;
-    if (this.#gone === cwd) return null;
-    const real = realpathOrNull(fs, `${cwd}/..`);
-    if (real === null && cwd !== this.assumed) {
-      this.#gone = cwd;
-      return null;
-    }
-    const parent = real ?? dirname(cwd);
-    this.#held = { cwd, parent, assumed: real === null };
-    return parent;
-  }
-
-  holdItself({ fs, cwd }: PathBase): void {
-    if (this.#itself?.cwd !== cwd) this.#itself = { cwd, real: realpathOrNull(fs, cwd) };
-  }
-
-  /** The operand from where the command started, once the way there may have changed. */
-  fromHeld(cwd: string, operand: string): string | null {
-    this.#sync();
-    if (!this.#changed || operand.startsWith("/") || !mayBeRerouted(operand)) return null;
-    if (CLIMB.test(operand)) return this.#climbed(cwd, operand);
-    const real = this.#itself?.cwd === cwd ? this.#itself.real : null;
-    return real === null ? null : `${real}/${operand}`;
-  }
-
-  /** A refused operand that leaves a working directory which was never made. */
-  fromAssumed(base: PathBase, operand: string): string | null {
-    if (base.cwd !== this.assumed || !CLIMB.test(operand)) return null;
-    this.hold(base);
-    return this.#held?.assumed === true ? this.#climbed(base.cwd, operand) : null;
-  }
-
-  #climbed(cwd: string, operand: string): string | null {
-    if (this.#held?.cwd !== cwd) return null;
-    return `${this.#held.parent}/${operand.replace(CLIMB, "")}`;
-  }
-
-  #remember(known: Map<string, Parent>, fs: BoundedFs, path: string, real: string): Parent {
-    const lexical = normalize(path);
-    // A link in the text may have been replaced since, so only the real path is safe then.
-    const same = real === lexical || (!this.#changed && realpathOrNull(fs, lexical) === real);
-    const parent = { real, spelled: same ? lexical : real };
-    if (known.size >= REMEMBERED_MAX) known.clear();
-    known.set(path, parent);
+    if (this.#found.size >= REMEMBERED_MAX) this.#found.clear();
+    const parent = { real, spelled: real === normalize(path) ? real : null };
+    this.#found.set(path, parent);
     return parent;
   }
 }

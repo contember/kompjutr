@@ -8,7 +8,7 @@ import { type ByteStream, owned } from "../exec/bytes.js";
 import { type Command, fail } from "../exec/context.js";
 import { displayUnder } from "../exec/display.js";
 import { escapeGlob, sqlGlobFor } from "../exec/glob.js";
-import { holdWorkingDirectory, mayBeRerouted, resolve } from "../exec/operand-path.js";
+import { mayBeRerouted, resolve, resolveAgain } from "../exec/operand-path.js";
 import { Deleter } from "./find/delete.js";
 import { type Candidate, type Evaluation, evaluate } from "./find/evaluate.js";
 import { ExecRunner } from "./find/exec.js";
@@ -44,8 +44,11 @@ export const find: Command = (context) => {
   const deleter = expressionNodes.some((node) => node.kind === "delete")
     ? new Deleter(context, live)
     : null;
-  const commands = expressionNodes.flatMap((node) => (node.kind === "exec" ? [node] : []));
-  const exec = new ExecRunner(context, commands, () => deleter?.flush());
+  const exec = new ExecRunner(
+    context,
+    expressionNodes.flatMap((node) => (node.kind === "exec" ? [node] : [])),
+    () => deleter?.flush(),
+  );
   const evaluation: Evaluation = { now: context.now(), newer, exec };
   const needsEmptiness = expressionNodes.some(
     (node) => node.kind === "empty" || node.kind === "delete",
@@ -57,17 +60,16 @@ export const find: Command = (context) => {
     missing = true;
   };
   const stream = (async function* (): AsyncGenerator<Uint8Array, void, undefined> {
-    if (live) {
-      // What it runs may remove the way to the names found, and to its own arguments.
-      const words = commands.flatMap((node) => node.argv);
-      holdWorkingDirectory(context, [...command.startingPoints, ...words]);
-    } else if (deleter !== null) {
-      holdWorkingDirectory(context, command.startingPoints.slice(1));
-    }
-    for (const operand of command.startingPoints) {
+    // Known before anything is deleted, which may be on the way to a later one.
+    const starts = command.startingPoints.map((operand) => ({
+      operand,
+      first: resolve(context, operand),
+    }));
+    for (const { operand, first } of starts) {
       // What was deleted before may be on the way to this one.
-      if (mayBeRerouted(operand)) deleter?.flush();
-      const start = resolve(context, operand);
+      const again = mayBeRerouted(operand);
+      if (again) deleter?.flush();
+      const start = again ? resolveAgain(context, operand, first) : first;
       // A trailing slash names a directory: GNU follows a symlink to one and
       // refuses anything else before the walk.
       const namesDirectory = /\/\.?$/.test(operand);

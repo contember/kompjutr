@@ -13,7 +13,6 @@
 
 import { type ByteStream, close, decode, drainBounded, owned } from "../exec/bytes.js";
 import { type Command, type CommandResult, fail } from "../exec/context.js";
-import { holdWorkingDirectory } from "../exec/operand-path.js";
 import { count, UsageError } from "./flags.js";
 
 /** GNU's exit code for "a command xargs ran failed". */
@@ -177,8 +176,6 @@ function runGroups(
   let truncated = false;
   const stdout = owned(
     (async function* (): ByteStream {
-      // What one group removes may be the way to a later group's operands.
-      for (const later of groups.slice(1)) holdWorkingDirectory(context, later);
       for (const argv of groups) {
         const produced = await context.invoke(name, argv);
         if (produced === null) {

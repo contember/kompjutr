@@ -10,7 +10,7 @@ import {
   result,
 } from "../../exec/context.js";
 import { strerror } from "../../exec/errno.js";
-import { holdWorkingDirectory, resolve } from "../../exec/operand-path.js";
+import { resolve } from "../../exec/operand-path.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 import { finalComponent } from "../operand.js";
 import { ClapError, has, missingRequired, type OptionSpec, parseOptions } from "./options.js";
@@ -57,7 +57,6 @@ function run(context: CommandContext): CommandResult {
 
   const output = new HeldOutput(context);
   let status = 0;
-  holdWorkingDirectory(context, parsed.operands.slice(1));
   for (const operand of parsed.operands) {
     let current: string | null = operand;
     while (current !== null) {

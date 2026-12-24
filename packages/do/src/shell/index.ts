@@ -93,7 +93,6 @@ export function createShell(options: ShellOptions): Shell {
     const outcome = await execute(plan, {
       fs: options.fs,
       cwd: before,
-      entered: session.entered,
       commands,
       limits: options.limits ?? DEFAULT_LIMITS,
       stdin: runOptions?.stdin,

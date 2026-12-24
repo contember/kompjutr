@@ -220,16 +220,14 @@ its target. When the logical directory does not exist, `cd` tries the physical
 one. `git` starts in the physical directory, as a process does, so the paths it
 prints and takes are relative to that one.
 
-A path that only climbs from the working directory, as in `../dir/*`, costs one
-lookup for a whole command, whatever the command moves, because a process keeps
-its working directory. A `..` behind a name, as in `dir/../f`, costs one for each
-distinct directory it leads to, and is asked again after a call that may have moved
-the way there. So `mv`, `rm -r` and `cp -r` pay for it with every directory or link:
-`rm -r x/../dir/*` takes three operations for each directory, not one, and
-reaches the operation limit above some 3,300 of them. A directory spelled through a
-link costs one lookup more. Redirections and globs are resolved before the command
-starts and ask separately. Paths without a `..` cost nothing more. `git` costs one
-lookup.
+A `..` costs one lookup for each distinct directory it leads to, whatever the number
+of operands: `../dir/*` and `dir/../*` ask once for a command. A `..` behind a name, as
+in `dir/../f`, is asked again after a call that may have moved the way there. So `mv`,
+`rm -r` and `cp -r` pay for it with every directory or link: `rm -r x/../dir/*` takes
+several operations for each directory, not one, and reaches the operation limit above
+some 2,500 of them. An absolute path that leaves a linked directory by a `..` costs one
+lookup more. Redirections and globs are resolved before the command starts and ask
+separately. Paths without a `..` cost nothing more. `git` costs one lookup.
 
 `rm`, `mv`, `cp`, and `mkdir` resolve a later operand when its turn comes, so
 `rm link link/../f` fails for the second one and `mkdir a a/../b` makes both.
@@ -248,17 +246,13 @@ last `..`. A path with more than 40 in total may therefore be taken where a host
 `Too many levels of symbolic links`. It leads to the file it names, and a loop is
 still refused.
 
-Each command keeps the directory it started in, also for the commands it starts, as
-in `find -exec`: an operand with a `..` still starts there after the command moved or
-removed the link that directory was entered through. It does not follow the directory
-itself when the command moves that.
-
-Between commands the shell remembers only the logical path, unlike a process. Once
-the link the directory was entered through, or the directory itself, is moved or
-removed, the next command's `..` below it is refused. If another link or directory
-has taken that place, the `..` and other relative operands lead where that one does.
-A shell may also start in a directory that was never made; until a `cd`, its `..` is
-then read as text.
+The shell remembers its working directory only by its logical path, unlike a process.
+A command finds out where its own operands lead before it removes the link that
+directory was entered through. Once that link, or the directory itself, is gone, a
+path of the next command, or of one started by `find -exec` or `xargs`, that begins
+with `..` is read as text: `cd link; rm ../../link; cat ../f` reads beside the link.
+If another link has taken its place, the path follows that one. The same holds for a
+shell that starts in a directory that was never made.
 
 ### Functions
 

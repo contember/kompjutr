@@ -41,6 +41,7 @@ export function commandContext(
     }
   };
   const shell = frame.shell;
+  runtime.fs.parents.forget();
   const warnAs =
     (name: string) =>
     (message: string): void => {
@@ -48,7 +49,7 @@ export function commandContext(
       diagnostic(line(`${name}: ${message}`));
     };
   const context: CommandContext = {
-    fs: runtime.fs.forCommand(shell.assumedCwd),
+    fs: runtime.fs,
     cwd: shell.cwd,
     argv,
     stdin,
@@ -67,7 +68,7 @@ export function commandContext(
     chdir: (path: string) => {
       // Bash exports OLDPWD once `cd` sets it.
       shell.variables.export("OLDPWD", shell.cwd);
-      shell.enter(path);
+      shell.cwd = path;
     },
     oldpwd: shell.variables.get("OLDPWD"),
     redirected: {
@@ -93,16 +94,19 @@ export function commandContext(
     const command = runtime.commands.get(name);
     if (command === undefined) return null;
     const depth = nextDepth(callerDepth);
+    caller.fs.parents.forget();
     const signal = options?.signal;
     const parent = caller.signal;
     // No demand hint: the caller consumes the output on its own terms. The
     // diagnostics carry the invoked name, as a child process's would.
     const child: CommandContext = {
       ...caller,
-      fs: caller.fs.forInvocation(signal),
       ...(signal === undefined
         ? {}
-        : { signal: parent === undefined ? signal : AbortSignal.any([parent, signal]) }),
+        : {
+            fs: caller.fs.until(signal),
+            signal: parent === undefined ? signal : AbortSignal.any([parent, signal]),
+          }),
       argv: subArgv,
       env: options?.env ?? caller.env,
       stdin: options?.stdin ?? null,
