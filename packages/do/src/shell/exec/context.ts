@@ -35,6 +35,7 @@ import type {
   WriteOptions,
 } from "../../fs/types.js";
 import type { ByteStream } from "./bytes.js";
+import { absentAsNull, newName, ParentDirectories } from "./operand-path.js";
 import type { WaitLedger } from "./waits.js";
 
 const DEFAULT_RETAINED_BYTES = 16 * 1024 * 1024;
@@ -153,6 +154,7 @@ export class BoundedFs {
   readonly #ledger: { operations: number };
   readonly #signal: AbortSignal | null;
   readonly retained: RetainedBudget;
+  readonly parents: ParentDirectories;
 
   constructor(
     private readonly fs: Filesystem,
@@ -161,12 +163,14 @@ export class BoundedFs {
       readonly retained: RetainedBudget;
       readonly ledger: { operations: number };
       readonly signal: AbortSignal;
+      readonly parents: ParentDirectories;
     },
   ) {
     this.retained =
       shared?.retained ?? new RetainedBudget(limits.maxRetainedBytes ?? DEFAULT_RETAINED_BYTES);
     this.#ledger = shared?.ledger ?? { operations: 0 };
     this.#signal = shared?.signal ?? null;
+    this.parents = shared?.parents ?? new ParentDirectories();
   }
 
   /** The same budgets through a view whose every call fails once `signal` aborts. */
@@ -174,6 +178,7 @@ export class BoundedFs {
     return new BoundedFs(this.fs, this.limits, {
       retained: this.retained,
       ledger: this.#ledger,
+      parents: this.parents,
       signal: this.#signal === null ? signal : AbortSignal.any([this.#signal, signal]),
     });
   }
@@ -190,8 +195,9 @@ export class BoundedFs {
     return this.retained.max;
   }
 
-  #charge(): void {
+  #charge(effect: "read" | "write" = "read"): void {
     if (this.#signal?.aborted === true) throw new CommandStoppedError();
+    if (effect === "write") this.parents.forget();
     this.#ledger.operations++;
     if (this.#ledger.operations > this.limits.maxOperations) {
       throw new ShellLimitError(
@@ -209,13 +215,13 @@ export class BoundedFs {
   stat(path: string): Stat | null {
     if (path === DEV_NULL) return devNullStat();
     this.#charge();
-    return this.fs.stat(path);
+    return absentAsNull(() => this.fs.stat(path));
   }
 
   statTarget(path: string): Stat | null {
     if (path === DEV_NULL) return devNullStat();
     this.#charge();
-    return this.fs.statTarget(path);
+    return absentAsNull(() => this.fs.statTarget(path));
   }
 
   readFile(path: string): Uint8Array {
@@ -298,7 +304,7 @@ export class BoundedFs {
   }
 
   writeFiles(entries: readonly WriteEntry[], options?: WriteOptions): void {
-    this.#charge();
+    this.#charge("write");
     this.fs.writeFiles(entries, options);
   }
 
@@ -306,7 +312,7 @@ export class BoundedFs {
     // Copying /dev/null reads it: the destination becomes an empty file.
     const fromNull = entries.filter((entry) => entry.source === DEV_NULL);
     if (fromNull.length === 0) {
-      this.#charge();
+      this.#charge("write");
       return this.fs.copyFiles(entries, options);
     }
     this.writeFiles(
@@ -319,22 +325,22 @@ export class BoundedFs {
   }
 
   touchFiles(paths: readonly string[], options?: TouchOptions): void {
-    this.#charge();
+    this.#charge("write");
     this.fs.touchFiles(paths, options);
   }
 
   writeFileStream(path: string, chunks: Iterable<Uint8Array>, options?: StreamWriteOptions): void {
-    this.#charge();
+    this.#charge("write");
     this.fs.writeFileStream(path, chunks, options);
   }
 
   makeDirectories(paths: readonly string[]): void {
-    this.#charge();
+    this.#charge("write");
     this.fs.makeDirectories(paths);
   }
 
   removeFiles(paths: readonly string[], options?: RemoveOptions): void {
-    this.#charge();
+    this.#charge("write");
     this.fs.removeFiles(paths, options);
   }
 
@@ -347,8 +353,9 @@ export class BoundedFs {
   }
 
   rename(oldPath: string, newPath: string): void {
-    this.#charge();
-    this.fs.rename(oldPath, newPath);
+    const name = newName(this, newPath);
+    this.#charge("write");
+    this.fs.rename(oldPath, name);
   }
 
   readlink(path: string): string {
@@ -357,22 +364,24 @@ export class BoundedFs {
   }
 
   symlink(target: string, path: string): void {
-    this.#charge();
-    this.fs.symlink(target, path);
+    const name = newName(this, path);
+    this.#charge("write");
+    this.fs.symlink(target, name);
   }
 
   link(existingPath: string, newPath: string): void {
-    this.#charge();
-    this.fs.link(existingPath, newPath);
+    const name = newName(this, newPath);
+    this.#charge("write");
+    this.fs.link(existingPath, name);
   }
 
   chmod(path: string, mode: number): void {
-    this.#charge();
+    this.#charge("write");
     this.fs.chmod(path, mode);
   }
 
   rmdir(path: string): void {
-    this.#charge();
+    this.#charge("write");
     this.fs.rmdir(path);
   }
 }

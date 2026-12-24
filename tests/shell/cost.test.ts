@@ -68,6 +68,26 @@ describe("the no-parameter operations baseline", () => {
     }
   });
 });
+describe("a `..` in a path", () => {
+  it("costs one lookup for a whole command, and none when no path has one", async () => {
+    const statements = async (source: string): Promise<number> => {
+      const fixture = tree(100);
+      await fixture.shell.run("cd src");
+      return cost(fixture, source);
+    };
+    expect(await statements("cat ../docs/page00001.md")).toBe(
+      (await statements("cat /repo/docs/page00001.md")) + 1,
+    );
+    const many = Array.from({ length: 50 }, (_, at) => `page000${String(at).padStart(2, "0")}.md`);
+    const spelled = (directory: string) => many.map((name) => `${directory}/${name}`).join(" ");
+    expect(await statements(`cat ${spelled("../docs")}`)).toBe(
+      (await statements(`cat ${spelled("/repo/docs")}`)) + 1,
+    );
+    expect(await statements("cd ..; cat docs/page00001.md")).toBe(
+      await statements("cd /repo; cat docs/page00001.md"),
+    );
+  });
+});
 describe("a search does not scale with the tree", () => {
   it("stays within the statement target on a 10x bigger tree", async () => {
     const small = tree(200);

@@ -33,7 +33,7 @@ export const find: Command = (context) => {
   const newer = new Map<string, number>();
   for (const node of expressionNodes) {
     if (node.kind !== "newer" || newer.has(node.reference)) continue;
-    const reference = context.fs.stat(resolve(context.cwd, node.reference));
+    const reference = context.fs.stat(resolve(context, node.reference));
     if (reference === null) {
       return fail(context, `'${node.reference}': No such file or directory`, 1);
     }
@@ -61,7 +61,7 @@ export const find: Command = (context) => {
   };
   const stream = (async function* (): AsyncGenerator<Uint8Array, void, undefined> {
     for (const operand of command.startingPoints) {
-      const start = resolve(context.cwd, operand);
+      const start = resolve(context, operand);
       // A trailing slash names a directory: GNU follows a symlink to one and
       // refuses anything else before the walk.
       const namesDirectory = /\/\.?$/.test(operand);

@@ -327,7 +327,7 @@ export const rg: Command = (context) => {
     const roots =
       operands.length === 0
         ? [{ path: context.cwd, operand: "" }]
-        : operands.map((operand) => ({ path: resolve(context.cwd, operand), operand }));
+        : operands.map((operand) => ({ path: resolve(context, operand), operand }));
 
     const outcome = search(context.fs, {
       ...shared,

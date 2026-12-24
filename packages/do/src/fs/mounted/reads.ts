@@ -27,7 +27,10 @@ import type { Mount } from "./mounts.js";
 export function realpathOf(context: ViewContext, path: string): RealPath {
   const location = context.locate(path);
   if (location.kind === "synthetic") return unstoredRealPath(location.path);
-  if (location.kind === "absent") return unstoredRealPath(normalize(path));
+  if (location.kind === "absent") {
+    if (location.refused === true) throw missing(path);
+    return unstoredRealPath(normalize(path));
+  }
   const { mount } = location;
   const real = context.translating([mount], () =>
     resolveWithin(context.db, mount.source, location.real, true, mount.top),

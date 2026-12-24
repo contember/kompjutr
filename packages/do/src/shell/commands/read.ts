@@ -74,7 +74,7 @@ function catSource(
   failed: () => void,
 ): ByteStream {
   if (operand === "-") return context.stdin ?? empty();
-  const path = resolve(context.cwd, operand);
+  const path = resolve(context, operand);
   const stat = context.fs.statTarget(path);
   if (stat === null || stat.type === "dir") {
     context.warn(unreadable(operand, stat));
@@ -113,8 +113,13 @@ function readBatch(context: CommandContext, paths: readonly string[], guard: Sam
       deferOversized: true,
     });
   } catch (error) {
-    // A batch holds neither an output being appended to nor two links to one file.
-    if (!guard.appends || !hasErrorCode(error, "EIO")) throw error;
+    // A batch holds neither an output being appended to nor two links to one file,
+    // and one operand below a file, or a `..` the kernel refuses, fails all of it.
+    const alone =
+      (guard.appends && hasErrorCode(error, "EIO")) ||
+      hasErrorCode(error, "ENOENT") ||
+      hasErrorCode(error, "ENOTDIR");
+    if (!alone) throw error;
     return null;
   }
 }
@@ -127,7 +132,7 @@ function plainCat(
   if (operands.length === 0) {
     return result(context.stdin ?? empty());
   }
-  const paths = operands.map((operand) => resolve(context.cwd, operand));
+  const paths = operands.map((operand) => resolve(context, operand));
   // Diagnostics name the operand as typed, as GNU cat does.
   const nameOf = (index: number): string => operands[index] ?? paths[index] ?? "";
 
@@ -316,7 +321,7 @@ async function* headFiles(
       stdin = null;
       continue;
     }
-    const path = resolve(context.cwd, operand);
+    const path = resolve(context, operand);
     const opened = openForRead(context.fs, path);
     if (opened.kind === "unreadable") {
       context.warn(`cannot open '${operand}' for reading: ${opened.reason}`);

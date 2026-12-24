@@ -28,8 +28,8 @@ import { prepareRunInput, type RunInputOwner } from "./input.js";
 import { Sink } from "./sink.js";
 import { WaitLedger } from "./waits.js";
 
-export { resolve } from "./arguments.js";
 export { RunInputOwner } from "./input.js";
+export { resolve } from "./operand-path.js";
 
 export interface ExecOptions {
   readonly fs: Filesystem;

@@ -6,8 +6,8 @@
 // size is the output's.
 
 import type { Stat } from "../../../fs/types.js";
-import { resolve } from "../../exec/arguments.js";
 import type { CommandContext } from "../../exec/context.js";
+import { resolve } from "../../exec/operand-path.js";
 
 const MESSAGE = "input file is output file";
 
@@ -73,7 +73,7 @@ export class SameFileGuard {
   }
 
   #path(operand: string): string {
-    return resolve(this.#context.cwd, operand);
+    return resolve(this.#context, operand);
   }
 
   #current(path: string): Stat | null {

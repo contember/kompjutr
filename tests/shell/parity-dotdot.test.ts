@@ -1,0 +1,315 @@
+// `..` after a symlink, against the host tools through Bash. The kernel walks
+// a path component by component, so `sub/..` is the parent of the directory
+// `sub` links to. Reading it as text names another file, which a command then
+// reads, overwrites, or deletes without an error. The seed holds regular files
+// only, so each script makes its own links.
+
+import { describe, expect, it } from "vitest";
+
+import {
+  agreeWithBash,
+  compareWithBash,
+  REAL_BASH,
+  type ShellTree,
+} from "../helpers/shell-parity.js";
+
+const TREE: ShellTree = {
+  f: "one\n",
+  g: "gee\n",
+  "d/f": "two\n",
+  "d/only": "only in d\n",
+  "d/s/x": "ex\n",
+  "e/keep": "keep\n",
+};
+
+const LINKS = [
+  "ln -s d/s sub",
+  'ln -s "$(pwd)/d/s" abs',
+  "ln -s sub chain",
+  "ln -s ../d/s e/rel",
+  "ln -s d ld",
+  "ln -s only d/l",
+  "ln -s g l",
+  "ln -s nope dangling",
+  "ln -s loop2 loop1",
+  "ln -s loop1 loop2",
+].join("; ");
+
+/** Every file that a wrong `..` could have read, changed, or removed. */
+const STATE = [
+  "echo status $?",
+  "for name in f g l d/f d/only d/l d/s/x d/new d/s/new new e/new; do",
+  'if [ -f $name ]; then echo "== $name"; cat $name; fi; done',
+  "readlink l d/l",
+  "ls . d d/s e",
+].join("\n");
+
+async function agrees(source: string): Promise<void> {
+  agreeWithBash(await compareWithBash(`${LINKS}; ${source}`, { tree: TREE, env: { name: "" } }));
+}
+
+/** The command's own diagnostics may be worded differently; what it did may not differ. */
+async function does(source: string): Promise<void> {
+  await agrees(`{ ${source}; } 2>/dev/null\n${STATE}`);
+}
+
+/** Relative, absolute, a chain of links, and a link inside another directory. */
+const PARENTS = ["sub/..", "abs/..", "chain/..", "e/rel/..", "sub/../s/..", "sub/./..//"] as const;
+
+describe("the `..` parity suite has something to compare against", () => {
+  it("found GNU bash", () => {
+    expect(REAL_BASH).toBe(true);
+  });
+});
+
+describe.skipIf(!REAL_BASH)("`..` after a link to a directory is the target's parent", () => {
+  it.each(
+    PARENTS.flatMap((parent) => [
+      `cat ${parent}/f`,
+      `cat < ${parent}/f`,
+      `cat ${parent}/f | head -1; head -1 ${parent}/f; tail -1 ${parent}/f; wc -c ${parent}/f`,
+      `grep -n o ${parent}/f; sed -n 1p ${parent}/f; awk 1 ${parent}/f; sort ${parent}/f`,
+      `[ -e ${parent}/only ]; echo $?; [ -f ${parent}/g ]; echo $?; [ -L ${parent}/l ]; echo $?`,
+      `ls ${parent}; ls ${parent}/s; ls -d ${parent}`,
+      `echo ${parent}/*; cat ${parent}/on*`,
+    ]),
+  )("%s", async (source) => {
+    await agrees(source);
+  });
+
+  it.each(
+    PARENTS.flatMap((parent) => [
+      `echo new > ${parent}/f`,
+      `echo new >> ${parent}/f`,
+      `echo new > ${parent}/new`,
+      `echo new 2> ${parent}/new; cat nope 2>> ${parent}/new`,
+      `rm ${parent}/f`,
+      `rm -r ${parent}/s`,
+      `rm -f ${parent}/g`,
+      `mv ${parent}/f moved; cat moved`,
+      `mv g ${parent}/f`,
+      `mv g ${parent}`,
+      `cp ${parent}/f new`,
+      `cp g ${parent}/new`,
+      `cp g ${parent}`,
+      `cp -r ${parent}/s new; cat new/x`,
+      `mkdir ${parent}/made`,
+      `mkdir -p ${parent}/made/deep`,
+      `touch ${parent}/made`,
+      `sed -i s/o/0/ ${parent}/f`,
+      `sed -i s/o/0/ ${parent}/l`,
+      `ln -s f ${parent}/new; readlink d/new`,
+      `ln ${parent}/f new`,
+      `rmdir ${parent}/s`,
+      `echo t | tee ${parent}/new`,
+    ]),
+  )("%s", async (source) => {
+    await does(source);
+  });
+
+  it.each([
+    "cat sub/../../f",
+    "cat ld/s/../f",
+    "cat ld/../f",
+    "cat sub/../s/../f",
+    "cat sub/../../sub/../only",
+    "diff sub/../f f",
+    "cmp sub/../f d/f; echo $?",
+    "find sub/.. | sort; find sub/../s",
+    "grep -r two sub/..",
+    "rg two sub/..",
+    "du -s sub/../s | cut -f2",
+    "printf 'sub/../f\\nsub/../only\\n' | xargs cat",
+    "printf 'sub/../f\\n' | xargs rm; cat f; cat d/f; echo $?",
+    "while read line; do echo got $?; done < sub/../f",
+    "readlink sub/../l; realpath --relative-to=. sub/../f",
+  ])("%s", async (source) => {
+    await agrees(source);
+  });
+
+  it.each([
+    "cat sub/../f > d/f",
+    "cat d/f >> sub/../f",
+    "echo a > sub/../f; echo b >> d/f",
+    "ln -sr g sub/../new; readlink d/new",
+    "mv sub/../f sub/../s/x",
+    "cp sub/../f sub/../s/x d/f e",
+    "rm sub/../f sub/../only",
+    "rm sub sub/../f",
+    "rm -r d/s sub/../f",
+    "mv sub sub/../f e",
+    "cp -r sub/.. e; ls e",
+    "cp -r d/. e; ls e",
+    "cp -r e/. sub; ls -d sub; readlink sub",
+    "rm sub; echo new > ld/s/../f",
+  ])("%s", async (source) => {
+    await does(source);
+  });
+});
+
+describe.skipIf(!REAL_BASH)("an operand below a linked working directory", () => {
+  it.each([
+    "cd sub && cat ../f",
+    "cd sub && cat ../../f",
+    "cd sub && cat < ../f",
+    "cd sub && echo ../*",
+    "cd sub && ls ..",
+    "cd sub && ls -d ../s",
+    "cd sub && find .. | sort",
+    "cd ld/s && cat ../f ../../f",
+    "cd ld/s && ls -d ..; [ -L .. ]; echo $?; find .. | sort",
+    "cd abs && cat ../f",
+    "cd chain/ && cat ./../f",
+    "cd sub && (cd .. && cat f); cat ../f",
+    "cd sub && cat ../sub/x",
+  ])("%s", async (source) => {
+    await agrees(source);
+  });
+
+  it.each([
+    "echo new > ../f",
+    "echo new >> ../f",
+    "rm ../f",
+    "mv x ../f",
+    "mv ../f .",
+    "cp ../f new",
+    "cp x ..",
+    "sed -i s/o/0/ ../f ../l",
+    "mkdir ../made",
+    "sort ../s/x -o ../new",
+  ])("cd sub; %s", async (source) => {
+    await does(`(cd sub; ${source})`);
+  });
+});
+
+describe.skipIf(!REAL_BASH)("cd is logical and falls back to the physical directory", () => {
+  it.each([
+    "cd sub/.. && cat f",
+    "cd sub && cd .. && cat f",
+    "cd sub && cd ../d && cat f",
+    // No `/…/s` beside the link, so Bash tries the path as the kernel reads it.
+    "cd sub/../s && cat x && cat ../f",
+    "cd sub && cd ../s && cat x && cd .. && cat f",
+    "cd ld/s/.. && cat f",
+    "cd d/s/../.. && cat f",
+    "cd -P sub/.. && cat f",
+    "cd -P sub && cd .. && cat f",
+    "cd -P sub && cat ../f",
+    "cd -P -L sub && cd .. && cat f",
+    "cd -LP sub && cd .. && cat f",
+    "cd -L sub/.. && cat f",
+    "cd -P -- sub/.. && cat f",
+    "cd sub/.. && cd - > gone; ls",
+  ])("%s", async (source) => {
+    await agrees(source);
+  });
+
+  it.each([
+    "cd sub/../nope",
+    "cd nope/..",
+    "cd nope/../d",
+    "cd dangling/..",
+    "cd loop1/..",
+    "cd f/..",
+    "cd f/../d",
+    "cd d/f/../s",
+    "cd -P nope",
+    "cd -P f",
+  ])("%s stays where it was", async (source) => {
+    await does(source);
+  });
+});
+
+/** `..` leaves only a directory that is there. */
+// `cat` and `ls` stop at a loop of links, whether or not a `..` follows it.
+const REFUSED = ["nope/..", "f/..", "dangling/..", "loop1/..", "sub/x/..", "sub/../nope/.."];
+
+describe.skipIf(!REAL_BASH)("`..` after anything but a directory names nothing", () => {
+  it.each(
+    REFUSED.flatMap((parent) => [
+      `cat ${parent}/f`,
+      ...(parent === "loop1/.." ? [] : [`cat f ${parent}/f g`, `ls ${parent}`, `ls ${parent}/f`]),
+      `cat < ${parent}/f`,
+      `head ${parent}/f`,
+      `echo ${parent}/*`,
+      `echo new > ${parent}/f`,
+      `echo new >> ${parent}/new`,
+      `rm ${parent}/f`,
+      `rm -f ${parent}/f`,
+      `rm -r ${parent}/d`,
+      `mv g ${parent}/new`,
+      `mv g ${parent}/f`,
+      `mv ${parent}/f new`,
+      `cp g ${parent}/new`,
+      `cp ${parent}/f new`,
+      `mkdir ${parent}/made`,
+      `touch ${parent}/new`,
+      `sed -i s/o/0/ ${parent}/f`,
+      `ln -s f ${parent}/new`,
+      `ln f ${parent}/new`,
+      `ln ${parent}/f new`,
+      `rmdir ${parent}/e`,
+      `[ -e ${parent}/f ]`,
+      `echo t | tee ${parent}/new`,
+    ]),
+  )("%s", async (source) => {
+    await does(source);
+  });
+
+  it.each([
+    "mkdir -p nope/../made",
+    "mkdir -p nope/deep/../made nope/../e/made",
+    "mkdir -p sub/../nope/../made",
+    "mkdir -p f/../made",
+  ])("%s", async (source) => {
+    await does(source);
+  });
+});
+
+describe.skipIf(!REAL_BASH)("a directory named by its own `.` or `..` stays where it is", () => {
+  it.each([
+    "rm -r sub/..",
+    "rm -rf sub/../",
+    "rm -rf d/. g",
+    "rm -r ..",
+    "rm -rf d/s/..",
+    "rm -r .",
+    "rm -r sub/.",
+    "rm sub/.",
+    "mv sub/.. new",
+    "mv sub/../ e",
+    "mv d/. e",
+    "mv g d/s/.. e",
+  ])("%s", async (source) => {
+    await does(source);
+  });
+
+  it.each(["rm -r sub/..", "rm -rf d/. d/s/../", "mv sub/.. new", "mv d/. new"])(
+    "says so as the host does: %s",
+    async (source) => {
+      await agrees(source);
+    },
+  );
+});
+
+describe.skipIf(!REAL_BASH)("a glob keeps `..` where it stands", () => {
+  it.each([
+    "echo */../f",
+    "echo su*/../*",
+    "echo */../on*",
+    "echo sub/../*/../f",
+    "echo */..",
+    "echo d*/../f nope*/../f",
+    "echo sub/../s/* sub/../nope/*",
+    "echo d/../*",
+    "echo sub/..//* su*/..//*",
+    "echo d/s/../[fo]*",
+    "cat */../only",
+  ])("%s", async (source) => {
+    await agrees(source);
+  });
+
+  it("rm */../f", async () => {
+    await does("rm d*/../g su*/../f");
+  });
+});

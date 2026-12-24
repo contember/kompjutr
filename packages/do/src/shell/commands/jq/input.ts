@@ -193,7 +193,7 @@ export class InputReader {
     let failure: string | null = null;
     if (operand === "-") stream = this.context.stdin;
     else {
-      const path = resolve(this.context.cwd, operand);
+      const path = resolve(this.context, operand);
       const stat = this.context.fs.statTarget(path);
       if (stat === null)
         failure = `jq: error: Could not open file ${operand}: No such file or directory\n`;

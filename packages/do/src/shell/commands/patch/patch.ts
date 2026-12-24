@@ -34,7 +34,7 @@ export const patch: Command = async (context) => {
 
   let root = context.cwd;
   if (options.directory !== null) {
-    root = resolve(context.cwd, options.directory);
+    root = resolve(context, options.directory);
     const stat = context.fs.statTarget(root);
     if (stat === null) {
       return fatal(`Can't change to directory ${options.directory} : No such file or directory`);
@@ -76,7 +76,7 @@ async function readInput(
 ): Promise<Held | string> {
   const budget = context.fs.retained;
   if (options.input !== null && options.input !== "-") {
-    const path = resolve(root, options.input);
+    const path = resolve({ fs: context.fs, cwd: root }, options.input);
     const stat = context.fs.statTarget(path);
     if (stat === null) return `Can't open patch file ${options.input} : No such file or directory`;
     if (stat.type === "dir") return "read error : Is a directory";
@@ -112,7 +112,10 @@ function runPatches(
     operand:
       options.original === null
         ? null
-        : { name: options.original, path: resolve(root, options.original) },
+        : {
+            name: options.original,
+            path: resolve({ fs: context.fs, cwd: root }, options.original),
+          },
     status: 0,
     rejectFileStarted: false,
   };

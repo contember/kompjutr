@@ -30,7 +30,7 @@ export const ls: Command = (context) => {
       const files: Array<{ operand: string; stat: Stat }> = [];
       const directories: Array<{ operand: string; path: string }> = [];
       for (const operand of operands) {
-        let path = resolve(context.cwd, operand);
+        let path = resolve(context, operand);
         let stat = context.fs.stat(path);
         // A trailing slash asks for the directory a link names; without one, `-l` and `-d`
         // show the link itself.
@@ -235,7 +235,7 @@ export const stat: Command = (context) => {
   let status = 0;
   const stream = (function* (): ByteStream {
     for (const operand of operands) {
-      const path = resolve(context.cwd, operand);
+      const path = resolve(context, operand);
       const found = dereference ? context.fs.statTarget(path) : context.fs.stat(path);
       if (found === null) {
         context.warn(`cannot stat '${operand}': No such file or directory (os error 2)`);

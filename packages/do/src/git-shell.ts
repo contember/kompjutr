@@ -6,6 +6,7 @@ import {
 } from "@kompjutr/git";
 import { close } from "./shell/exec/bytes.js";
 import { type Command, ShellLimitError } from "./shell/exec/context.js";
+import { hasParentStep } from "./shell/exec/operand-path.js";
 
 const ENCODER = new TextEncoder();
 
@@ -16,10 +17,12 @@ export function createGitCommand(runner: GitCliRunner): Command {
     const options = runOptions(context);
     let cliResult: GitCliResult;
     try {
+      // Git reads `..` as text from the physical directory it was started in.
+      const cwd = context.argv.some(hasParentStep) ? context.fs.realpath(context.cwd) : context.cwd;
       const input =
         context.env === undefined
-          ? { argv: context.argv, cwd: context.cwd }
-          : { argv: context.argv, cwd: context.cwd, env: context.env };
+          ? { argv: context.argv, cwd }
+          : { argv: context.argv, cwd, env: context.env };
       cliResult = await runner.runCli(input, options);
     } catch (error) {
       const mapped = shellLimit(error);

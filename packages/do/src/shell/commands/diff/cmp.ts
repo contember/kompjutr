@@ -65,7 +65,7 @@ export const cmp: Command = async (context) => {
   if (operands.length > 2) return refuse(context, "a skip operand");
   const names: [string, string] = [operands[0] ?? "-", operands[1] ?? "-"];
   // One input named twice is equal to itself, as GNU cmp decides before reading.
-  const [first, second] = names.map((name) => (name === "-" ? "-" : resolve(context.cwd, name)));
+  const [first, second] = names.map((name) => (name === "-" ? "-" : resolve(context, name)));
   if (first === second && (first === "-" || context.fs.statTarget(first ?? "") !== null)) {
     return finished(0);
   }
@@ -141,7 +141,7 @@ function finished(status: number, bytes?: Uint8Array): CommandResult {
 
 function openInput(context: CommandContext, name: string): ByteStream | string {
   if (name === "-") return context.stdin ?? empty();
-  const path = resolve(context.cwd, name);
+  const path = resolve(context, name);
   const stat = context.fs.statTarget(path);
   if (stat === null) return "No such file or directory";
   if (stat.type === "dir") return "Is a directory";

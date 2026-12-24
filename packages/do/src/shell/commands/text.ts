@@ -1,18 +1,18 @@
 // `pwd`, `cd`, `true`, `:`, `false`, `which`, `type`, `command`, `sort`, `uniq`.
 
-import { normalize } from "../../fs/path.js";
 import { type ByteStream, concat, drainBounded, encode, lines } from "../exec/bytes.js";
 import { type Command, type CommandResult, fail, result } from "../exec/context.js";
 import { strerror } from "../exec/errno.js";
 import { resolve } from "../exec/execute.js";
 import { isFilesystemError } from "../exec/redirections.js";
+import { cd } from "./cd.js";
 import { count, parseFlags } from "./flags.js";
 import { isKnown } from "./lookup/known.js";
 import { command, type } from "./lookup/type.js";
 import { sort } from "./sort/sort.js";
 
 export { registerKnownCommands } from "./lookup/known.js";
-export { sort };
+export { cd, sort };
 
 const NEWLINE_BYTES = Uint8Array.of(0x0a);
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
@@ -51,30 +51,6 @@ function* one(bytes: Uint8Array): ByteStream {
 }
 
 export const pwd: Command = (context) => result(one(encode(`${context.cwd}\n`)));
-
-/**
- * `cd` is the reason the session owns a working directory: 60 % of the
- * corpus's lines carry a `cd X &&` prefix purely because the previous call's
- * directory did not survive. It validates before it persists — a session
- * must never hold a `cwd` that is not there.
- */
-export const cd: Command = (context) => {
-  const operand = context.argv[0];
-  if (operand === undefined) return fail(context, "no target directory", 2);
-  if (context.argv.length > 1) return fail(context, "too many arguments", 2);
-  // `cd -` goes to `$OLDPWD` and prints where it landed, as Bash does.
-  const back = operand === "-";
-  const target = back ? context.oldpwd : operand;
-  if (target === undefined) return fail(context, "OLDPWD not set");
-
-  const path = normalize(resolve(context.cwd, target));
-  const stat = context.fs.statTarget(path);
-  if (stat === null) return fail(context, `${target}: No such file or directory`);
-  if (stat.type !== "dir") return fail(context, `${target}: Not a directory`);
-
-  context.chdir(path);
-  return result(back ? one(encode(`${path}\n`)) : nothing());
-};
 
 export const yes: Command = () => result(nothing(), 0);
 export const no: Command = () => result(nothing(), 1);
@@ -134,13 +110,13 @@ export const uniq: Command = (context) => {
   };
 
   if (input !== undefined && input !== "-") {
-    const path = resolve(context.cwd, input);
+    const path = resolve(context, input);
     if (context.fs.statTarget(path) === null) {
       return fail(context, `Could not open ${input}: No such file or directory`);
     }
     // uutils truncates OUTPUT before reading INPUT, so naming one file twice
     // empties it; that loss is refused rather than reproduced.
-    if (output !== "-" && resolve(context.cwd, output) === path) {
+    if (output !== "-" && resolve(context, output) === path) {
       return fail(context, `OUTPUT '${output}' is the INPUT; refusing to empty it`);
     }
   }
@@ -192,7 +168,7 @@ async function publishTo(
 ): Promise<CommandResult> {
   const held = await drainBounded(stream, context.fs.retained, "uniq output");
   try {
-    context.fs.writeFileStream(resolve(context.cwd, output), [held.bytes]);
+    context.fs.writeFileStream(resolve(context, output), [held.bytes]);
     return result(nothing());
   } catch (error) {
     if (!isFilesystemError(error)) throw error;
@@ -213,7 +189,7 @@ function sourceFor(
         if (context.stdin !== null) yield* context.stdin;
         continue;
       }
-      const path = resolve(context.cwd, operand);
+      const path = resolve(context, operand);
       const stat = context.fs.statTarget(path);
       if (stat === null) {
         context.warn(`${operand}: No such file or directory`);

@@ -39,6 +39,11 @@ plan and performed by the executor.
 - **Every filesystem call goes through `BoundedFs`.** It counts calls against
   `maxOperations` (default 10,000). Do not hand a command the raw `Filesystem` —
   the set of things a command can do to the database stays visible in one file.
+- **Turn an operand into a path with `resolve` (`exec/operand-path.ts`), never
+  with `normalize` or `join` on text the user typed.** `link/..` is the parent of
+  the link's target, and only `resolve` asks the store for it. Its result has no
+  `..` unless the kernel would refuse the path, so `join`, `dirname`, and
+  comparison are safe on it. `cd` alone reads `..` as text (`commands/cd.ts`).
 - **Bounds are the executor's job, not the caller's discipline.** An agent that
   forgets `| head` must still get a bounded result. Defaults: 1 MB each for
   stdout and stderr, 10,000 operations, 1.5 MB per read statement, and 16 MiB

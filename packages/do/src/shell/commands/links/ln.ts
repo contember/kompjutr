@@ -14,10 +14,10 @@ import {
   type CommandResult,
   result,
 } from "../../exec/context.js";
-import { resolve } from "../../exec/execute.js";
+import { resolve, unresolved } from "../../exec/operand-path.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 import { UsageError } from "../flags.js";
-import { canonicalize, relativeTo, unresolved } from "./canonical.js";
+import { canonicalize, relativeTo } from "./canonical.js";
 import { ClapError, has, missingRequired, type OptionSpec, parseOptions } from "./options.js";
 import { HeldOutput, kindMessage, quote } from "./output.js";
 
@@ -131,7 +131,7 @@ function linkInto(
     let destination: string;
     if (settings.noDereference && settings.force) {
       // uutils replaces a symlinked target directory itself rather than linking inside it.
-      const path = resolve(context.cwd, directory);
+      const path = resolve(context, directory);
       if (context.fs.stat(path)?.type === "symlink") context.fs.removeFiles([path]);
       destination = directory;
     } else {
@@ -163,7 +163,7 @@ function linkOne(
     return report("No such file or directory");
   }
 
-  const path = resolve(context.cwd, destination);
+  const path = resolve(context, destination);
   try {
     const existing = context.fs.stat(path);
     if (existing !== null && settings.force) {
@@ -178,7 +178,7 @@ function linkOne(
     if (settings.symbolic) {
       context.fs.symlink(target, path);
     } else {
-      const sourcePath = resolve(context.cwd, source);
+      const sourcePath = resolve(context, source);
       if (context.fs.stat(sourcePath)?.type === "symlink") {
         throw new UsageError("hard links to symbolic links are not supported");
       }
@@ -195,11 +195,7 @@ function linkOne(
 
 /** `-r`: the target spelled from the link's directory, both sides fully resolved. */
 function relativeTarget(context: CommandContext, source: string, destination: string): string {
-  const from = canonicalize(
-    context.fs,
-    dirname(unresolved(context.cwd, destination.replace(/\/+$/, ""))),
-    "missing",
-  );
+  const from = canonicalize(context.fs, dirname(resolve(context, destination)), "missing");
   const to = canonicalize(context.fs, unresolved(context.cwd, source), "missing");
   return relativeTo(from, to);
 }
@@ -215,11 +211,11 @@ function joinName(directory: string, source: string): string {
 
 function isDirectory(context: CommandContext, operand: string): boolean {
   if (operand === "") return false;
-  return targetOf(context, resolve(context.cwd, operand))?.type === "dir";
+  return targetOf(context, resolve(context, operand))?.type === "dir";
 }
 
 function sameFile(context: CommandContext, source: string, destination: string): boolean {
-  const left = targetOf(context, resolve(context.cwd, source));
+  const left = targetOf(context, resolve(context, source));
   const right = targetOf(context, destination);
   return left !== null && right !== null && left.ino === right.ino;
 }

@@ -32,3 +32,15 @@ export function openForRead(fs: BoundedFs, path: string): Opened {
 export function namesDirectory(fs: BoundedFs, path: string): boolean {
   return openForRead(fs, path).kind === "directory";
 }
+
+/** The last name of an operand as typed, trailing slashes aside: `.` and `..` stay visible. */
+export function finalComponent(operand: string): string {
+  const trimmed = operand.replace(/\/+$/, "");
+  return trimmed.slice(trimmed.lastIndexOf("/") + 1);
+}
+
+/** Whether an operand names a directory by its own `.` or `..`, which no rename or removal may take. */
+export function namesItself(operand: string): boolean {
+  const last = finalComponent(operand);
+  return last === "." || last === "..";
+}

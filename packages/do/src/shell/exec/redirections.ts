@@ -1,12 +1,13 @@
 import { filesystemError } from "../../fs/errors.js";
 import type { Stat } from "../../fs/types.js";
 import type { PlannedRedirection } from "../plan/types.js";
-import { ExpansionFailure, expandTarget, expandText, resolve } from "./arguments.js";
+import { ExpansionFailure, expandTarget, expandText } from "./arguments.js";
 import { type ByteStream, close, isAsyncByteStream } from "./bytes.js";
 import type { DiagnosticPort } from "./compound/frame.js";
 import type { BoundedFs } from "./context.js";
-import { strerror } from "./errno.js";
+import { isFilesystemError, strerror } from "./errno.js";
 import { DROPPED, type ShellExpansion } from "./expansion/shell-expansion.js";
+import { resolve } from "./operand-path.js";
 import type {
   FileDestination,
   HeldChunk,
@@ -16,6 +17,8 @@ import type {
   StdinSource,
 } from "./routing-types.js";
 import { diagnosticsFor, releaseDiagnostics, stageOutput } from "./stage-output.js";
+
+export { isFilesystemError } from "./errno.js";
 
 const ENCODER = new TextEncoder();
 
@@ -111,7 +114,6 @@ export async function resolveRedirections(
   let stdout: OutputDestination = output;
   let stderr: OutputDestination = diagnostic;
   const files: (FileDestination | InputFile)[] = [];
-  const cwd = expansion.cwd;
 
   for (const redirection of planned.redirections) {
     if (redirection.kind === "duplicate") {
@@ -138,7 +140,7 @@ export async function resolveRedirections(
         stderr,
       );
     }
-    const path = resolve(cwd, operand);
+    const path = resolve(expansion, operand);
     if (redirection.kind === "read") {
       // `/dev/stdin` is the input already bound: nothing to rebind.
       if (path === "/dev/stdin") continue;
@@ -345,15 +347,6 @@ async function drain(stream: ByteStream): Promise<void> {
   for await (const _chunk of stream) {
     // Pull to completion so lazy status and cleanup settle.
   }
-}
-
-export function isFilesystemError(error: unknown): error is Error & { readonly code: string } {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    error.code.startsWith("E")
-  );
 }
 
 /**

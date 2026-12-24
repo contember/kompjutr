@@ -63,7 +63,7 @@ export const base64: Command = (context) => {
   if (operand === "-") {
     source = context.stdin ?? empty();
   } else {
-    const path = resolve(context.cwd, operand);
+    const path = resolve(context, operand);
     const stat = context.fs.statTarget(path);
     if (stat === null) return fail(context, `${maybeQuote(operand)}: No such file or directory`);
     if (stat.type !== "file") return fail(context, "read error: Is a directory");
