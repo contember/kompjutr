@@ -231,9 +231,10 @@ separately. Paths without a `..` cost nothing more. `git` costs one lookup.
 
 `rm`, `mv`, `cp`, and `mkdir` resolve a later operand when its turn comes, so
 `rm link link/../f` fails for the second one and `mkdir a a/../b` makes both.
-An operand that is missing, or whose `..` is refused, is reported and the rest
-are still done, with status 1. An error from the write itself still stops the
-command: `mkdir -p file new` makes neither.
+An operand that is missing, or whose `..` is refused, ends `rm` before it removes
+anything and `mv` before it moves that operand, with status 1; a host goes on with the
+next one. `cp`, `mkdir` and `touch` report it and go on. An error from the write itself
+stops the command: `mkdir -p file new` makes neither.
 
 A glob does the same with a `..` before its first `*`, `?`, or `[`: `link/../*`
 lists the parent of the target. Two forms still read `..` as text, so after a link

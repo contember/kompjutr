@@ -166,8 +166,6 @@ describe.skipIf(!REAL_BASH)("an operand is resolved when its turn comes", () => 
     "ln -s d/s new > new/../f",
     "ln -s d/s new 2> new/../f",
     "mkdir -p new/s > new/s/../f",
-    "mv sub/.. d/f e",
-    "mv g d/. d/f e",
   ])("%s", async (source) => {
     await does(source);
   });
@@ -179,16 +177,35 @@ describe.skipIf(!REAL_BASH)("an operand is resolved when its turn comes", () => 
     "mkdir loop1/../made after; ls -d after",
     "mkdir -p f/../made after; ls -d after",
     "touch nope/../made after; ls after",
-    "mv sub sub/../f g e",
-    "mv loop1/../f g e",
     "cp loop1/../f g e",
     "rm sub sub/../f g",
-    "rm f/../g g",
-    "rm loop1/../f g",
-    "rm -f loop1/../f g",
-    "rm sub/.. g",
   ])("%s", async (source) => {
     await does(source);
+  });
+
+  // Bash goes on with the operands after it. A command whose output cannot be opened still
+  // runs here, and would then take what Bash and a command that stops both leave.
+  it.each([
+    "rm g d/f missing",
+    "rm g d/f sub/../missing",
+    "rm g d/f e",
+    "rm f/../g g d/f",
+    "rm loop1/../f g d/f",
+    "rm -f loop1/../f g d/f",
+    "rm -r sub/.. g",
+    "rm -rf d/. g",
+    "mv missing g d/f e",
+    "mv sub/../missing g d/f e",
+    "mv loop1/../f g d/f e",
+    "mv sub sub/../f g d/f e",
+    "mv sub/.. g d/f e",
+    "mv d/. g d/f e",
+  ])("stops where an operand cannot be taken: %s", async (source) => {
+    const { ours } = await compareWithBash(`${LINKS}; ${source}; echo $?; cat g d/f`, {
+      tree: TREE,
+      env: { name: "" },
+    });
+    expect(new TextDecoder().decode(ours.stdout)).toBe("1\ngee\ntwo\n");
   });
 
   // The kernel follows 40 links in one path. The shell counts anew after a `..`, so only one side
@@ -259,17 +276,17 @@ describe.skipIf(!REAL_BASH)("a `..` that only climbs from the working directory"
     'W=$(pwd); mkdir a; ln -s e a/ld; echo three > e/f; cd ld/s; mv "$W/a/ld" ../f "$W"',
     "mkdir a; ln -s e a/ld; echo three > e/f; cd ld/s; mv ../../a/ld ../f ../..",
     // One text, two directories: from `/` through the new link, and from where the process is.
-    'W=$(pwd); mkdir a e/s; ln -s e a/ld; echo three > e/f; cd ld/s; mv ../../a/ld ../no "$W/ld/s/../f" ../..',
-    'W=$(pwd); mkdir a e/s; ln -s e a/ld; echo three > e/f; cd ld/s; mv ../../a/ld "$W/ld/s/../no" ../f ../..',
+    'W=$(pwd); mkdir a e/s; ln -s e a/ld; echo three > e/f; cd ld/s; mv ../../a/ld ../only "$W/ld/s/../f" ../..',
+    'W=$(pwd); mkdir a e/s; ln -s e a/ld; echo three > e/f; cd ld/s; mv ../../a/ld "$W/ld/s/../keep" ../f ../..',
     'W=$(pwd); mkdir e/s; echo three > e/f; cd ld/s; find "$W/ld" "$W/e/s/../f" ../f -delete',
     'W=$(pwd); mkdir e/s; echo three > e/f; cd ld/s; rm -r "$W/ld" "$W/e/s/../f" ../f',
     'W=$(pwd); mkdir z; cd ld/s; mv "$W/ld" ../missing "$W/ld/s/../f" "$W/z"',
-    'W=$(pwd); cd ld/s; rm "$W/ld" "$W/ld/s/../g" ../missing "$W/ld/s/../f"',
-    'W=$(pwd); mkdir a e/s; ln -s e a/ld; echo three > e/f; cd ld/s; mv "$W/a/ld" "$W/ld/s/../no" ../f "$W"',
+    'W=$(pwd); cd ld/s; rm "$W/ld" "$W/ld/s/../only" ../f "$W/ld/s/../f"',
+    'W=$(pwd); mkdir a e/s; ln -s e a/ld; echo three > e/f; cd ld/s; mv "$W/a/ld" "$W/ld/s/../keep" ../f "$W"',
     'W=$(pwd); cd ld/s; find "$W/ld" ../s/../only -delete',
     'W=$(pwd); cd ld/s; find "$W/ld" t/../x -delete',
     'W=$(pwd); mkdir new d/t; cd d/t; rmdir "$W/d/t" ../../new',
-    "mkdir d/s/t; cd ld/s; rm ../../ld t/../x ../t/../f ../s/../only",
+    "mkdir d/s/t; cd ld/s; rm ../../ld t/../x ../s/../f ../s/../only",
     'W=$(pwd); cd sub; find "$W/sub" "$W/d/s/../only" ../f -delete',
   ])("is not moved by the command: %s", async (source) => {
     await does(`(${source})`);
@@ -396,7 +413,7 @@ describe.skipIf(!REAL_BASH)("a directory named by its own `.` or `..` stays wher
   it.each([
     "rm -r sub/..",
     "rm -rf sub/../",
-    "rm -rf d/. g",
+    "rm -rf d/.",
     "rm -r ..",
     "rm -rf d/s/..",
     "rm -r .",
@@ -410,7 +427,7 @@ describe.skipIf(!REAL_BASH)("a directory named by its own `.` or `..` stays wher
     await does(source);
   });
 
-  it.each(["rm -r sub/..", "rm -rf d/. d/s/../", "mv sub/.. new", "mv d/. new", "rmdir f/. e/."])(
+  it.each(["rm -r sub/..", "rm -rf d/.", "mv sub/.. new", "mv d/. new", "rmdir f/. e/."])(
     "says so as the host does: %s",
     async (source) => {
       await agrees(source);

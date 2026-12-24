@@ -5,7 +5,7 @@
 // `rm -rf` on a 5,000-file tree O(1) rather than O(files).
 
 import { basename, dirname, join } from "../../fs/path.js";
-import type { CopyEntry } from "../../fs/types.js";
+import type { CopyEntry, Stat } from "../../fs/types.js";
 import type { ByteStream } from "../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../exec/context.js";
 import { hasParentStep, mayBeRerouted, resolve, resolveAgain } from "../exec/operand-path.js";
@@ -160,7 +160,6 @@ export const mv: Command = (context) => {
   if (paths.length > 1 && !intoDirectory) {
     return fail(context, `target '${operands[paths.length] ?? ""}' is not a directory`, 2);
   }
-  let status = 0;
   for (const [index, path] of paths.entries()) {
     const operand = operands[index] ?? "";
     // What moved before, or the link it replaced, may be on the way to a later `..`.
@@ -168,19 +167,15 @@ export const mv: Command = (context) => {
       index > 0 && mayBeRerouted(operand) ? resolveAgain(context, operand, path) : path;
     const stat = entryAt(context.fs, source);
     if (typeof stat === "string") {
-      context.warn(`cannot stat '${operand}': ${stat}`);
-      status = 1;
-      continue;
+      return fail(context, `cannot stat '${operand}': ${stat}`);
     }
     if (namesItself(operand)) {
       const shown = `'${operand}' to '${operands[paths.length] ?? ""}'`;
-      context.warn(`cannot move ${shown}: Device or resource busy`);
-      status = 1;
-      continue;
+      return fail(context, `cannot move ${shown}: Device or resource busy`);
     }
     context.fs.rename(source, intoDirectory ? join(destination, basename(source)) : destination);
   }
-  return result(nothing(), status);
+  return result(nothing());
 };
 
 export const rm: Command = (context) => {
@@ -197,12 +192,28 @@ export const rm: Command = (context) => {
       return force ? result(nothing()) : fail(context, "missing operand", 2);
     }
 
+    // Every operand is looked at first: nothing is removed when one cannot be.
+    const entries: Array<{ operand: string; path: string; type: Stat["type"] }> = [];
+    for (const operand of parsed.operands) {
+      const path = resolve(context, operand);
+      const found = removable(context, path, recursive);
+      if (found === NO_SUCH_FILE && force) continue;
+      if (typeof found === "string") {
+        return fail(context, `cannot remove '${operand}': ${found}`);
+      }
+      if (namesItself(operand)) {
+        const refused = "refusing to remove '.' or '..' directory";
+        return fail(context, `${refused}: skipping '${operand}'`);
+      }
+      entries.push({ operand, path, type: found.type });
+    }
+
     let status = 0;
     let paths: string[] = [];
     let rerouting = false;
     let removed = false;
-    const first = parsed.operands.map((operand) => ({ operand, path: resolve(context, operand) }));
-    for (const { operand, path: before } of first) {
+    for (const { operand, path, type } of entries) {
+      let target = path;
       // Removing a link or a directory may change where a later `..` leads, so that
       // one waits for it; everything else is removed in one call.
       if (rerouting && mayBeRerouted(operand)) {
@@ -211,28 +222,18 @@ export const rm: Command = (context) => {
         rerouting = false;
         removed = true;
       }
-      const again = removed && mayBeRerouted(operand);
-      const path = again ? resolveAgain(context, operand, before) : before;
-      const stat = entryAt(context.fs, path);
-      if (stat === NO_SUCH_FILE && force) continue;
-      const itself = namesItself(operand);
-      const reason =
-        typeof stat === "string"
-          ? stat
-          : (itself || stat.type === "dir") && !recursive
-            ? IS_A_DIRECTORY
-            : null;
-      if (reason !== null || itself) {
-        context.warn(
-          reason === null
-            ? `refusing to remove '.' or '..' directory: skipping '${operand}'`
-            : `cannot remove '${operand}': ${reason}`,
-        );
-        status = 1;
-        continue;
+      if (removed && mayBeRerouted(operand)) {
+        target = resolveAgain(context, operand, path);
+        const found = removable(context, target, recursive);
+        if (found === NO_SUCH_FILE && force) continue;
+        if (typeof found === "string") {
+          context.warn(`cannot remove '${operand}': ${found}`);
+          status = 1;
+          continue;
+        }
       }
-      paths.push(path);
-      rerouting ||= typeof stat !== "string" && stat.type !== "file";
+      paths.push(target);
+      rerouting ||= type !== "file";
     }
 
     // A range delete: one call, whatever the subtree holds.
@@ -243,6 +244,12 @@ export const rm: Command = (context) => {
     throw error;
   }
 };
+
+/** The entry `rm` would remove, or why it cannot. */
+function removable(context: CommandContext, path: string, recursive: boolean): Stat | string {
+  const found = entryAt(context.fs, path);
+  return typeof found !== "string" && found.type === "dir" && !recursive ? IS_A_DIRECTORY : found;
+}
 
 export const mkdir: Command = (context) => {
   try {
