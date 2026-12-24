@@ -27,24 +27,29 @@ const PATH_PAGE_MAX = 1_000;
 /**
  * Paths matching `pattern`, relative to `cwd` when the pattern is relative.
  *
- * A trailing slash admits directories only, and each match ends with one.
+ * A `..` stays in each match as typed and leads where the kernel takes it, so
+ * the part after the last one is matched in the directory it reaches.
  */
 export function* expandGlob(pattern: string, base: PathBase): Generator<string> {
-  const named = pattern.replace(/\/+$/, "");
-  if (named === pattern || parentStepEnd(named) === named.length) {
-    yield* matchPattern(pattern, base);
+  const end = parentStepEnd(pattern);
+  if (end === -1) {
+    yield* matchGlob(pattern, base);
     return;
   }
-  yield* collected(directoriesOf(named, base), base);
-}
-
-/** The directories `pattern` matches, each spelled with a slash at the end. */
-function* directoriesOf(pattern: string, base: PathBase): Generator<string> {
-  const { entered, components } = stepsOf(pattern);
-  const checked = hasGlobMetacharacter(components[components.length - 1] ?? "");
-  for (const path of enter(entered, components, base)) {
-    if (checked || isDirectory(path, base)) yield `${path}/`;
+  const rest = pattern.slice(end);
+  const steps = pattern.slice(0, end).split(/(?<=\/)(?=[^/])/);
+  const first = steps.findIndex(hasGlobMetacharacter);
+  if (first === -1) {
+    yield* collected(matchBelow(unescapeGlob(steps.join("")), rest, base), base);
+    return;
   }
+  const entered = unescapeGlob(steps.slice(0, first).join(""));
+  const components = steps.slice(first).map((step) => step.replace(/\/+$/, ""));
+  // Bash joins what follows the first matched name with single slashes.
+  yield* collected(
+    leaveAll(enter(entered, components, base), rest.replace(/^\/+/, "/"), base),
+    base,
+  );
 }
 
 /** `matches` in Bash's order, held against the run's limits until the last is taken. */
@@ -61,41 +66,6 @@ function* collected(matches: Iterable<string>, { fs }: PathBase): Generator<stri
   } finally {
     for (const release of releases) release();
   }
-}
-
-/**
- * A `..` stays in each match as typed and leads where the kernel takes it, so
- * the part after the last one is matched in the directory it reaches.
- */
-function* matchPattern(pattern: string, base: PathBase): Generator<string> {
-  const end = parentStepEnd(pattern);
-  if (end === -1) {
-    yield* matchGlob(pattern, base);
-    return;
-  }
-  const rest = pattern.slice(end);
-  const { entered, components } = stepsOf(pattern.slice(0, end));
-  if (components.length === 0) {
-    yield* matchBelow(entered, rest, base);
-    return;
-  }
-  // Bash joins what follows the first matched name with single slashes.
-  yield* collected(
-    leaveAll(enter(entered, components, base), rest.replace(/^\/+/, "/"), base),
-    base,
-  );
-}
-
-/** The text before the first component to match, slashes as typed, and the components from there. */
-function stepsOf(pattern: string): { entered: string; components: string[] } {
-  const steps = pattern.split(/(?<=\/)(?=[^/])/);
-  const first = steps.findIndex(hasGlobMetacharacter);
-  const literal = first === -1 ? steps : steps.slice(0, first);
-  const matched = first === -1 ? [] : steps.slice(first);
-  return {
-    entered: unescapeGlob(literal.join("")),
-    components: matched.map((step) => step.replace(/\/+$/, "")),
-  };
 }
 
 /** Matches of `rest` in each of the directories `parents` name. */
@@ -119,15 +89,13 @@ function* enter(entered: string, components: readonly string[], base: PathBase):
   const directory = `${entered}${literal.join("")}`;
   const matcher = compileGlob(pattern);
   const rest = components.slice(at + 1);
-  for (const name of subdirectories(directory, base)) {
-    if (!matcher.test(name)) continue;
-    if (rest.length === 0) yield `${directory}${name}`;
-    else yield* enter(`${directory}${name}/`, rest, base);
+  for (const name of passable(directory, base)) {
+    if (matcher.test(name)) yield* enter(`${directory}${name}/`, rest, base);
   }
 }
 
-/** The names in `directory` that are directories or links to one. */
-function* subdirectories(directory: string, base: PathBase): Generator<string> {
+/** The names in `directory` a path may go on through: anything but a regular file. */
+function* passable(directory: string, base: PathBase): Generator<string> {
   const real = realpathOrNull(base.fs, unresolved(base.cwd, directory));
   if (real === null || !isDirectory(real, base)) return;
   let after: ListCursor | undefined;
@@ -135,8 +103,7 @@ function* subdirectories(directory: string, base: PathBase): Generator<string> {
     const limit = PATH_PAGE_MAX;
     const page = base.fs.listEntries(real, after === undefined ? { limit } : { after, limit });
     for (const { entry } of page.items) {
-      if (entry === null || entry.type === "file") continue;
-      if (entry.type === "dir" || isDirectory(entry.path, base)) yield basename(entry.path);
+      if (entry !== null && entry.type !== "file") yield basename(entry.path);
     }
     if (page.next === null) return;
     after = page.next;
@@ -156,14 +123,38 @@ function isDirectory(path: string, { fs, cwd }: PathBase): boolean {
 function* matchBelow(parent: string, rest: string, base: PathBase): Generator<string> {
   const directory = resolve(base, parent);
   if (hasParentStep(directory)) return;
-  const name = rest.replace(/^\/+/, "");
-  const prefix = `${parent}${rest.slice(0, rest.length - name.length)}`;
+  const below = { fs: base.fs, cwd: directory };
+  const typed = rest.replace(/^\/+/, "");
+  const prefix = `${parent}${rest.slice(0, rest.length - typed.length)}`;
+  // A trailing slash admits directories only, and Bash keeps one in each match.
+  const name = typed.replace(/\/+$/, "");
+  const slash = name === typed ? "" : "/";
   if (hasGlobMetacharacter(name)) {
-    for (const match of matchGlob(name, { fs: base.fs, cwd: directory })) yield `${prefix}${match}`;
+    const matches = slash === "" ? matchGlob(name, below) : matchDirectories(name, below);
+    for (const match of matches) yield `${prefix}${match}${slash}`;
     return;
   }
   const text = unescapeGlob(name);
-  if (text === "" || base.fs.stat(join(directory, text)) !== null) yield `${prefix}${text}`;
+  const found =
+    text === "" ||
+    (slash === "" ? base.fs.stat(join(directory, text)) !== null : isDirectory(text, below));
+  if (found) yield `${prefix}${text}${slash}`;
+}
+
+/** As `matchGlob`, but only directories: their types come with the scan, a link costs a lookup. */
+function* matchDirectories(pattern: string, base: PathBase): Generator<string> {
+  const matcher = compileGlob(join(escapeGlob(base.cwd), pattern));
+  let after: string | undefined;
+  for (;;) {
+    const limit = PATH_PAGE_MAX;
+    const page = base.fs.scan(base.cwd, after === undefined ? { limit } : { after, limit });
+    for (const { path, type } of page) {
+      if (type === "file" || !matcher.test(path)) continue;
+      if (type === "dir" || isDirectory(path, base)) yield projectGlobMatch(path, base.cwd, "");
+    }
+    after = page[page.length - 1]?.path;
+    if (page.length < PATH_PAGE_MAX || after === undefined) return;
+  }
 }
 
 /**

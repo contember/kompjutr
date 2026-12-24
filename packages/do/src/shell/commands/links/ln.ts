@@ -162,8 +162,7 @@ function linkOne(
     return report("No such file or directory");
   }
 
-  // Before anything is removed: the way to the source may lead through it.
-  const sourcePath = settings.symbolic ? null : resolve(context, source);
+  const early = settings.symbolic ? null : resolve(context, source);
   try {
     const existing = context.fs.stat(path);
     if (existing !== null && settings.force) {
@@ -175,9 +174,12 @@ function linkOne(
       if (existing.type !== "dir") context.fs.removeFiles([path]);
     }
 
-    if (sourcePath === null) {
+    if (early === null) {
       context.fs.symlink(target, path);
     } else {
+      // A process keeps the working directory whose link it has just removed.
+      const stays = targetOf(context, context.cwd) !== null;
+      const sourcePath = stays ? resolve(context, source) : early;
       if (context.fs.stat(sourcePath)?.type === "symlink") {
         throw new UsageError("hard links to symbolic links are not supported");
       }

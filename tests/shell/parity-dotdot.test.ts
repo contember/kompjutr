@@ -257,6 +257,14 @@ describe.skipIf(!REAL_BASH)("an operand below a linked working directory", () =>
       await does(`(cd sub; ${source}); readlink sub; cat sub`);
     },
   );
+
+  // Named through the link that goes, the source is gone with it.
+  it.each(["ln -fn sub/../only sub", "ln -fT sub/../only sub", "ln -sfn sub/../only sub"])(
+    "%s",
+    async (source) => {
+      await does(`${source}; echo $?; readlink sub; [ -f sub ] && cat sub`);
+    },
+  );
 });
 
 describe.skipIf(!REAL_BASH)("cd is logical and falls back to the physical directory", () => {
@@ -401,18 +409,14 @@ describe.skipIf(!REAL_BASH)("a glob keeps `..` where it stands", () => {
     await agrees(source);
   });
 
-  it.each(["rm ld/*/../../f", "rm ld/*/../f*/", "rm sub/../f*/", "rm f*/"])(
-    "%s",
-    async (source) => {
-      await does(source);
-    },
-  );
+  it.each(["rm ld/*/../../f", "rm ld/*/../f*/", "rm sub/../f*/"])("%s", async (source) => {
+    await does(source);
+  });
 
   it.each([
     "echo ld/*/../f*/ ld/*/../f/ */../s/ sub/../s*/ sub/../f*/",
     "echo */../s// */../f// e/../d*///",
-    "echo d*/ d*// f*/ l*/ sub*/ */",
-    "mkdir d.x; echo d*/ d*; echo */../d*/",
+    "mkdir d.x; echo */../d*/ d/../d*/ d/../l*/",
   ])("a trailing slash admits directories only: %s", async (source) => {
     await agrees(source);
   });

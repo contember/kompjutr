@@ -232,12 +232,13 @@ An operand that is missing, or whose `..` is refused, is reported and the rest
 are still done, with status 1. An error from the write itself still stops the
 command: `mkdir -p file new` makes neither.
 
-A glob with a `*` before a `..` makes a few lookups for each directory it goes
-through, all counted against `maxOperations`. A glob that ends in a slash matches
-directories only.
+A glob with a `*` before a `..` makes about two lookups for each directory it
+goes through, all counted against `maxOperations`, so above some 5,000 directories
+it is refused. A glob with a `..` that ends in a slash matches directories only;
+without a `..` it still matches files too.
 
 A path may follow 40 links, as in the kernel, but the count starts again after its
-last `..`. A path with more than 40 in total is therefore taken where a host says
+last `..`. A path with more than 40 in total may therefore be taken where a host says
 `Too many levels of symbolic links`. It leads to the file it names, and a loop is
 still refused.
 

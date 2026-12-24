@@ -95,17 +95,25 @@ describe("a `..` in a path", () => {
     );
   });
 });
-describe("a glob that ends in a slash", () => {
-  it("reads types from the listing, not one by one", async () => {
+describe("a glob among many entries", () => {
+  const crowded = (): Shell => {
     const fs = createFilesystem(new TestDatabase());
     const names = Array.from({ length: 1_500 }, (_, at) => String(at).padStart(4, "0"));
-    fs.makeDirectories(names.map((name) => `/repo/dir${name}`));
-    fs.writeFiles(names.map((name) => ({ path: `/repo/file${name}`, bytes: ENCODER.encode("") })));
-    fs.symlink("dir0000", "/repo/link");
-    const run = await createShell({ fs, cwd: "/repo" }).run("echo */ | wc -w");
-    expect(run.stdout.trim()).toBe("1501");
-    // Two to find the directory, a page per 1,000 entries, one for the link.
-    expect(run.operations).toBeLessThanOrEqual(8);
+    fs.makeDirectories(["/repo/dir0000/src", ...names.map((name) => `/repo/dir${name}`)]);
+    fs.writeFiles(names.map((name) => ({ path: `/repo/link${name}`, target: "dir0000" })));
+    return createShell({ fs, cwd: "/repo" });
+  };
+
+  it("without a `..` stays one indexed query, whatever it ends in", async () => {
+    for (const pattern of ["*/src", "*/src/", "*/*/", "*/z*/", "z*/"]) {
+      expect((await crowded().run(`echo ${pattern}`)).operations, pattern).toBe(1);
+    }
+  });
+
+  it("with a `..` asks only about the names it matched", async () => {
+    for (const pattern of ["dir0000/../dir0001/", "dir000[1]/../dir0002", "dir000[1]/../dir*2/"]) {
+      expect((await crowded().run(`echo ${pattern}`)).operations, pattern).toBeLessThanOrEqual(12);
+    }
   });
 });
 describe("a search does not scale with the tree", () => {
