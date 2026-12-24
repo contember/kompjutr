@@ -40,12 +40,7 @@ export const cp: Command = (context) => {
       return fail(context, "usage: cp [-r] SOURCE... DEST", 2);
     }
 
-    // For `cp -r from/. to` a look at `to` itself tells whether it is a link, at no extra cost.
-    const itself = recursive && operands.slice(0, -1).some(namesItself);
-    const found = itself ? entryAt(context.fs, destination) : NO_SUCH_FILE;
-    const plain = typeof found !== "string" && found.type === "dir";
-    const intoDirectory = plain || namesDirectory(context.fs, destination);
-    let contentsTo = plain ? destination : null;
+    const intoDirectory = namesDirectory(context.fs, destination);
     const destinationOperand = operands[paths.length] ?? "";
     if (paths.length > 1 && !intoDirectory) {
       return fail(context, `target '${destinationOperand}' is not a directory`, 2);
@@ -78,15 +73,7 @@ export const cp: Command = (context) => {
         status = 1;
         continue;
       }
-      // `cp -r from/. to` and `from/..` copy what the directory holds, not the directory.
-      const contents = recursive && intoDirectory && stat.type === "dir" && namesItself(operand);
-      if (contents) contentsTo ??= context.fs.realpath(destination);
-      const target =
-        contents && contentsTo !== null
-          ? contentsTo
-          : intoDirectory
-            ? join(destination, basename(source))
-            : destination;
+      const target = intoDirectory ? join(destination, basename(source)) : destination;
 
       // A copied link or directory may be on the way to a later `..`.
       rerouted ||= stat.type !== "file";
@@ -100,7 +87,6 @@ export const cp: Command = (context) => {
         status = 1;
         continue;
       }
-      // Also refuses a copy into itself before anything is copied.
       copyEntries(context, [{ source, destination: target }]);
       copySubtree(context, source, target);
     }

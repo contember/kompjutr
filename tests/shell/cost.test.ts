@@ -157,12 +157,13 @@ describe("arguments that are not paths, or lead nowhere", () => {
     expect(shared.operations).toBeLessThanOrEqual(502);
   });
 
-  it("copy the contents of a directory at the cost of copying it", async () => {
+  it("name a directory by its own `.` at the cost of copying it", async () => {
     // `mkdir` takes two operations and the look at the destination one; then a look at each
     // source, its own entry, a page of what it holds, and the copy of that.
     expect((await run("mkdir e; cp -r d/. e")).operations).toBe(3 + 4);
     expect((await run(`mkdir e; cp -r${" d/.".repeat(50)} e`)).operations).toBe(3 + 50 * 4);
     expect((await run("mkdir e; cp d/. e")).operations).toBe(3 + 1);
+    expect((await run("cp -r d/. new")).operations).toBe((await run("cp -r d new")).operations);
   });
 });
 describe("a glob among many entries", () => {
