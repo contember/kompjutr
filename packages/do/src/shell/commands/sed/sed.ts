@@ -3,6 +3,7 @@
 // `-i` holds a file's output against the retained budget and publishes it
 // once, so a failed script leaves the file unchanged.
 
+import type { Stat } from "../../../fs/types.js";
 import { type ByteStream, concat, decode, empty, encode, NEWLINE } from "../../exec/bytes.js";
 import {
   type Command,
@@ -11,8 +12,9 @@ import {
   result,
 } from "../../exec/context.js";
 import { resolve } from "../../exec/execute.js";
+import { isFilesystemError } from "../../exec/redirections.js";
 import { parseFlags, UsageError } from "../flags.js";
-import { IS_A_DIRECTORY, openForRead } from "../operand.js";
+import { IS_A_DIRECTORY, NOT_A_DIRECTORY, openForRead } from "../operand.js";
 import { streamFile } from "../read.js";
 import { type Address, parseScripts, type SedCommand, SedScriptError } from "./script.js";
 
@@ -53,8 +55,13 @@ export const sed: Command = async (context) => {
     if (operand === "-" && !inPlace) return context.stdin ?? empty();
     const path = resolve(context.cwd, operand);
     const opened = openForRead(context.fs, path);
-    if (opened.kind === "file") return streamFile(context, path, opened.size, "sed input");
-    const reason = opened.kind === "directory" ? IS_A_DIRECTORY : opened.reason;
+    let reason = IS_A_DIRECTORY;
+    if (opened.kind === "unreadable") reason = opened.reason;
+    else if (opened.kind === "file") {
+      // Checked before `-i` writes: `link/` must not replace the link.
+      if (!operand.endsWith("/")) return streamFile(context, path, opened.size, "sed input");
+      reason = NOT_A_DIRECTORY;
+    }
     context.warn(`can't read ${operand}: ${reason}`);
     status = 2;
     return null;
@@ -64,9 +71,9 @@ export const sed: Command = async (context) => {
     if (operands.length === 0) throw new UsageError("no input files");
     for (const operand of operands) {
       const path = resolve(context.cwd, operand);
-      const entry = context.fs.stat(path);
+      const entry = entryAt(context, path);
       const source =
-        entry?.type === "file"
+        entry?.type === "file" && !operand.endsWith("/")
           ? streamFile(context, path, entry.size, "sed input")
           : readable(operand);
       if (source === null) continue;
@@ -111,6 +118,16 @@ export const sed: Command = async (context) => {
     truncated: () => false,
   };
 };
+
+/** What the path itself is; `readable` words the failure of one that does not resolve. */
+function entryAt(context: CommandContext, path: string): Stat | null {
+  try {
+    return context.fs.stat(path);
+  } catch (error) {
+    if (!isFilesystemError(error)) throw error;
+    return null;
+  }
+}
 
 /** GNU `sed -i` puts a regular file in place of a symlink and leaves its target alone. */
 function replaceLink(

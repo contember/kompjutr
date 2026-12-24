@@ -91,6 +91,12 @@ export const tail: Command = (context) => {
 
     const byteSelection = bytes.selection;
     const lineStart = fromLine;
+    // uutils tail opens nothing when it keeps nothing, so no operand can fail.
+    const keepsNothing =
+      byteSelection === null
+        ? lineStart === null && wanted === 0
+        : !byteSelection.from && byteSelection.count === 0;
+    if (keepsNothing) return result(empty());
     /** One operand's tail, or why it has none; `-` is standard input. */
     const select = (operand: string): ByteStream | string => {
       if (operand === "-") {

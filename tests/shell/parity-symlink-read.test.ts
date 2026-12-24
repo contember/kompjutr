@@ -113,6 +113,7 @@ describe.skipIf(!REAL_BASH)("a symlink that names no file fails as the host tool
       `head g ${path} l`,
       `tail ${path}`,
       `tail -c +2 ${path}`,
+      `tail -n 0 ${path}`,
       `tail g ${path} l`,
       `wc ${path}`,
       `wc g ${path} l`,
@@ -138,6 +139,8 @@ describe.skipIf(!REAL_BASH)("a symlink that names no file fails as the host tool
     "head -c 0 d",
     "head g d l",
     "head nope g",
+    "tail -n 0 g d nope",
+    "tail -c 0 d",
     "cat d | head",
     "cat nope | head",
   ])("%s", async (source) => {
@@ -152,6 +155,9 @@ describe.skipIf(!REAL_BASH)("a symlink to a directory is entered where the host 
     "ls -1 ld g dangling loop1",
     "ls -R ld",
     "ls -d ld ld/",
+    "ls dangling/; echo $?",
+    "ls -ld ld | cut -c1; ls -ld ld/ | cut -c1",
+    "ls -l ld | wc -l",
     "grep -r two ld | sort",
     "rg two ld | sort",
   ])("%s", async (source) => {
@@ -164,6 +170,22 @@ describe.skipIf(!REAL_BASH)("sed -i replaces a symlink and leaves its target alo
     "chmod 640 g; sed -i s/o/0/ l; cat l; cat g; readlink l; stat -c '%a %F' l",
     "sed -i s/o/0/ chain; cat chain; cat l; readlink l",
     "sed -i s/o/0/ ld/up; cat d/up; cat g",
+    "sed -i s/o/0/ l/; echo $?; readlink l; cat g",
+    "sed -i s/o/0/ loop1/f; echo $?",
+  ])("%s", async (source) => {
+    await agrees(source);
+  });
+});
+
+describe.skipIf(!REAL_BASH)("cp and mv put a file into a linked directory", () => {
+  it.each([
+    "cp g ld; echo $?; ls d; readlink ld",
+    "mv g ld; echo $?; ls d; readlink ld",
+    "cp g ld/; ls d; readlink ld",
+    "cp g big ld; echo $?; ls d",
+    "mv g big ld; echo $?; ls . d",
+    "mv g loop1; echo $?; cat loop1",
+    "mv g dangling; echo $?; cat dangling",
   ])("%s", async (source) => {
     await agrees(source);
   });
