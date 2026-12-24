@@ -7,7 +7,7 @@ import type { DiagnosticPort } from "./compound/frame.js";
 import type { BoundedFs } from "./context.js";
 import { isFilesystemError, strerror } from "./errno.js";
 import { DROPPED, type ShellExpansion } from "./expansion/shell-expansion.js";
-import { hasParentStep, resolve } from "./operand-path.js";
+import { hasParentStep, mayBeSameFile, resolve } from "./operand-path.js";
 import type {
   FileDestination,
   HeldChunk,
@@ -189,7 +189,7 @@ async function expandOrFail<T>(expanded: Promise<T>, fatal: boolean): Promise<T>
 export async function openRedirectionFiles(
   redirections: ResolvedRedirections,
   fs: BoundedFs,
-  mayRead: (path: string) => boolean,
+  mayRead: (file: FileDestination) => boolean,
 ): Promise<void> {
   // The stdout file opened last among the outputs is created by the write itself,
   // unless the command may also read it: Bash truncates it before the read. A path
@@ -199,8 +199,8 @@ export async function openRedirectionFiles(
   const deferred =
     lastOutput === redirections.stdout &&
     !hasParentStep(lastOutput.path) &&
-    !redirections.files.some((file) => file.kind === "input" && file.path === lastOutput.path) &&
-    !mayRead(lastOutput.path)
+    !redirections.files.some((file) => file.kind === "input" && mayBeSameFile(file, lastOutput)) &&
+    !mayRead(lastOutput)
       ? lastOutput
       : undefined;
   let passed: FileDestination | undefined;

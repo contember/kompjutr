@@ -8,7 +8,12 @@ import { basename, dirname, join } from "../../fs/path.js";
 import type { CopyEntry } from "../../fs/types.js";
 import type { ByteStream } from "../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../exec/context.js";
-import { hasParentStep, mayBeRerouted, resolve } from "../exec/operand-path.js";
+import {
+  hasParentStep,
+  holdWorkingDirectory,
+  mayBeRerouted,
+  resolve,
+} from "../exec/operand-path.js";
 import { isFilesystemError } from "../exec/redirections.js";
 import { parseFlags, UsageError } from "./flags.js";
 import {
@@ -34,6 +39,7 @@ export const cp: Command = (context) => {
       (flag) => flag.name === "-r" || flag.name === "-R" || flag.name === "--recursive",
     );
     const operands = parsed.operands;
+    holdWorkingDirectory(context, operands.slice(0, -1));
     const paths = operands.map((operand) => resolve(context, operand));
     const destination = paths.pop();
     if (destination === undefined || paths.length === 0) {
@@ -58,7 +64,6 @@ export const cp: Command = (context) => {
     // rest are copied, and the exit status is 1.
     let status = 0;
     let rerouted = false;
-    let contentsTo: string | null = null;
     for (const [index, path] of paths.entries()) {
       const operand = operands[index] ?? "";
       const source = rerouted ? resolve(context, operand) : path;
@@ -74,11 +79,8 @@ export const cp: Command = (context) => {
         continue;
       }
       // `cp -r from/. to` and `from/..` copy what the directory holds, not the directory.
-      let target = intoDirectory ? join(destination, basename(source)) : destination;
-      if (intoDirectory && stat.type === "dir" && namesItself(operand)) {
-        contentsTo ??= context.fs.realpath(destination);
-        target = contentsTo;
-      }
+      const contents = intoDirectory && stat.type === "dir" && namesItself(operand);
+      const target = intoDirectory && !contents ? join(destination, basename(source)) : destination;
 
       // A copied link or directory may be on the way to a later `..`.
       rerouted ||= stat.type !== "file";
@@ -92,7 +94,7 @@ export const cp: Command = (context) => {
         status = 1;
         continue;
       }
-      copyEntries(context, [{ source, destination: target }]);
+      if (!contents) copyEntries(context, [{ source, destination: target }]);
       copySubtree(context, source, target);
     }
 
@@ -142,6 +144,7 @@ function copySubtree(context: CommandContext, source: string, target: string): v
 
 export const mv: Command = (context) => {
   const operands = context.argv;
+  holdWorkingDirectory(context, operands.slice(0, -1));
   const paths = operands.map((operand) => resolve(context, operand));
   const destination = paths.pop();
   if (destination === undefined || paths.length === 0) {
@@ -190,9 +193,7 @@ export const rm: Command = (context) => {
     let status = 0;
     let paths: string[] = [];
     let rerouting = false;
-    // The working directory is fixed before the first removal, as in a process.
-    const climbing = parsed.operands.find((path) => hasParentStep(path) && !mayBeRerouted(path));
-    if (climbing !== undefined) resolve(context, climbing);
+    holdWorkingDirectory(context, parsed.operands);
     for (const operand of parsed.operands) {
       // Removing a link or a directory may change where a later `..` leads, so that
       // one waits for it; everything else is removed in one call.

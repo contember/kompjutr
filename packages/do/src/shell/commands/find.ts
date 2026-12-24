@@ -8,7 +8,7 @@ import { type ByteStream, owned } from "../exec/bytes.js";
 import { type Command, fail } from "../exec/context.js";
 import { displayUnder } from "../exec/display.js";
 import { escapeGlob, sqlGlobFor } from "../exec/glob.js";
-import { mayBeRerouted, resolve } from "../exec/operand-path.js";
+import { holdWorkingDirectory, mayBeRerouted, resolve } from "../exec/operand-path.js";
 import { Deleter } from "./find/delete.js";
 import { type Candidate, type Evaluation, evaluate } from "./find/evaluate.js";
 import { ExecRunner } from "./find/exec.js";
@@ -60,6 +60,7 @@ export const find: Command = (context) => {
     missing = true;
   };
   const stream = (async function* (): AsyncGenerator<Uint8Array, void, undefined> {
+    if (deleter !== null) holdWorkingDirectory(context, command.startingPoints);
     for (const operand of command.startingPoints) {
       // What was deleted before may be on the way to this one.
       if (mayBeRerouted(operand)) deleter?.flush();

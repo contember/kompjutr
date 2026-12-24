@@ -135,7 +135,9 @@ describe("arguments that are not paths, or lead nowhere", () => {
   it("are not looked up to see whether a command reads its own output", async () => {
     const text = 'import { value } from "../../common/value.js"; // see src/a/b\n'.repeat(1_000);
     expect((await run(`echo '${text}' > a.ts`)).operations).toBe(1);
-    expect((await run(`echo '${text}/a.ts' > a.ts`)).operations).toBe(1);
+    // The same last name: the file is emptied first, as when a command names its own output.
+    expect((await run(`echo '${text}/a.ts' > a.ts`)).operations).toBe(2);
+    expect((await run("echo a{1..50}/../out > out")).operations).toBe(2);
     expect((await run("echo no/../{1..50} > out")).operations).toBe(1);
     expect((await run("ln -s sub/../f l > out")).operations).toBe(4);
   });
@@ -146,11 +148,11 @@ describe("arguments that are not paths, or lead nowhere", () => {
     expect(shared.operations).toBeLessThanOrEqual(501);
   });
 
-  it("do not ask again where the contents of a directory go", async () => {
-    const once = await run("mkdir e; cp -r d/. e");
-    const often = await run(`mkdir e; cp -r${" d/.".repeat(50)} e`);
-    // As on main: the source, its own entry, a page of what it holds, and the copy of that.
-    expect(often.operations - once.operations).toBe(49 * 4);
+  it("copy the contents of a directory for a look at it, a page, and the copy", async () => {
+    // `mkdir` takes two operations and the look at the destination one.
+    expect((await run("mkdir e; cp -r d/. e")).operations).toBe(3 + 3);
+    expect((await run(`mkdir e; cp -r${" d/.".repeat(50)} e`)).operations).toBe(3 + 50 * 3);
+    expect((await run("mkdir e; cp d/. e")).operations).toBe(3 + 1);
   });
 });
 describe("a glob among many entries", () => {

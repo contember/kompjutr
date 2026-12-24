@@ -143,6 +143,12 @@ describe.skipIf(!REAL_BASH)("`..` after a link to a directory is the target's pa
     "cp -r d/. e; ls e",
     "cp -r e/. sub; ls -d sub; readlink sub",
     "rm sub; echo new > ld/s/../f",
+    // Bash empties the output before the command reads it, by whatever name.
+    "cd sub; sort ../s/x > x",
+    "cd sub; sort x > ../s/x",
+    "cd sub; sort < ../s/x > x",
+    "cd sub; sort < x > ../s/x",
+    "sort sub/../f f > f",
   ])("%s", async (source) => {
     await does(source);
   });
@@ -252,8 +258,40 @@ describe.skipIf(!REAL_BASH)("a `..` that only climbs from the working directory"
     // The link the directory was entered through is replaced before `../f` is moved.
     'W=$(pwd); mkdir a; ln -s e a/ld; echo three > e/f; cd ld/s; mv "$W/a/ld" ../f "$W"',
     "mkdir a; ln -s e a/ld; echo three > e/f; cd ld/s; mv ../../a/ld ../f ../..",
+    // One text, two directories: from `/` through the new link, and from where the process is.
+    'W=$(pwd); mkdir a e/s; ln -s e a/ld; echo three > e/f; cd ld/s; mv ../../a/ld ../no "$W/ld/s/../f" ../..',
+    'W=$(pwd); mkdir a e/s; ln -s e a/ld; echo three > e/f; cd ld/s; mv ../../a/ld "$W/ld/s/../no" ../f ../..',
+    'W=$(pwd); mkdir e/s; echo three > e/f; cd ld/s; find "$W/ld" "$W/e/s/../f" ../f -delete',
+    'W=$(pwd); mkdir e/s; echo three > e/f; cd ld/s; rm -r "$W/ld" "$W/e/s/../f" ../f',
+    'W=$(pwd); mkdir z; cd ld/s; mv "$W/ld" ../missing "$W/ld/s/../f" "$W/z"',
+    'W=$(pwd); cd ld/s; rm "$W/ld" "$W/ld/s/../g" ../missing "$W/ld/s/../f"',
+    'W=$(pwd); mkdir a e/s; ln -s e a/ld; echo three > e/f; cd ld/s; mv "$W/a/ld" "$W/ld/s/../no" ../f "$W"',
+    'W=$(pwd); cd ld/s; find "$W/ld" ../s/../only -delete',
+    'W=$(pwd); cd ld/s; find "$W/ld" t/../x -delete',
+    'W=$(pwd); mkdir new d/t; cd d/t; rmdir "$W/d/t" ../../new',
+    "mkdir d/s/t; cd ld/s; rm ../../ld t/../x ../t/../f ../s/../only",
+    "mkdir -p a d/s/t e/s; ln -s e a/ld; echo three > e/f; cd ld/s; mv ../../a/ld ../s/../f t/../x ../..",
+    "mkdir -p a d/s/t e/s; ln -s e a/ld; echo three > e/f; cd ld/s; cp -r ../../a/. ../s/../f t/../x ../..",
+    'W=$(pwd); cd sub; find "$W/sub" "$W/d/s/../only" ../f -delete',
   ])("is not moved by the command: %s", async (source) => {
     await does(`(${source})`);
+  });
+});
+
+// The shell keeps its directory by name, so Bash goes on where this refuses.
+describe("a `..` below a working directory whose link is gone", () => {
+  it.each([
+    "cd sub; rm ../../sub; rm ../f",
+    "cd sub; rm ../../sub; rm -r ../../d/s ../e",
+    "cd sub; rm ../../sub; echo hi > ../f",
+    "cd sub; rm ../../sub; sed -i s/o/0/ ../f",
+    "cd sub; mv ../../sub ../../other; mv ../f ../g",
+  ])("changes no file: %s", async (source) => {
+    const { ours } = await compareWithBash(
+      `${LINKS}; (${source}) 2> /dev/null; cat f g d/f d/s/x e/keep`,
+      { tree: TREE, env: { name: "" } },
+    );
+    expect(new TextDecoder().decode(ours.stdout)).toBe("one\ngee\ntwo\nex\nkeep\n");
   });
 });
 

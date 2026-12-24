@@ -248,9 +248,11 @@ last `..`. A path with more than 40 in total may therefore be taken where a host
 `Too many levels of symbolic links`. It leads to the file it names, and a loop is
 still refused.
 
-The working directory is remembered by its logical path. Once a command removes or
-replaces the link it was entered through, a relative operand of the next one is
-refused or leads where the new link does, unlike in a process.
+The working directory is remembered by its logical path, unlike in a process. Once
+the link it was entered through, or the directory itself, is moved or removed, the
+next command's `..` below it is refused, and other relative operands are missing or
+lead where a new link does. Within one command an operand with a `..` still starts
+where the command did, unless that command moves the directory itself.
 
 ### Functions
 

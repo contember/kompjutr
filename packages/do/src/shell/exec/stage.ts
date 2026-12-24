@@ -3,6 +3,7 @@
 // command, an executor builtin, or a compound body — and wraps its output for
 // routing.
 
+import { normalize } from "../../fs/path.js";
 import type { PlannedCompound, PlannedStage } from "../plan/types.js";
 import { type ExpandedArguments, ExpansionFailure } from "./arguments.js";
 import { type ByteStream, close, isAsyncByteStream, line } from "./bytes.js";
@@ -21,7 +22,7 @@ import { runRoutedCompound } from "./compound/routed.js";
 import { StreamCursor } from "./compound/stdin.js";
 import type { BoundedFs, CommandResult } from "./context.js";
 import { ShellExpansion } from "./expansion/shell-expansion.js";
-import { isSamePath } from "./operand-path.js";
+import { mayBeSameFile, unresolved } from "./operand-path.js";
 import {
   AmbiguousRedirect,
   isFilesystemError,
@@ -32,7 +33,12 @@ import {
   resolveRedirections,
   TargetExpansionFailure,
 } from "./redirections.js";
-import type { HeldChunk, OutputDestination, ResolvedRedirections } from "./routing-types.js";
+import type {
+  FileDestination,
+  HeldChunk,
+  OutputDestination,
+  ResolvedRedirections,
+} from "./routing-types.js";
 import { commandTarget, expandCommandWords, type Runner } from "./simple.js";
 import { diagnosticsFor, rethrowAfterCommandCleanup, stageOutput } from "./stage-output.js";
 
@@ -134,10 +140,12 @@ export async function prepareStage(
   try {
     redirections = await resolveRedirections(planned, expansion);
     // A compound body or a function may read anything; a simple command reads what its words name.
-    const mayRead = (path: string): boolean =>
+    const mayRead = (file: FileDestination): boolean =>
       planned.kind !== "command" ||
       (name !== null && frame.shell.functions.has(name)) ||
-      expanded.argv.some((word) => isSamePath(expansion, word, path));
+      expanded.argv.some((operand) =>
+        mayBeSameFile({ operand, path: normalize(unresolved(expansion.cwd, operand)) }, file),
+      );
     await openRedirectionFiles(redirections, runtime.fs, mayRead);
   } catch (error) {
     expanded.release();

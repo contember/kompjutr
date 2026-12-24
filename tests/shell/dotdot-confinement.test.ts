@@ -116,13 +116,23 @@ describe("a mounted view", () => {
   });
 
   it("names a refused path as the view shows it", async () => {
-    base.writeFiles([{ path: "/w/a/loop", target: "loop" }]);
+    base.writeFiles([
+      { path: "/w/a/loop", target: "loop" },
+      { path: "/w/it's/loop", target: "loop" },
+      { path: "/w/it's/file", bytes: ENCODER.encode("x") },
+    ]);
     for (const path of ["README.md/../x", "loop/../x"]) {
       expect(() => view.stat(`${W}/${path}`)).toThrow(`'${W}/`);
       for (const command of ["ls", "stat", "cat", "cp -r", "mv", "find", "rm", "wc"]) {
         const run = await shell.run(`${command} ${path} new`);
         expect(run.stderr, command).not.toContain("/w/");
       }
+    }
+    const quoted = createMountedFilesystem(base, [
+      { path: "/repo", source: "/w/it's", mode: "rw" },
+    ]);
+    for (const path of ["/repo/file/../x", "/repo/loop/../x"]) {
+      expect(() => quoted.stat(path)).toThrow(`'${path}'`);
     }
     expect(await shell.run("ls README.md/../x src/main.ts")).toMatchObject({
       exitCode: 2,

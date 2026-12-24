@@ -22,11 +22,14 @@ function toVirtual(mounts: readonly Mount[], path: string): string {
 }
 
 function rewriteError(error: Error, mounts: readonly Mount[]): void {
-  error.message = error.message.replace(
-    /'(\/[^']*)'/g,
-    (_match, path: string) => `'${toVirtual(mounts, path)}'`,
-  );
-  if ("path" in error && typeof error.path === "string") {
-    error.path = toVirtual(mounts, error.path);
+  const quoted = (message: string): string =>
+    message.replace(/'(\/[^']*)'/g, (_match, path: string) => `'${toVirtual(mounts, path)}'`);
+  if (!("path" in error) || typeof error.path !== "string") {
+    error.message = quoted(error.message);
+    return;
   }
+  // Replaced as a whole: a path may hold the apostrophe that would end it.
+  const shown = toVirtual(mounts, error.path);
+  error.message = error.message.split(`'${error.path}'`).map(quoted).join(`'${shown}'`);
+  error.path = shown;
 }
