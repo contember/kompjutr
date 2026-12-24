@@ -21,7 +21,7 @@ import { runRoutedCompound } from "./compound/routed.js";
 import { StreamCursor } from "./compound/stdin.js";
 import type { BoundedFs, CommandResult } from "./context.js";
 import { ShellExpansion } from "./expansion/shell-expansion.js";
-import { resolve } from "./operand-path.js";
+import { isSamePath } from "./operand-path.js";
 import {
   AmbiguousRedirect,
   isFilesystemError,
@@ -137,7 +137,7 @@ export async function prepareStage(
     const mayRead = (path: string): boolean =>
       planned.kind !== "command" ||
       (name !== null && frame.shell.functions.has(name)) ||
-      expanded.argv.some((word) => resolve(expansion, word) === path);
+      expanded.argv.some((word) => isSamePath(expansion, word, path));
     await openRedirectionFiles(redirections, runtime.fs, mayRead);
   } catch (error) {
     expanded.release();

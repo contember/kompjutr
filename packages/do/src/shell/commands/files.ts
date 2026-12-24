@@ -58,6 +58,7 @@ export const cp: Command = (context) => {
     // rest are copied, and the exit status is 1.
     let status = 0;
     let rerouted = false;
+    let contentsTo: string | null = null;
     for (const [index, path] of paths.entries()) {
       const operand = operands[index] ?? "";
       const source = rerouted ? resolve(context, operand) : path;
@@ -73,12 +74,11 @@ export const cp: Command = (context) => {
         continue;
       }
       // `cp -r from/. to` and `from/..` copy what the directory holds, not the directory.
-      const target =
-        intoDirectory && stat.type === "dir" && namesItself(operand)
-          ? context.fs.realpath(destination)
-          : intoDirectory
-            ? join(destination, basename(source))
-            : destination;
+      let target = intoDirectory ? join(destination, basename(source)) : destination;
+      if (intoDirectory && stat.type === "dir" && namesItself(operand)) {
+        contentsTo ??= context.fs.realpath(destination);
+        target = contentsTo;
+      }
 
       // A copied link or directory may be on the way to a later `..`.
       rerouted ||= stat.type !== "file";
@@ -190,6 +190,9 @@ export const rm: Command = (context) => {
     let status = 0;
     let paths: string[] = [];
     let rerouting = false;
+    // The working directory is fixed before the first removal, as in a process.
+    const climbing = parsed.operands.find((path) => hasParentStep(path) && !mayBeRerouted(path));
+    if (climbing !== undefined) resolve(context, climbing);
     for (const operand of parsed.operands) {
       // Removing a link or a directory may change where a later `..` leads, so that
       // one waits for it; everything else is removed in one call.

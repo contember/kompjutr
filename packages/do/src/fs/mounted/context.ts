@@ -10,7 +10,8 @@ import { confinedResolver, resolveWithin } from "../store/resolve.js";
 import type { RealPath } from "../types.js";
 import { realRealPath } from "./items.js";
 import { type Location, locate } from "./locate.js";
-import { inSource, type Mount, type MountTable, virtualOf } from "./mounts.js";
+import type { Mount, MountTable } from "./mounts.js";
+import { translating } from "./translate.js";
 
 export class ViewContext {
   readonly #ops = new Map<Mount, FilesystemOps>();
@@ -51,31 +52,7 @@ export class ViewContext {
    * ones, so a caller never learns where a mount's source lives.
    */
   translating<T>(mounts: readonly Mount[], work: () => T): T {
-    try {
-      return work();
-    } catch (error) {
-      if (error instanceof Error) rewriteError(error, mounts);
-      throw error;
-    }
-  }
-}
-
-function toVirtual(mounts: readonly Mount[], path: string): string {
-  let best: Mount | undefined;
-  for (const mount of mounts) {
-    if (!inSource(mount, path)) continue;
-    if (best === undefined || mount.base.length > best.base.length) best = mount;
-  }
-  return best === undefined ? path : virtualOf(best, path);
-}
-
-function rewriteError(error: Error, mounts: readonly Mount[]): void {
-  error.message = error.message.replace(
-    /'(\/[^']*)'/g,
-    (_match, path: string) => `'${toVirtual(mounts, path)}'`,
-  );
-  if ("path" in error && typeof error.path === "string") {
-    error.path = toVirtual(mounts, error.path);
+    return translating(mounts, work);
   }
 }
 

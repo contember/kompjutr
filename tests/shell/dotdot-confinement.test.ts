@@ -115,6 +115,22 @@ describe("a mounted view", () => {
     expect(outsideState(base)).toEqual(outside);
   });
 
+  it("names a refused path as the view shows it", async () => {
+    base.writeFiles([{ path: "/w/a/loop", target: "loop" }]);
+    for (const path of ["README.md/../x", "loop/../x"]) {
+      expect(() => view.stat(`${W}/${path}`)).toThrow(`'${W}/`);
+      for (const command of ["ls", "stat", "cat", "cp -r", "mv", "find", "rm", "wc"]) {
+        const run = await shell.run(`${command} ${path} new`);
+        expect(run.stderr, command).not.toContain("/w/");
+      }
+    }
+    expect(await shell.run("ls README.md/../x src/main.ts")).toMatchObject({
+      exitCode: 2,
+      stdout: "src/main.ts\n",
+      stderr: "ls: cannot access 'README.md/../x': No such file or directory\n",
+    });
+  });
+
   it("follows a link that stays inside, and climbs only to what the view shows", async () => {
     expect((await shell.run("cat in/../README.md")).stdout).toBe("# A\n");
     expect((await shell.run("cd in && cat ../README.md && cd /home")).stdout).toBe("# A\n");

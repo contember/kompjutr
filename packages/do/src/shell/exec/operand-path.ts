@@ -7,13 +7,16 @@
 // which is safe because no resolved path has a `..` left in it.
 
 import { filesystemError, hasErrorCode } from "../../fs/errors.js";
-import { join, normalize } from "../../fs/path.js";
+import { basename, join, normalize } from "../../fs/path.js";
 import type { Stat } from "../../fs/types.js";
 import type { BoundedFs } from "./context.js";
 import { isFilesystemError } from "./errno.js";
 
 /** More distinct parents than one command names; past it the memory starts over. */
 const REMEMBERED_MAX = 256;
+
+/** The kernel refuses a longer path. */
+const PATH_MAX = 4_096;
 
 /** Where paths are resolved from. */
 export interface PathBase {
@@ -77,7 +80,9 @@ export function resolve(base: PathBase, operand: string): string {
   const path = unresolved(base.cwd, operand);
   const end = parentStepEnd(path);
   if (end === -1) return normalize(path);
-  const parent = base.fs.parents.at(base.fs, path.slice(0, end), !mayBeRerouted(operand));
+  const parent = mayBeRerouted(operand)
+    ? base.fs.parents.at(base.fs, path.slice(0, end))
+    : base.fs.parents.above(base, path.slice(0, end));
   if (parent === null) return path;
   const rest = normalize(path.slice(end));
   // Nothing follows the `..`, so the result must be the directory, never a link to it.
@@ -95,50 +100,90 @@ export function newName(fs: BoundedFs, path: string): string {
   throw filesystemError("ENOENT", "no such file or directory", path);
 }
 
-/** The store throws for a `..` that leaves nothing; to a caller that path is absent too. */
+/** The store may throw for a `..` that leaves nothing or a file; to a caller that path is absent too. */
 export function absentAsNull(read: () => Stat | null): Stat | null {
   try {
     return read();
   } catch (error) {
-    if (hasErrorCode(error, "ENOENT")) return null;
+    if (hasErrorCode(error, "ENOENT") || hasErrorCode(error, "ENOTDIR")) return null;
     throw error;
   }
 }
 
 /**
- * The directories `..` led to, so `rm ../*` asks once and not once per operand.
- * `BoundedFs` forgets those that may be rerouted before a call that may take away
- * a link or a directory; the executor forgets all before each command, since
- * `git` writes on its own.
+ * Whether an operand is the path of an open file, asked of the store only when
+ * their last names agree. A word such as `echo`'s may be a whole text.
+ */
+export function isSamePath(base: PathBase, operand: string, file: string): boolean {
+  if (operand.length >= PATH_MAX) return false;
+  return basename(operand) === basename(file) && resolve(base, operand) === file;
+}
+
+/**
+ * The directories `..` led to, so `rm x/../*` asks once and not once per operand.
+ * `BoundedFs` forgets what a call may have changed; the executor forgets all
+ * before each command, since `git` writes on its own.
  */
 export class ParentDirectories {
   readonly #found = new Map<string, Parent>();
-  readonly #fixed = new Map<string, Parent>();
+  readonly #refused = new Set<string>();
+  #cwd: { readonly path: string; readonly real: string | null } | null = null;
+  #rerouted = false;
 
   forget(): void {
     this.#found.clear();
-    this.#fixed.clear();
+    this.#refused.clear();
+    this.#cwd = null;
+    this.#rerouted = false;
   }
 
+  /** After a call that may have taken away a link or a directory on the way. */
   forgetRerouted(): void {
     this.#found.clear();
+    this.#refused.clear();
+    this.#rerouted = true;
+  }
+
+  /** After a call that may have made what was missing. */
+  forgetRefused(): void {
+    this.#refused.clear();
+  }
+
+  /** The directory `path`, whose last component is `..`, names; null when refused. */
+  at(fs: BoundedFs, path: string): Parent | null {
+    const known = this.#found.get(path);
+    if (known !== undefined) return known;
+    if (this.#refused.has(path)) return null;
+    const real = realpathOrNull(fs, path);
+    if (real === null) {
+      if (this.#refused.size >= REMEMBERED_MAX) this.#refused.clear();
+      this.#refused.add(path);
+      return null;
+    }
+    return this.#remember(fs, path, real);
   }
 
   /**
-   * The directory `path`, whose last component is `..`, names; null when refused.
-   * `fixed` when it only climbs from the working directory.
+   * The same for a path that only climbs from the working directory. A process
+   * keeps that directory, so it is asked for once, whatever the command moves.
    */
-  at(fs: BoundedFs, path: string, fixed: boolean): Parent | null {
-    const remembered = fixed ? this.#fixed : this.#found;
-    const known = remembered.get(path);
-    if (known !== undefined) return known;
-    const real = realpathOrNull(fs, path);
+  above({ fs, cwd }: PathBase, path: string): Parent | null {
+    if (this.#cwd?.path !== cwd) this.#cwd = { path: cwd, real: realpathOrNull(fs, cwd) };
+    const { real } = this.#cwd;
     if (real === null) return null;
+    return (
+      this.#found.get(path) ??
+      this.#remember(fs, path, normalize(`${real}/${path.slice(cwd.length)}`))
+    );
+  }
+
+  #remember(fs: BoundedFs, path: string, real: string): Parent {
     const lexical = normalize(path);
-    const same = real === lexical || realpathOrNull(fs, lexical) === real;
+    // A link in the text may have been replaced since, so only the real path is safe then.
+    const same = real === lexical || (!this.#rerouted && realpathOrNull(fs, lexical) === real);
     const parent = { real, spelled: same ? lexical : real };
-    if (remembered.size >= REMEMBERED_MAX) remembered.clear();
-    remembered.set(path, parent);
+    if (this.#found.size >= REMEMBERED_MAX) this.#found.clear();
+    this.#found.set(path, parent);
     return parent;
   }
 }

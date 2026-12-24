@@ -124,10 +124,14 @@ export class BoundedFs {
     return this.retained.max;
   }
 
-  /** `reroute` marks a call that may take away a link or a directory some `..` went through. */
-  #charge(effect?: "reroute"): void {
+  /**
+   * `reroute` marks a call that may take away a link or a directory some `..` went
+   * through, `create` one that may make what a refused `..` missed.
+   */
+  #charge(effect?: "reroute" | "create"): void {
     if (this.#signal?.aborted === true) throw new CommandStoppedError();
     if (effect === "reroute") this.parents.forgetRerouted();
+    if (effect === "create") this.parents.forgetRefused();
     this.#ledger.operations++;
     if (this.#ledger.operations > this.limits.maxOperations) {
       throw new ShellLimitError(
@@ -255,17 +259,17 @@ export class BoundedFs {
   }
 
   touchFiles(paths: readonly string[], options?: TouchOptions): void {
-    this.#charge();
+    this.#charge("create");
     this.fs.touchFiles(paths, options);
   }
 
   writeFileStream(path: string, chunks: Iterable<Uint8Array>, options?: StreamWriteOptions): void {
-    this.#charge();
+    this.#charge("create");
     this.fs.writeFileStream(path, chunks, options);
   }
 
   makeDirectories(paths: readonly string[]): void {
-    this.#charge();
+    this.#charge("create");
     this.fs.makeDirectories(paths);
   }
 
@@ -295,13 +299,13 @@ export class BoundedFs {
 
   symlink(target: string, path: string): void {
     const name = newName(this, path);
-    this.#charge();
+    this.#charge("create");
     this.fs.symlink(target, name);
   }
 
   link(existingPath: string, newPath: string): void {
     const name = newName(this, newPath);
-    this.#charge();
+    this.#charge("create");
     this.fs.link(existingPath, name);
   }
 

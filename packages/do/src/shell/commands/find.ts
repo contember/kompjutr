@@ -7,8 +7,8 @@
 import { type ByteStream, owned } from "../exec/bytes.js";
 import { type Command, fail } from "../exec/context.js";
 import { displayUnder } from "../exec/display.js";
-import { resolve } from "../exec/execute.js";
 import { escapeGlob, sqlGlobFor } from "../exec/glob.js";
+import { mayBeRerouted, resolve } from "../exec/operand-path.js";
 import { Deleter } from "./find/delete.js";
 import { type Candidate, type Evaluation, evaluate } from "./find/evaluate.js";
 import { ExecRunner } from "./find/exec.js";
@@ -61,6 +61,8 @@ export const find: Command = (context) => {
   };
   const stream = (async function* (): AsyncGenerator<Uint8Array, void, undefined> {
     for (const operand of command.startingPoints) {
+      // What was deleted before may be on the way to this one.
+      if (mayBeRerouted(operand)) deleter?.flush();
       const start = resolve(context, operand);
       // A trailing slash names a directory: GNU follows a symlink to one and
       // refuses anything else before the walk.

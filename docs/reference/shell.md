@@ -220,14 +220,16 @@ its target. When the logical directory does not exist, `cd` tries the physical
 one. `git` starts in the physical directory, as a process does, so the paths it
 prints and takes are relative to that one.
 
-A `..` costs a lookup for each distinct directory it leads to, not for each
-operand; a second one when that directory is spelled through a link. The answer
-holds for one command: its redirections and globs are resolved before it starts
-and ask separately. After a call that may have moved the way there it is asked
-again, but only for a `..` behind a name, as in `dir/../f`: a path that only climbs
-from the working directory stays as it was, as in a process. So `mv ../dir/* .`
-costs no more for each file, and `mv x/../dir/* .` one lookup. Paths without a
-`..` cost nothing more. `git` costs one lookup.
+A path that only climbs from the working directory, as in `../dir/*`, costs one
+lookup for a whole command, whatever the command moves, because a process keeps
+its working directory. A `..` behind a name, as in `dir/../f`, costs one for each
+distinct directory it leads to, and is asked again after a call that may have moved
+the way there. So `mv`, `rm -r` and `cp -r` pay for it with every directory or link:
+`rm -r x/../dir/*` takes three operations for each directory, not one, and
+reaches the operation limit above some 3,300 of them. A directory spelled through a
+link costs one lookup more. Redirections and globs are resolved before the command
+starts and ask separately. Paths without a `..` cost nothing more. `git` costs one
+lookup.
 
 `rm`, `mv`, `cp`, and `mkdir` resolve a later operand when its turn comes, so
 `rm link link/../f` fails for the second one and `mkdir a a/../b` makes both.
@@ -237,8 +239,9 @@ command: `mkdir -p file new` makes neither.
 
 A glob does the same with a `..` before its first `*`, `?`, or `[`: `link/../*`
 lists the parent of the target. Two forms still read `..` as text, so after a link
-they name the link's own parent: every operand of `ln`, and a glob with a `..`
-after a `*`, as in `*/../f`.
+they name the link's own parent: every operand of `ln`, and what a glob with a `..`
+after a `*` matches, as in `*/../f`. The command takes the names it gets from such a
+glob as any other operand.
 
 A path may follow 40 links, as in the kernel, but the count starts again after its
 last `..`. A path with more than 40 in total may therefore be taken where a host says

@@ -45,7 +45,9 @@ const STATE = [
 ].join("\n");
 
 async function agrees(source: string): Promise<void> {
-  agreeWithBash(await compareWithBash(`${LINKS}; ${source}`, { tree: TREE, env: { name: "" } }));
+  agreeWithBash(
+    await compareWithBash(`${LINKS}; ${source}`, { tree: TREE, env: { name: "", W: "" } }),
+  );
 }
 
 /** The command's own diagnostics may be worded differently; what it did may not differ. */
@@ -114,6 +116,8 @@ describe.skipIf(!REAL_BASH)("`..` after a link to a directory is the target's pa
     "diff sub/../f f",
     "cmp sub/../f d/f; echo $?",
     "find sub/.. | sort; find sub/../s",
+    "find d/s sub/../f -delete; echo $?; ls d",
+    "find d/s ../nope d/s/../f -delete; echo $?; ls d",
     "grep -r two sub/..",
     "rg two sub/..",
     "du -s sub/../s | cut -f2",
@@ -245,6 +249,9 @@ describe.skipIf(!REAL_BASH)("a `..` that only climbs from the working directory"
     "cd ld; cp -r ../ld ../g ../e",
     "cd ld/s; rm ../../ld ./../f",
     "cd d; mv ../g ../sub ../e; rm ../f",
+    // The link the directory was entered through is replaced before `../f` is moved.
+    'W=$(pwd); mkdir a; ln -s e a/ld; echo three > e/f; cd ld/s; mv "$W/a/ld" ../f "$W"',
+    "mkdir a; ln -s e a/ld; echo three > e/f; cd ld/s; mv ../../a/ld ../f ../..",
   ])("is not moved by the command: %s", async (source) => {
     await does(`(${source})`);
   });

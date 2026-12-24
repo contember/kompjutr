@@ -124,6 +124,35 @@ describe("many operands above the working directory", () => {
     expect(climbing.operations - absolute.operations).toBeLessThanOrEqual(2);
   });
 });
+describe("arguments that are not paths, or lead nowhere", () => {
+  const run = async (source: string) => {
+    const fs = createFilesystem(new TestDatabase());
+    fs.writeFiles([{ path: "/repo/d/s/x", bytes: ENCODER.encode("x") }]);
+    fs.symlink("d/s", "/repo/sub");
+    return createShell({ fs, cwd: "/repo" }).run(source);
+  };
+
+  it("are not looked up to see whether a command reads its own output", async () => {
+    const text = 'import { value } from "../../common/value.js"; // see src/a/b\n'.repeat(1_000);
+    expect((await run(`echo '${text}' > a.ts`)).operations).toBe(1);
+    expect((await run(`echo '${text}/a.ts' > a.ts`)).operations).toBe(1);
+    expect((await run("echo no/../{1..50} > out")).operations).toBe(1);
+    expect((await run("ln -s sub/../f l > out")).operations).toBe(4);
+  });
+
+  it("cost one lookup when they share a refused parent", async () => {
+    const shared = await run(`rm -f${" no/../f".repeat(500)}`);
+    expect(shared.exitCode).toBe(0);
+    expect(shared.operations).toBeLessThanOrEqual(501);
+  });
+
+  it("do not ask again where the contents of a directory go", async () => {
+    const once = await run("mkdir e; cp -r d/. e");
+    const often = await run(`mkdir e; cp -r${" d/.".repeat(50)} e`);
+    // As on main: the source, its own entry, a page of what it holds, and the copy of that.
+    expect(often.operations - once.operations).toBe(49 * 4);
+  });
+});
 describe("a glob among many entries", () => {
   const crowded = (): Shell => {
     const fs = createFilesystem(new TestDatabase());
