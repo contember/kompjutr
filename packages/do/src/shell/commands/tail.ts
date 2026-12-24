@@ -5,7 +5,8 @@ import { type ByteStream, empty, encode, lines, NEWLINE, one, terminated } from 
 import { type Command, type CommandContext, fail, result } from "../exec/context.js";
 import { resolve } from "../exec/execute.js";
 import { count, UsageError } from "./flags.js";
-import { fileStream, LINE_PROBE } from "./read.js";
+import { IS_A_DIRECTORY, NO_SUCH_FILE, openForRead } from "./operand.js";
+import { LINE_PROBE, streamFile } from "./read.js";
 
 interface ByteSelection {
   readonly from: boolean;
@@ -90,6 +91,12 @@ export const tail: Command = (context) => {
 
     const byteSelection = bytes.selection;
     const lineStart = fromLine;
+    // uutils tail opens nothing when it keeps nothing, so no operand can fail.
+    const keepsNothing =
+      byteSelection === null
+        ? lineStart === null && wanted === 0
+        : !byteSelection.from && byteSelection.count === 0;
+    if (keepsNothing) return result(empty());
     /** One operand's tail, or why it has none; `-` is standard input. */
     const select = (operand: string): ByteStream | string => {
       if (operand === "-") {
@@ -103,23 +110,30 @@ export const tail: Command = (context) => {
         return lastLines(source, wanted, context.fs.retained);
       }
       const path = resolve(context.cwd, operand);
-      const stat = context.fs.stat(path);
-      if (stat === null) return `cannot open '${operand}' for reading: No such file or directory`;
-      if (stat.type === "dir") return `error reading '${operand}': Is a directory`;
+      const opened = openForRead(context.fs, path);
+      // uutils tail gives this one reason for a loop of links too.
+      if (opened.kind === "unreadable") {
+        return `cannot open '${operand}' for reading: ${NO_SUCH_FILE}`;
+      }
+      if (opened.kind === "directory") return `error reading '${operand}': ${IS_A_DIRECTORY}`;
+      const { size } = opened;
       if (byteSelection !== null) {
         if (byteSelection.from) {
-          return skipBytes(fileStream(context, [operand]), Math.max(0, byteSelection.count - 1));
+          return skipBytes(
+            streamFile(context, path, size, "tail input"),
+            Math.max(0, byteSelection.count - 1),
+          );
         }
-        const length = Math.min(stat.size, byteSelection.count);
-        return byteRange(context, path, stat.size - length, length);
+        const length = Math.min(size, byteSelection.count);
+        return byteRange(context, path, size - length, length);
       }
       if (lineStart !== null) {
-        return skipLines(fileStream(context, [operand]), Math.max(0, lineStart - 1));
+        return skipLines(streamFile(context, path, size, "tail input"), Math.max(0, lineStart - 1));
       }
       // A file is read from the end: probe backwards until enough newlines are
       // in hand. Reading the whole file to keep its last twenty lines is the
       // thing this shell exists not to do.
-      return tailOfFile(context, path, stat.size, wanted);
+      return tailOfFile(context, path, size, wanted);
     };
     const named = operands.length === 0 ? ["-"] : operands;
     const showHeadings = headings === "always" || (headings === "auto" && named.length > 1);

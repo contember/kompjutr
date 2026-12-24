@@ -3,10 +3,18 @@
 // `-i` holds a file's output against the retained budget and publishes it
 // once, so a failed script leaves the file unchanged.
 
+import type { Stat } from "../../../fs/types.js";
 import { type ByteStream, concat, decode, empty, encode, NEWLINE } from "../../exec/bytes.js";
-import { type Command, type RetainedBudget, result } from "../../exec/context.js";
+import {
+  type Command,
+  type CommandContext,
+  type RetainedBudget,
+  result,
+} from "../../exec/context.js";
 import { resolve } from "../../exec/execute.js";
+import { isFilesystemError } from "../../exec/redirections.js";
 import { parseFlags, UsageError } from "../flags.js";
+import { IS_A_DIRECTORY, NOT_A_DIRECTORY, openForRead } from "../operand.js";
 import { streamFile } from "../read.js";
 import { type Address, parseScripts, type SedCommand, SedScriptError } from "./script.js";
 
@@ -46,11 +54,15 @@ export const sed: Command = async (context) => {
   const readable = (operand: string): ByteStream | null => {
     if (operand === "-" && !inPlace) return context.stdin ?? empty();
     const path = resolve(context.cwd, operand);
-    const stat = context.fs.stat(path);
-    if (stat?.type === "file") return streamFile(context, path, stat.size, "sed input");
-    context.warn(
-      `can't read ${operand}: ${stat === null ? "No such file or directory" : "Is a directory"}`,
-    );
+    const opened = openForRead(context.fs, path);
+    let reason = IS_A_DIRECTORY;
+    if (opened.kind === "unreadable") reason = opened.reason;
+    else if (opened.kind === "file") {
+      // Checked before `-i` writes: `link/` must not replace the link.
+      if (!operand.endsWith("/")) return streamFile(context, path, opened.size, "sed input");
+      reason = NOT_A_DIRECTORY;
+    }
+    context.warn(`can't read ${operand}: ${reason}`);
     status = 2;
     return null;
   };
@@ -58,7 +70,12 @@ export const sed: Command = async (context) => {
   if (inPlace) {
     if (operands.length === 0) throw new UsageError("no input files");
     for (const operand of operands) {
-      const source = readable(operand);
+      const path = resolve(context.cwd, operand);
+      const entry = entryAt(context, path);
+      const source =
+        entry?.type === "file" && !operand.endsWith("/")
+          ? streamFile(context, path, entry.size, "sed input")
+          : readable(operand);
       if (source === null) continue;
       const run = new Run(commands, quiet, context.fs.retained);
       const held: Uint8Array[] = [];
@@ -68,7 +85,8 @@ export const sed: Command = async (context) => {
           releases.push(context.fs.retained.retain(chunk.length, "sed -i output"));
           held.push(chunk);
         }
-        context.fs.writeFileStream(resolve(context.cwd, operand), held);
+        if (entry?.type === "symlink") replaceLink(context, path, held, releases);
+        else context.fs.writeFileStream(path, held);
       } finally {
         for (const release of releases) release();
       }
@@ -100,6 +118,29 @@ export const sed: Command = async (context) => {
     truncated: () => false,
   };
 };
+
+/** What the path itself is; `readable` words the failure of one that does not resolve. */
+function entryAt(context: CommandContext, path: string): Stat | null {
+  try {
+    return context.fs.stat(path);
+  } catch (error) {
+    if (!isFilesystemError(error)) throw error;
+    return null;
+  }
+}
+
+/** GNU `sed -i` puts a regular file in place of a symlink and leaves its target alone. */
+function replaceLink(
+  context: CommandContext,
+  path: string,
+  held: readonly Uint8Array[],
+  releases: Array<() => void>,
+): void {
+  const length = held.reduce((total, chunk) => total + chunk.length, 0);
+  releases.push(context.fs.retained.retain(length, "sed -i output"));
+  const mode = context.fs.statTarget(path)?.mode;
+  context.fs.writeFiles([{ path, bytes: concat(held), mode }]);
+}
 
 interface Cycle {
   readonly number: number;

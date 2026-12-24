@@ -8,6 +8,7 @@ import { type Command, type CommandContext, DEV_NULL, fail } from "../exec/conte
 import { displayUnder } from "../exec/display.js";
 import { resolve } from "../exec/execute.js";
 import { parseFlags, UsageError } from "./flags.js";
+import { NOT_A_DIRECTORY, openForRead } from "./operand.js";
 
 export const ls: Command = (context) => {
   try {
@@ -29,8 +30,24 @@ export const ls: Command = (context) => {
       const files: Array<{ operand: string; stat: Stat }> = [];
       const directories: Array<{ operand: string; path: string }> = [];
       for (const operand of operands) {
-        const path = resolve(context.cwd, operand);
-        const stat = context.fs.stat(path);
+        let path = resolve(context.cwd, operand);
+        let stat = context.fs.stat(path);
+        // A trailing slash asks for the directory a link names; without one, `-l` and `-d`
+        // show the link itself.
+        const asDirectory = operand.endsWith("/");
+        if (stat?.type === "symlink" && (asDirectory || (long === null && !flags.has("-d")))) {
+          const opened = openForRead(context.fs, path);
+          if (opened.kind === "directory") {
+            stat = opened.stat;
+            // The recursive listing names its groups relative to the real directory.
+            if (recursive) path = context.fs.realpath(path);
+          } else if (asDirectory) {
+            const reason = opened.kind === "file" ? NOT_A_DIRECTORY : opened.reason;
+            context.warn(`cannot access '${operand}': ${reason}`);
+            status = 2;
+            continue;
+          }
+        }
         if (stat === null) {
           context.warn(`cannot access '${operand}': No such file or directory`);
           status = 2;

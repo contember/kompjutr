@@ -7,6 +7,7 @@ import { type ByteStream, encode, NEWLINE, one } from "../exec/bytes.js";
 import { type Command, DEV_NULL } from "../exec/context.js";
 import { resolve } from "../exec/execute.js";
 import { parseFlags } from "./flags.js";
+import { IS_A_DIRECTORY, openForRead } from "./operand.js";
 import { streamFile } from "./read.js";
 
 interface Counts {
@@ -42,11 +43,11 @@ export const wc: Command = async (context) => {
   let status = 0;
   let size = 0;
   let irregular = false;
-  // A missing operand prints no row; a directory prints zeros. Both fail.
+  // An operand that does not open prints no row; a directory prints zeros. Both fail.
   const inputs: Array<{
     name: string | null;
     source: ByteStream | null;
-    problem: "No such file or directory" | "Is a directory" | null;
+    problem: string | null;
   }> = [];
   for (const operand of operands) {
     if (operand === "-") {
@@ -56,20 +57,20 @@ export const wc: Command = async (context) => {
       continue;
     }
     const path = resolve(context.cwd, operand);
-    const stat = context.fs.stat(path);
-    if (stat === null) {
-      inputs.push({ name: operand, source: null, problem: "No such file or directory" });
+    const opened = openForRead(context.fs, path);
+    if (opened.kind === "unreadable") {
+      inputs.push({ name: operand, source: null, problem: opened.reason });
       continue;
     }
-    if (stat.type !== "file") {
+    if (opened.kind === "directory") {
       irregular = true;
-      inputs.push({ name: operand, source: null, problem: "Is a directory" });
+      inputs.push({ name: operand, source: null, problem: IS_A_DIRECTORY });
       continue;
     }
     // The null device is no regular file, so it widens the columns as stdin does.
     if (path === DEV_NULL) irregular = true;
-    size += stat.size;
-    const source = streamFile(context, path, stat.size, "wc input");
+    size += opened.size;
+    const source = streamFile(context, path, opened.size, "wc input");
     inputs.push({ name: operand, source, problem: null });
   }
 
@@ -83,7 +84,7 @@ export const wc: Command = async (context) => {
     if (input.problem !== null) {
       context.warn(`${input.name ?? "-"}: ${input.problem}`);
       status = 1;
-      if (input.problem === "No such file or directory") continue;
+      if (input.problem !== IS_A_DIRECTORY) continue;
     }
     const counts = await count(input.source);
     for (const column of columns) {

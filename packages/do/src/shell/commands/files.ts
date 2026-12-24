@@ -10,6 +10,7 @@ import type { ByteStream } from "../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../exec/context.js";
 import { resolve } from "../exec/execute.js";
 import { parseFlags, UsageError } from "./flags.js";
+import { namesDirectory } from "./operand.js";
 
 function* nothing(): ByteStream {
   // These commands are silent on success, like their originals.
@@ -31,8 +32,7 @@ export const cp: Command = (context) => {
       return fail(context, "usage: cp [-r] SOURCE... DEST", 2);
     }
 
-    const destinationStat = context.fs.stat(destination);
-    const intoDirectory = destinationStat?.type === "dir";
+    const intoDirectory = namesDirectory(context.fs, destination);
     const destinationOperand = operands[paths.length] ?? "";
     if (paths.length > 1 && !intoDirectory) {
       return fail(context, `target '${destinationOperand}' is not a directory`, 2);
@@ -124,7 +124,7 @@ export const mv: Command = (context) => {
   if (destination === undefined || paths.length === 0) {
     return fail(context, "usage: mv SOURCE... DEST", 2);
   }
-  const intoDirectory = context.fs.stat(destination)?.type === "dir";
+  const intoDirectory = namesDirectory(context.fs, destination);
   if (paths.length > 1 && !intoDirectory) {
     return fail(context, `target '${operands[paths.length] ?? ""}' is not a directory`, 2);
   }

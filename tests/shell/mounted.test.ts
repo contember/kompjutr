@@ -75,7 +75,9 @@ describe("reads from session A", () => {
     }
     // A link that would leave the mount reads as dangling, as `ls` shows one.
     expect((await shell.run("ls dir-b")).stdout).toBe("dir-b\n");
-    expect((await shell.run("ls dir-b/")).stdout).toBe("dir-b/\n");
+    const entered = await shell.run("ls dir-b/");
+    expect(entered.stderr).toBe("ls: cannot access 'dir-b/': No such file or directory\n");
+    expect(entered.exitCode).toBe(2);
     expect((await shell.run("ls dir-b/main.ts")).exitCode).not.toBe(0);
     expect((await shell.run("cat inside")).stdout).toContain("NEEDLE in A");
   });
@@ -122,6 +124,9 @@ describe("writes from session A", () => {
       (await shell.run("cp src/main.ts ../session/main.ts && cat ../session/main.ts")).stdout,
     ).toContain("NEEDLE in A");
     expect((await shell.run("mv ../session/main.ts ../session/moved.ts")).exitCode).toBe(0);
+    const edited = await shell.run("sed -i s/NEEDLE/X/ inside; readlink inside; cat inside");
+    expect(edited.stdout).toBe("export const a = 'X in A';\n");
+    expect((await shell.run("cat src/main.ts")).stdout).toContain("NEEDLE in A");
   });
 });
 
