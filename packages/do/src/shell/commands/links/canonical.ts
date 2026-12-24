@@ -17,17 +17,6 @@ export type Existence = "existing" | "normal" | "missing";
 /** POSIX's own guidance, and the store's limit. */
 const MAX_FOLLOWS = 40;
 
-/**
- * The operand joined to cwd without lexical normalisation: `link/..` must
- * resolve the link first, and a trailing slash demands a directory. An empty
- * operand names cwd, as uutils' canonicalisation treats it.
- */
-export function unresolved(cwd: string, operand: string): string {
-  if (operand.startsWith("/")) return operand;
-  if (operand === "") return cwd;
-  return `${cwd}/${operand}`;
-}
-
 /** Resolve every symlink; throws a filesystem error carrying the uutils-visible code. */
 export function canonicalize(fs: BoundedFs, path: string, existence: Existence): string {
   let real: string;

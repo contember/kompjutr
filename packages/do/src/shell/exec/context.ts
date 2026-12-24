@@ -35,94 +35,24 @@ import type {
   WriteOptions,
 } from "../../fs/types.js";
 import type { ByteStream } from "./bytes.js";
-import type { WaitLedger } from "./waits.js";
+import {
+  CommandStoppedError,
+  DEFAULT_RETAINED_BYTES,
+  type Limits,
+  RetainedBudget,
+  ShellLimitError,
+  type WaitLedger,
+} from "./limits.js";
+import { absentAsNull, newName, ParentDirectories } from "./operand-path.js";
 
-const DEFAULT_RETAINED_BYTES = 16 * 1024 * 1024;
-
-export interface Limits {
-  /** Bytes of stdout before the result is marked truncated. */
-  readonly maxOutputBytes: number;
-  /** Filesystem calls one exec may make. */
-  readonly maxOperations: number;
-  /** Bytes per SQL statement, handed straight to the bulk reads. */
-  readonly readBudget: number;
-  /** Shell-owned intermediate bytes retained at once. Default 16 MiB. */
-  readonly maxRetainedBytes?: number;
-}
-
-export const DEFAULT_LIMITS: Limits = {
-  maxOutputBytes: 1_000_000,
-  maxOperations: 10_000,
-  readBudget: 1_500_000,
-  maxRetainedBytes: DEFAULT_RETAINED_BYTES,
-};
-
-/** Raised when a ceiling is hit. Carries which one, so the message can say. */
-export type ShellLimit = "arguments" | "nesting" | "operations" | "output" | "retained";
-
-export class ShellLimitError extends Error {
-  readonly limit: ShellLimit;
-
-  constructor(limit: ShellLimit, message: string) {
-    super(message);
-    this.name = "ShellLimitError";
-    this.limit = limit;
-  }
-}
-
-/**
- * Raised by a filesystem call made after the command's stop signal fired, as
- * when `timeout` gave up on it: the work it would do no longer belongs to the run.
- */
-export class CommandStoppedError extends Error {
-  // Not an `E…` errno, so no command mistakes it for a filesystem error and carries on.
-  readonly code = "COMMAND_STOPPED";
-
-  constructor() {
-    super("the command was stopped");
-    this.name = "CommandStoppedError";
-  }
-}
-
-/** Tracks live intermediate bytes. Callers release reservations as buffers leave scope. */
-export class RetainedBudget {
-  #held = 0;
-  #peak = 0;
-
-  constructor(readonly max: number) {
-    if (!Number.isSafeInteger(max) || max < 1) {
-      throw new ShellLimitError("retained", "maxRetainedBytes must be a positive safe integer");
-    }
-  }
-
-  get available(): number {
-    return this.max - this.#held;
-  }
-
-  get peak(): number {
-    return this.#peak;
-  }
-
-  retain(bytes: number, label: string): () => void {
-    if (!Number.isSafeInteger(bytes) || bytes < 0) {
-      throw new ShellLimitError("retained", `${label} has an invalid retained size`);
-    }
-    if (this.#held + bytes > this.max) {
-      throw new ShellLimitError(
-        "retained",
-        `${label} exceeds the ${this.max}-byte retained-memory limit`,
-      );
-    }
-    this.#held += bytes;
-    this.#peak = Math.max(this.#peak, this.#held);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.#held -= bytes;
-    };
-  }
-}
+export {
+  CommandStoppedError,
+  DEFAULT_LIMITS,
+  type Limits,
+  RetainedBudget,
+  type ShellLimit,
+  ShellLimitError,
+} from "./limits.js";
 
 /** Read as an empty, read-only file; writing it as an operand still fails. */
 export const DEV_NULL = "/dev/null";
@@ -153,6 +83,7 @@ export class BoundedFs {
   readonly #ledger: { operations: number };
   readonly #signal: AbortSignal | null;
   readonly retained: RetainedBudget;
+  readonly parents: ParentDirectories;
 
   constructor(
     private readonly fs: Filesystem,
@@ -161,12 +92,14 @@ export class BoundedFs {
       readonly retained: RetainedBudget;
       readonly ledger: { operations: number };
       readonly signal: AbortSignal;
+      readonly parents: ParentDirectories;
     },
   ) {
     this.retained =
       shared?.retained ?? new RetainedBudget(limits.maxRetainedBytes ?? DEFAULT_RETAINED_BYTES);
     this.#ledger = shared?.ledger ?? { operations: 0 };
     this.#signal = shared?.signal ?? null;
+    this.parents = shared?.parents ?? new ParentDirectories();
   }
 
   /** The same budgets through a view whose every call fails once `signal` aborts. */
@@ -174,6 +107,7 @@ export class BoundedFs {
     return new BoundedFs(this.fs, this.limits, {
       retained: this.retained,
       ledger: this.#ledger,
+      parents: this.parents,
       signal: this.#signal === null ? signal : AbortSignal.any([this.#signal, signal]),
     });
   }
@@ -190,8 +124,10 @@ export class BoundedFs {
     return this.retained.max;
   }
 
-  #charge(): void {
+  /** `reroute` marks a call that may take away a link or a directory some `..` went through. */
+  #charge(effect?: "reroute"): void {
     if (this.#signal?.aborted === true) throw new CommandStoppedError();
+    if (effect === "reroute") this.parents.forgetRerouted();
     this.#ledger.operations++;
     if (this.#ledger.operations > this.limits.maxOperations) {
       throw new ShellLimitError(
@@ -209,13 +145,13 @@ export class BoundedFs {
   stat(path: string): Stat | null {
     if (path === DEV_NULL) return devNullStat();
     this.#charge();
-    return this.fs.stat(path);
+    return absentAsNull(() => this.fs.stat(path));
   }
 
   statTarget(path: string): Stat | null {
     if (path === DEV_NULL) return devNullStat();
     this.#charge();
-    return this.fs.statTarget(path);
+    return absentAsNull(() => this.fs.statTarget(path));
   }
 
   readFile(path: string): Uint8Array {
@@ -298,7 +234,7 @@ export class BoundedFs {
   }
 
   writeFiles(entries: readonly WriteEntry[], options?: WriteOptions): void {
-    this.#charge();
+    this.#charge("reroute");
     this.fs.writeFiles(entries, options);
   }
 
@@ -306,7 +242,7 @@ export class BoundedFs {
     // Copying /dev/null reads it: the destination becomes an empty file.
     const fromNull = entries.filter((entry) => entry.source === DEV_NULL);
     if (fromNull.length === 0) {
-      this.#charge();
+      this.#charge("reroute");
       return this.fs.copyFiles(entries, options);
     }
     this.writeFiles(
@@ -334,7 +270,7 @@ export class BoundedFs {
   }
 
   removeFiles(paths: readonly string[], options?: RemoveOptions): void {
-    this.#charge();
+    this.#charge("reroute");
     this.fs.removeFiles(paths, options);
   }
 
@@ -347,8 +283,9 @@ export class BoundedFs {
   }
 
   rename(oldPath: string, newPath: string): void {
-    this.#charge();
-    this.fs.rename(oldPath, newPath);
+    const name = newName(this, newPath);
+    this.#charge("reroute");
+    this.fs.rename(oldPath, name);
   }
 
   readlink(path: string): string {
@@ -357,13 +294,15 @@ export class BoundedFs {
   }
 
   symlink(target: string, path: string): void {
+    const name = newName(this, path);
     this.#charge();
-    this.fs.symlink(target, path);
+    this.fs.symlink(target, name);
   }
 
   link(existingPath: string, newPath: string): void {
+    const name = newName(this, newPath);
     this.#charge();
-    this.fs.link(existingPath, newPath);
+    this.fs.link(existingPath, name);
   }
 
   chmod(path: string, mode: number): void {
@@ -372,7 +311,7 @@ export class BoundedFs {
   }
 
   rmdir(path: string): void {
-    this.#charge();
+    this.#charge("reroute");
     this.fs.rmdir(path);
   }
 }

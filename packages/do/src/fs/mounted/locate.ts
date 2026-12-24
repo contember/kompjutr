@@ -28,10 +28,13 @@ export type Location =
       readonly kind: "absent";
       /** True when the parent is a synthetic directory. */
       readonly parentSynthetic: boolean;
+      /** True when a link before a `..` leaves its mount, so the path names nothing at all. */
+      readonly refused?: true;
     };
 
 const ABSENT_UNDER_SYNTHETIC: Location = { kind: "absent", parentSynthetic: true };
 const ABSENT: Location = { kind: "absent", parentSynthetic: false };
+const REFUSED: Location = { kind: "absent", parentSynthetic: false, refused: true };
 
 function componentsOf(path: string): string[] {
   const rooted = path.replace(/^\/+/, "");
@@ -65,7 +68,7 @@ export function locate(db: SqlDatabase, table: MountTable, input: string): Locat
     if (typeof resolved === "string") {
       return locateCanonical(table, virtualOf(step.mount, resolved));
     }
-    if (resolved.breach === "outside") return ABSENT;
+    if (resolved.breach === "outside") return REFUSED;
     const parent = dirname(step.mount.path);
     path = `${parent === "/" ? "" : parent}/${resolved.rest.join("/")}`;
   }

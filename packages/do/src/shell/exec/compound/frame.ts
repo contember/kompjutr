@@ -11,7 +11,7 @@ import type { Plan, PlannedCompound } from "../../plan/types.js";
 import type { Captured, ExpansionFailure, LoopBudget } from "../arguments.js";
 import { type ByteStream, encode } from "../bytes.js";
 import { type BoundedFs, type Command, ShellLimitError } from "../context.js";
-import type { WaitLedger } from "../waits.js";
+import type { WaitLedger } from "../limits.js";
 import type { FunctionCall } from "./call.js";
 import type { ShellState, Variables } from "./state.js";
 

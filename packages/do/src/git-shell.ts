@@ -6,6 +6,7 @@ import {
 } from "@kompjutr/git";
 import { close } from "./shell/exec/bytes.js";
 import { type Command, ShellLimitError } from "./shell/exec/context.js";
+import { realpathOrNull } from "./shell/exec/operand-path.js";
 
 const ENCODER = new TextEncoder();
 
@@ -16,10 +17,12 @@ export function createGitCommand(runner: GitCliRunner): Command {
     const options = runOptions(context);
     let cliResult: GitCliResult;
     try {
+      // A process starts in the physical directory; Git reads and prints `..` from there.
+      const cwd = realpathOrNull(context.fs, context.cwd) ?? context.cwd;
       const input =
         context.env === undefined
-          ? { argv: context.argv, cwd: context.cwd }
-          : { argv: context.argv, cwd: context.cwd, env: context.env };
+          ? { argv: context.argv, cwd }
+          : { argv: context.argv, cwd, env: context.env };
       cliResult = await runner.runCli(input, options);
     } catch (error) {
       const mapped = shellLimit(error);

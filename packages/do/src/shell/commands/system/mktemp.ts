@@ -85,7 +85,7 @@ export const mktemp: Command = (context) => {
   const display = join(parent, `${prefix}${placeholder}${fullSuffix}`);
   for (;;) {
     const name = join(parent, `${prefix}${randomName(placeholder.length)}${fullSuffix}`);
-    const path = resolve(context.cwd, name);
+    const path = resolve(context, name);
     if (context.fs.stat(path) !== null) continue;
     if (!has(parsed, "dry-run")) {
       const failure = create(context, path, directory);

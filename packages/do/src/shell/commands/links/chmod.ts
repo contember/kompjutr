@@ -79,7 +79,7 @@ function run(context: CommandContext): CommandResult {
 
 function changeOperand(job: Job, operand: string, recursive: boolean): boolean {
   const { context } = job;
-  const path = resolve(context.cwd, operand);
+  const path = resolve(context, operand);
   const target = accessTarget(job, operand, path);
   if (target === null) {
     if (job.verbosity === "high") job.output.write(`${quote(operand)} could not be accessed\n`);

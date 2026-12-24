@@ -17,3 +17,12 @@ const MESSAGES: ReadonlyMap<string, string> = new Map([
 export function strerror(error: Error & { readonly code: string }): string {
   return MESSAGES.get(error.code) ?? error.message;
 }
+
+export function isFilesystemError(error: unknown): error is Error & { readonly code: string } {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    error.code.startsWith("E")
+  );
+}

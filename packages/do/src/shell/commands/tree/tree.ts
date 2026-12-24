@@ -73,7 +73,7 @@ export const tree: Command = (context) => {
   const stream = (function* (): ByteStream {
     const counts: Counts = { directories: 0, files: 0 };
     for (const operand of options.operands) {
-      const path = resolve(context.cwd, operand);
+      const path = resolve(context, operand);
       const stat = context.fs.statTarget(path);
       if (stat === null || stat.type !== "dir") {
         yield encode(`${printable(operand)}  [error opening dir]\n`);

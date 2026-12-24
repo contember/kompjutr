@@ -7,7 +7,7 @@ import { join, normalize } from "../../fs/path.js";
 import { expandTildes } from "../plan/tilde.js";
 import type { Argument, FlatPart } from "../plan/types.js";
 import { flatParts, generateWords, hasBraces } from "./braces.js";
-import { type BoundedFs, ShellLimitError } from "./context.js";
+import { ShellLimitError } from "./context.js";
 import { fieldHasGlob, fieldPattern, fieldText, splitFields } from "./expansion/fields.js";
 import {
   type Expansion,
@@ -18,7 +18,15 @@ import {
   resolveParts,
   type Segment,
 } from "./expansion/segments.js";
-import { compileGlob, escapeGlob, literalPrefix, sqlGlobFor } from "./glob.js";
+import {
+  compileGlob,
+  escapeGlob,
+  hasGlobMetacharacter,
+  literalPrefix,
+  sqlGlobFor,
+  unescapeGlob,
+} from "./glob.js";
+import { hasParentStep, type PathBase, parentStepEnd, resolve } from "./operand-path.js";
 import { utf8Bytes } from "./utf8.js";
 
 export const ARGUMENT_COUNT_MAX = 10_000;
@@ -59,7 +67,7 @@ export async function expandArguments(
   args: readonly Argument[],
   expansion: Expansion,
 ): Promise<ExpandedArguments> {
-  const { fs, cwd } = expansion;
+  const { fs } = expansion;
   const out: string[] = [];
   const releases: Array<() => void> = [];
   const push = (value: string): void => {
@@ -85,7 +93,7 @@ export async function expandArguments(
             continue;
           }
           let matched = false;
-          for (const match of expandGlob(fieldPattern(field), fs, cwd)) {
+          for (const match of expandGlob(fieldPattern(field), expansion)) {
             push(match);
             matched = true;
           }
@@ -179,13 +187,33 @@ function* words(
 }
 
 /**
+ * The paths a pattern matches. A `..` before the first metacharacter leads where
+ * the kernel takes it, and stays in each match as typed. One after a
+ * metacharacter is still read as text.
+ */
+function* expandGlob(pattern: string, base: PathBase): Generator<string> {
+  const end = parentStepEnd(pattern);
+  if (end === -1 || hasGlobMetacharacter(pattern.slice(0, end))) {
+    yield* matchGlob(pattern, base);
+    return;
+  }
+  const parent = unescapeGlob(pattern.slice(0, end));
+  const directory = resolve(base, parent);
+  if (hasParentStep(directory)) return;
+  const rest = pattern.slice(end);
+  const name = rest.replace(/^\/+/, "");
+  const prefix = `${parent}${rest.slice(0, rest.length - name.length)}`;
+  for (const match of matchGlob(name, { fs: base.fs, cwd: directory })) yield `${prefix}${match}`;
+}
+
+/**
  * Paths matching `pattern`, relative to `cwd` when the pattern is relative.
  *
  * The SQL GLOB narrows and JS decides, because SQLite's `*` crosses `/` and
  * a shell's does not. Over the ceiling the narrowing is dropped and the
  * subtree is scanned instead — correct either way, only slower.
  */
-function* expandGlob(pattern: string, fs: BoundedFs, cwd: string): Generator<string> {
+function* matchGlob(pattern: string, { fs, cwd }: PathBase): Generator<string> {
   const isAbsolute = pattern.startsWith("/");
   // The working directory is a literal; only the pattern may hold metacharacters.
   const absolute = isAbsolute ? normalize(pattern) : join(escapeGlob(cwd), pattern);
@@ -232,8 +260,4 @@ function projectGlobMatch(path: string, root: string, displayRoot: string | null
   const suffix = root === "/" ? path.slice(1) : path.slice(root.length + 1);
   if (displayRoot === "") return suffix;
   return `${displayRoot}/${suffix}`;
-}
-
-export function resolve(cwd: string, path: string): string {
-  return path.startsWith("/") ? normalize(path) : join(cwd, path);
 }

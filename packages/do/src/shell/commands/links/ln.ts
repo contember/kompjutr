@@ -5,7 +5,7 @@
 // A hard link to a symbolic link is refused: link(2) would name the link
 // itself, and the store can give a second name only to a regular file.
 
-import { dirname } from "../../../fs/path.js";
+import { dirname, normalize } from "../../../fs/path.js";
 import type { Stat } from "../../../fs/types.js";
 import { encode } from "../../exec/bytes.js";
 import {
@@ -14,10 +14,10 @@ import {
   type CommandResult,
   result,
 } from "../../exec/context.js";
-import { resolve } from "../../exec/execute.js";
+import { unresolved } from "../../exec/operand-path.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 import { UsageError } from "../flags.js";
-import { canonicalize, relativeTo, unresolved } from "./canonical.js";
+import { canonicalize, relativeTo } from "./canonical.js";
 import { ClapError, has, missingRequired, type OptionSpec, parseOptions } from "./options.js";
 import { HeldOutput, kindMessage, quote } from "./output.js";
 
@@ -191,6 +191,11 @@ function linkOne(
 
   if (settings.verbose) output.write(`${quote(destination)} -> ${quote(target)}\n`);
   return true;
+}
+
+/** Reads `..` as text, unlike the kernel: after a link it names another directory. */
+function resolve(cwd: string, operand: string): string {
+  return normalize(unresolved(cwd, operand));
 }
 
 /** `-r`: the target spelled from the link's directory, both sides fully resolved. */

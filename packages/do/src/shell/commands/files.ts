@@ -8,9 +8,17 @@ import { basename, dirname, join } from "../../fs/path.js";
 import type { CopyEntry } from "../../fs/types.js";
 import type { ByteStream } from "../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../exec/context.js";
-import { resolve } from "../exec/execute.js";
+import { hasParentStep, mayBeRerouted, resolve } from "../exec/operand-path.js";
+import { isFilesystemError } from "../exec/redirections.js";
 import { parseFlags, UsageError } from "./flags.js";
-import { namesDirectory } from "./operand.js";
+import {
+  entryAt,
+  IS_A_DIRECTORY,
+  NO_SUCH_FILE,
+  namesDirectory,
+  namesItself,
+  refusal,
+} from "./operand.js";
 
 function* nothing(): ByteStream {
   // These commands are silent on success, like their originals.
@@ -26,7 +34,7 @@ export const cp: Command = (context) => {
       (flag) => flag.name === "-r" || flag.name === "-R" || flag.name === "--recursive",
     );
     const operands = parsed.operands;
-    const paths = operands.map((operand) => resolve(context.cwd, operand));
+    const paths = operands.map((operand) => resolve(context, operand));
     const destination = paths.pop();
     if (destination === undefined || paths.length === 0) {
       return fail(context, "usage: cp [-r] SOURCE... DEST", 2);
@@ -49,11 +57,13 @@ export const cp: Command = (context) => {
     // As GNU cp: a source that cannot be copied is reported and skipped, the
     // rest are copied, and the exit status is 1.
     let status = 0;
-    for (const [index, source] of paths.entries()) {
+    let rerouted = false;
+    for (const [index, path] of paths.entries()) {
       const operand = operands[index] ?? "";
-      const stat = context.fs.stat(source);
-      if (stat === null) {
-        context.warn(`cannot stat '${operand}': No such file or directory`);
+      const source = rerouted ? resolve(context, operand) : path;
+      const stat = entryAt(context.fs, source);
+      if (typeof stat === "string") {
+        context.warn(`cannot stat '${operand}': ${stat}`);
         status = 1;
         continue;
       }
@@ -62,8 +72,16 @@ export const cp: Command = (context) => {
         status = 1;
         continue;
       }
-      const target = intoDirectory ? join(destination, basename(source)) : destination;
+      // `cp -r from/. to` and `from/..` copy what the directory holds, not the directory.
+      const target =
+        intoDirectory && stat.type === "dir" && namesItself(operand)
+          ? context.fs.realpath(destination)
+          : intoDirectory
+            ? join(destination, basename(source))
+            : destination;
 
+      // A copied link or directory may be on the way to a later `..`.
+      rerouted ||= stat.type !== "file";
       if (stat.type !== "dir") {
         copyEntries(context, [{ source, destination: target }]);
         continue;
@@ -96,18 +114,23 @@ function copyEntries(context: CommandContext, entries: readonly CopyEntry[]): vo
 
 function copySubtree(context: CommandContext, source: string, target: string): void {
   let after: string | undefined;
+  let root: string | undefined;
   for (;;) {
     const page = context.fs.scan(
       source,
       after === undefined ? { limit: 1_000 } : { after, limit: 1_000 },
     );
-    if (page.length === 0) return;
+    const first = page[0];
+    if (first === undefined) return;
+    // The scan names entries by their real path, which differs below a linked directory.
+    root ??= first.path.startsWith(`${source}/`) ? source : context.fs.realpath(source);
+    const skipped = root === "/" ? 0 : root.length;
 
     copyEntries(
       context,
       page.map((entry) => ({
         source: entry.path,
-        destination: `${target}${entry.path.slice(source.length)}`,
+        destination: `${target}${entry.path.slice(skipped)}`,
       })),
     );
 
@@ -119,7 +142,7 @@ function copySubtree(context: CommandContext, source: string, target: string): v
 
 export const mv: Command = (context) => {
   const operands = context.argv;
-  const paths = operands.map((operand) => resolve(context.cwd, operand));
+  const paths = operands.map((operand) => resolve(context, operand));
   const destination = paths.pop();
   if (destination === undefined || paths.length === 0) {
     return fail(context, "usage: mv SOURCE... DEST", 2);
@@ -128,13 +151,26 @@ export const mv: Command = (context) => {
   if (paths.length > 1 && !intoDirectory) {
     return fail(context, `target '${operands[paths.length] ?? ""}' is not a directory`, 2);
   }
-  for (const [index, source] of paths.entries()) {
-    if (context.fs.stat(source) === null) {
-      return fail(context, `cannot stat '${operands[index] ?? ""}': No such file or directory`);
+  let status = 0;
+  for (const [index, path] of paths.entries()) {
+    const operand = operands[index] ?? "";
+    // What moved before, or the link it replaced, may be on the way to a later `..`.
+    const source = index === 0 ? path : resolve(context, operand);
+    const stat = entryAt(context.fs, source);
+    if (typeof stat === "string") {
+      context.warn(`cannot stat '${operand}': ${stat}`);
+      status = 1;
+      continue;
+    }
+    if (namesItself(operand)) {
+      const shown = `'${operand}' to '${operands[paths.length] ?? ""}'`;
+      context.warn(`cannot move ${shown}: Device or resource busy`);
+      status = 1;
+      continue;
     }
     context.fs.rename(source, intoDirectory ? join(destination, basename(source)) : destination);
   }
-  return result(nothing());
+  return result(nothing(), status);
 };
 
 export const rm: Command = (context) => {
@@ -151,23 +187,43 @@ export const rm: Command = (context) => {
       return force ? result(nothing()) : fail(context, "missing operand", 2);
     }
 
-    const paths: string[] = [];
+    let status = 0;
+    let paths: string[] = [];
+    let rerouting = false;
     for (const operand of parsed.operands) {
-      const path = resolve(context.cwd, operand);
-      const stat = context.fs.stat(path);
-      if (stat === null) {
-        if (force) continue;
-        return fail(context, `cannot remove '${operand}': No such file or directory`);
+      // Removing a link or a directory may change where a later `..` leads, so that
+      // one waits for it; everything else is removed in one call.
+      if (rerouting && mayBeRerouted(operand)) {
+        context.fs.removeFiles(paths, { recursive, force });
+        paths = [];
+        rerouting = false;
       }
-      if (stat.type === "dir" && !recursive) {
-        return fail(context, `cannot remove '${operand}': Is a directory`);
+      const path = resolve(context, operand);
+      const stat = entryAt(context.fs, path);
+      if (stat === NO_SUCH_FILE && force) continue;
+      const itself = namesItself(operand);
+      const reason =
+        typeof stat === "string"
+          ? stat
+          : (itself || stat.type === "dir") && !recursive
+            ? IS_A_DIRECTORY
+            : null;
+      if (reason !== null || itself) {
+        context.warn(
+          reason === null
+            ? `refusing to remove '.' or '..' directory: skipping '${operand}'`
+            : `cannot remove '${operand}': ${reason}`,
+        );
+        status = 1;
+        continue;
       }
       paths.push(path);
+      rerouting ||= typeof stat !== "string" && stat.type !== "file";
     }
 
     // A range delete: one call, whatever the subtree holds.
     if (paths.length > 0) context.fs.removeFiles(paths, { recursive, force });
-    return result(nothing());
+    return result(nothing(), status);
   } catch (error) {
     if (error instanceof UsageError) return fail(context, error.message, 2);
     throw error;
@@ -183,28 +239,73 @@ export const mkdir: Command = (context) => {
     const parents = parsed.flags.some((flag) => flag.name === "-p" || flag.name === "--parents");
     if (parsed.operands.length === 0) return fail(context, "missing operand", 2);
 
-    const paths = parsed.operands.map((operand) => resolve(context.cwd, operand));
-    if (!parents) {
-      for (const path of paths) {
-        if (context.fs.stat(path) !== null) {
-          return fail(context, `cannot create directory '${path}': File exists`);
-        }
+    // As the host: an operand that cannot be made is reported, the rest are made.
+    let status = 0;
+    let paths: string[] = [];
+    for (const operand of parsed.operands) {
+      let path = resolve(context, operand);
+      // An earlier operand may be the directory this one's `..` leaves.
+      if (paths.length > 0 && hasParentStep(path)) {
+        context.fs.makeDirectories(paths);
+        paths = [];
+        path = resolve(context, operand);
       }
+      if (parents && hasParentStep(path)) {
+        makeSteps(context, operand);
+        path = resolve(context, operand);
+      }
+      const exists = !parents && typeof entryAt(context.fs, path) !== "string";
+      const reason = refusal(context.fs, path) ?? (exists ? "File exists" : null);
+      if (reason !== null) {
+        context.warn(`cannot create directory '${path}': ${reason}`);
+        status = 1;
+        continue;
+      }
+      paths.push(path);
     }
-    context.fs.makeDirectories(paths);
-    return result(nothing());
+    if (paths.length > 0) context.fs.makeDirectories(paths);
+    return result(nothing(), status);
   } catch (error) {
     if (error instanceof UsageError) return fail(context, error.message, 2);
     throw error;
   }
 };
 
+/**
+ * `-p` makes each directory before a `..` leaves it, so `new/../other` makes both.
+ * Where one cannot be made the `..` stays refused, and the caller reports it.
+ */
+function makeSteps(context: CommandContext, operand: string): void {
+  for (const step of operand.matchAll(/\/\.\.(?=\/|$)/g)) {
+    const path = resolve(context, operand.slice(0, step.index));
+    if (namesDirectory(context.fs, path)) continue;
+    try {
+      context.fs.makeDirectories([path]);
+    } catch (error) {
+      if (!isFilesystemError(error)) throw error;
+      return;
+    }
+  }
+}
+
 export const touch: Command = (context) => {
   try {
     const parsed = parseFlags(context.argv, { boolean: new Set(), valued: new Set() });
     if (parsed.operands.length === 0) return fail(context, "missing file operand", 2);
-    context.fs.touchFiles(parsed.operands.map((operand) => resolve(context.cwd, operand)));
-    return result(nothing());
+    let status = 0;
+    const paths: string[] = [];
+    for (const operand of parsed.operands) {
+      const path = resolve(context, operand);
+      const reason = refusal(context.fs, path);
+      if (reason === null) {
+        paths.push(path);
+        continue;
+      }
+      context.warn(`cannot touch '${operand}': ${reason}`);
+      status = 1;
+    }
+    if (paths.length > 0) context.fs.touchFiles(paths);
+    return result(nothing(), status);
   } catch (error) {
     if (error instanceof UsageError) return fail(context, error.message, 2);
     throw error;

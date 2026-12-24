@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createFilesystem } from "../../packages/do/src/fs/filesystem.js";
-import { MAX_SLEEP_SECONDS } from "../../packages/do/src/shell/exec/waits.js";
+import { MAX_SLEEP_SECONDS } from "../../packages/do/src/shell/exec/limits.js";
 import { createShell, type Limits, type Shell } from "../../packages/do/src/shell/index.js";
 import { TestDatabase } from "../helpers/db.js";
 

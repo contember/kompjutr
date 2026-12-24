@@ -4,7 +4,7 @@
 // routing.
 
 import type { PlannedCompound, PlannedStage } from "../plan/types.js";
-import { type ExpandedArguments, ExpansionFailure, resolve } from "./arguments.js";
+import { type ExpandedArguments, ExpansionFailure } from "./arguments.js";
 import { type ByteStream, close, isAsyncByteStream, line } from "./bytes.js";
 import { commandContext, destinationLimit, type StageLabel } from "./command-context.js";
 import {
@@ -21,6 +21,7 @@ import { runRoutedCompound } from "./compound/routed.js";
 import { StreamCursor } from "./compound/stdin.js";
 import type { BoundedFs, CommandResult } from "./context.js";
 import { ShellExpansion } from "./expansion/shell-expansion.js";
+import { resolve } from "./operand-path.js";
 import {
   AmbiguousRedirect,
   isFilesystemError,
@@ -97,6 +98,7 @@ export async function prepareStage(
   runtime: Runtime,
   stdin: StdinCursor | null,
 ): Promise<Preparation> {
+  runtime.fs.parents.forget();
   const lineNumber = reportedLine(frame, planned.line);
   const expansion = new ShellExpansion(
     frame,
@@ -135,7 +137,7 @@ export async function prepareStage(
     const mayRead = (path: string): boolean =>
       planned.kind !== "command" ||
       (name !== null && frame.shell.functions.has(name)) ||
-      expanded.argv.some((word) => resolve(expansion.cwd, word) === path);
+      expanded.argv.some((word) => resolve(expansion, word) === path);
     await openRedirectionFiles(redirections, runtime.fs, mayRead);
   } catch (error) {
     expanded.release();

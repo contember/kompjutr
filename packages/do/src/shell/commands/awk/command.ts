@@ -110,7 +110,7 @@ function openInput(
   name: string,
   shown: string,
 ): { readonly path: string; readonly size: number } {
-  const path = resolve(context.cwd, name);
+  const path = resolve(context, name);
   const opened = openForRead(context.fs, path);
   if (opened.kind === "file") return { path, size: opened.size };
   const reason = opened.kind === "directory" ? IS_A_DIRECTORY : opened.reason;

@@ -178,7 +178,7 @@ class Expression {
 function unary(context: CommandContext, operator: string, operand: string): boolean {
   if (STRING_TESTS.has(operator)) return operator === "-n" ? operand !== "" : operand === "";
   const deviceAnswer = operand === "" ? undefined : DEV_NULL_TESTS.get(operator);
-  if (deviceAnswer !== undefined && resolve(context.cwd, operand) === DEV_NULL) return deviceAnswer;
+  if (deviceAnswer !== undefined && resolve(context, operand) === DEV_NULL) return deviceAnswer;
   if (FILE_TESTS.has(operator)) return fileTest(context, operator, operand);
   if (UNSUPPORTED_UNARY.has(operator)) throw new TestError(`${operator} is not supported`);
   throw new TestError(`${operator}: unary operator expected`);
@@ -186,7 +186,7 @@ function unary(context: CommandContext, operator: string, operand: string): bool
 
 function fileTest(context: CommandContext, operator: string, operand: string): boolean {
   if (operand === "") return false;
-  const path = resolve(context.cwd, operand);
+  const path = resolve(context, operand);
   const link = operator === "-L" || operator === "-h";
   const stat = statOrNull(() => (link ? context.fs.stat(path) : context.fs.statTarget(path)));
   if (stat === null) return false;

@@ -41,6 +41,7 @@ export function commandContext(
     }
   };
   const shell = frame.shell;
+  runtime.fs.parents.forget();
   const warnAs =
     (name: string) =>
     (message: string): void => {
@@ -93,6 +94,7 @@ export function commandContext(
     const command = runtime.commands.get(name);
     if (command === undefined) return null;
     const depth = nextDepth(callerDepth);
+    caller.fs.parents.forget();
     const signal = options?.signal;
     const parent = caller.signal;
     // No demand hint: the caller consumes the output on its own terms. The

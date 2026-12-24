@@ -208,7 +208,7 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
     patterns.splice(0, patterns.length, ...patterns.flatMap((pattern) => pattern.split("\n")));
 
     const roots: SearchRoot[] = operands.map((operand) => ({
-      path: resolve(context.cwd, operand),
+      path: resolve(context, operand),
       operand,
     }));
     // GNU grep with no pattern at all (an empty `-f` file) selects nothing
@@ -340,7 +340,7 @@ async function patternFile(
       held.release();
     }
   } else {
-    const path = resolve(context.cwd, name);
+    const path = resolve(context, name);
     const stat = context.fs.statTarget(path);
     if (stat === null) return { kind: "error", message: `${name}: No such file or directory` };
     if (stat.type !== "file") return { kind: "error", message: `${name}: Is a directory` };

@@ -9,8 +9,9 @@ import {
   type CommandResult,
   result,
 } from "../../exec/context.js";
+import { unresolved } from "../../exec/operand-path.js";
 import { isFilesystemError } from "../../exec/redirections.js";
-import { canonicalize, type Existence, unresolved } from "./canonical.js";
+import { canonicalize, type Existence } from "./canonical.js";
 import { ClapError, lastOf, type OptionSpec, parseOptions } from "./options.js";
 import { HeldOutput, kindMessage } from "./output.js";
 

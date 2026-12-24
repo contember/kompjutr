@@ -316,6 +316,11 @@ export function escapeGlob(value: string, quoted = true): string {
   return value.replace(quoted ? /[*?[\]\\]/g : /[*?[\\]/g, (match) => `\\${match}`);
 }
 
+/** The text a pattern without active metacharacters matches. */
+export function unescapeGlob(pattern: string): string {
+  return pattern.replace(/\\(.)/gs, "$1");
+}
+
 /**
  * Whether `pattern` has a `*`, `?`, or `[` with a `]` somewhere after it, none
  * quoted by a backslash: Bash's `glob_pattern_p`.

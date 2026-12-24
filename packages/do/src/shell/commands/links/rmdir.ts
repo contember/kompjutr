@@ -12,7 +12,7 @@ import {
 import { strerror } from "../../exec/errno.js";
 import { resolve } from "../../exec/execute.js";
 import { isFilesystemError } from "../../exec/redirections.js";
-import { unresolved } from "./canonical.js";
+import { finalComponent } from "../operand.js";
 import { ClapError, has, missingRequired, type OptionSpec, parseOptions } from "./options.js";
 import { HeldOutput, quote } from "./output.js";
 
@@ -82,16 +82,16 @@ function removeOne(
   operand: string,
 ): string | null {
   if (settings.verbose) output.write(`rmdir: removing directory, ${quote(operand)}\n`);
-  const path = resolve(context.cwd, operand);
+  const path = resolve(context, operand);
   try {
-    // resolve() is lexical, so the kernel's answers for a final `.` or `..`
-    // and for a slash-terminated symlink are decided here, before it.
+    // resolve() drops a final `.`, `..`, or slash, so the kernel's answers for
+    // them are decided here.
     if (path === "/") return "Device or resource busy";
     const last = finalComponent(operand);
     if (last === "." || last === "..") {
-      if (context.fs.statTarget(unresolved(context.cwd, operand)) === null) {
-        return "No such file or directory";
-      }
+      const target = context.fs.statTarget(path);
+      if (target === null) return "No such file or directory";
+      if (target.type !== "dir") return "Not a directory";
       return last === "." ? "Invalid argument" : "Directory not empty";
     }
     if (operand.endsWith("/") && context.fs.stat(path)?.type === "symlink") {
@@ -105,11 +105,6 @@ function removeOne(
     if (!isFilesystemError(error)) throw error;
     return strerror(error);
   }
-}
-
-function finalComponent(operand: string): string {
-  const trimmed = operand.replace(/\/+$/, "");
-  return trimmed.slice(trimmed.lastIndexOf("/") + 1);
 }
 
 /** Rust's `Path::parent` as the string it slices: null at the root or an empty rest. */

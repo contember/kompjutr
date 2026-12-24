@@ -8,13 +8,13 @@ import {
   type CommandResult,
   result,
 } from "../../exec/context.js";
+import { unresolved } from "../../exec/operand-path.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 import {
   canonicalize,
   canonicalizeLexically,
   type Existence,
   relativeTo,
-  unresolved,
   within,
 } from "./canonical.js";
 import {

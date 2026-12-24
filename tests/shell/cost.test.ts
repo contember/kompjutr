@@ -68,6 +68,83 @@ describe("the no-parameter operations baseline", () => {
     }
   });
 });
+describe("a `..` in a path", () => {
+  it("costs one lookup for a whole command, and none when no path has one", async () => {
+    const statements = async (source: string): Promise<number> => {
+      const fixture = tree(100);
+      await fixture.shell.run("cd src");
+      return cost(fixture, source);
+    };
+    expect(await statements("cat ../docs/page00001.md")).toBe(
+      (await statements("cat /repo/docs/page00001.md")) + 1,
+    );
+    const many = Array.from({ length: 50 }, (_, at) => `page000${String(at).padStart(2, "0")}.md`);
+    const spelled = (directory: string) => many.map((name) => `${directory}/${name}`).join(" ");
+    expect(await statements(`cat ${spelled("../docs")}`)).toBe(
+      (await statements(`cat ${spelled("/repo/docs")}`)) + 1,
+    );
+    // A redirection is resolved before the command, which then asks for itself.
+    expect(await statements("cat ../docs/page00001.md > ../docs/new")).toBe(
+      (await statements("cat /repo/docs/page00001.md > /repo/docs/new")) + 2,
+    );
+    expect(await statements("touch ../docs/a ../docs/b; mkdir ../docs/c")).toBe(
+      (await statements("touch /repo/docs/a /repo/docs/b; mkdir /repo/docs/c")) + 2,
+    );
+    expect(await statements("cd ..; cat docs/page00001.md")).toBe(
+      await statements("cd /repo; cat docs/page00001.md"),
+    );
+  });
+});
+describe("many operands above the working directory", () => {
+  const SIZE = 1_500;
+  const above = (kind: "file" | "dir"): Shell => {
+    const fs = createFilesystem(new TestDatabase());
+    const names = Array.from(
+      { length: SIZE },
+      (_, at) => `/repo/many/${String(at).padStart(4, "0")}`,
+    );
+    if (kind === "dir") fs.makeDirectories(names);
+    else fs.writeFiles(names.map((path) => ({ path, bytes: ENCODER.encode("x") })));
+    fs.makeDirectories(["/repo/here"]);
+    return createShell({ fs, cwd: "/repo/here" });
+  };
+
+  it.each([
+    ["file", "mv", "."],
+    ["dir", "mv", "."],
+    ["file", "cp", "."],
+    ["dir", "cp -r", "."],
+    ["file", "rm", ""],
+    ["dir", "rm -r", ""],
+  ] as const)("cost the same as spelled from the root: %s, %s", async (kind, command, target) => {
+    const climbing = await above(kind).run(`${command} ../many/* ${target}`);
+    const absolute = await above(kind).run(`${command} /repo/many/* ${target}`);
+    expect(climbing.exitCode).toBe(0);
+    // Once for the glob and once for the command.
+    expect(climbing.operations - absolute.operations).toBeLessThanOrEqual(2);
+  });
+});
+describe("a glob among many entries", () => {
+  const crowded = (): Shell => {
+    const fs = createFilesystem(new TestDatabase());
+    const names = Array.from({ length: 1_500 }, (_, at) => String(at).padStart(4, "0"));
+    fs.makeDirectories(["/repo/dir0000/src", ...names.map((name) => `/repo/dir${name}`)]);
+    fs.writeFiles(names.map((name) => ({ path: `/repo/link${name}`, target: "dir0000" })));
+    return createShell({ fs, cwd: "/repo" });
+  };
+
+  it("without a `..` stays one indexed query, whatever it ends in", async () => {
+    for (const pattern of ["*/src", "*/src/", "*/*/", "*/z*/", "z*/"]) {
+      expect((await crowded().run(`echo ${pattern}`)).operations, pattern).toBe(1);
+    }
+  });
+
+  it("with a `..` before it asks once where that leads", async () => {
+    for (const pattern of ["../repo/z*", "../repo/*/src/", "../repo/z*/", "dir0000/../*/z*/"]) {
+      expect((await crowded().run(`echo ${pattern}`)).operations, pattern).toBe(2);
+    }
+  });
+});
 describe("a search does not scale with the tree", () => {
   it("stays within the statement target on a 10x bigger tree", async () => {
     const small = tree(200);

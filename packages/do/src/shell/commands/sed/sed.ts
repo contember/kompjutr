@@ -53,7 +53,7 @@ export const sed: Command = async (context) => {
   let status = 0;
   const readable = (operand: string): ByteStream | null => {
     if (operand === "-" && !inPlace) return context.stdin ?? empty();
-    const path = resolve(context.cwd, operand);
+    const path = resolve(context, operand);
     const opened = openForRead(context.fs, path);
     let reason = IS_A_DIRECTORY;
     if (opened.kind === "unreadable") reason = opened.reason;
@@ -70,7 +70,7 @@ export const sed: Command = async (context) => {
   if (inPlace) {
     if (operands.length === 0) throw new UsageError("no input files");
     for (const operand of operands) {
-      const path = resolve(context.cwd, operand);
+      const path = resolve(context, operand);
       const entry = entryAt(context, path);
       const source =
         entry?.type === "file" && !operand.endsWith("/")

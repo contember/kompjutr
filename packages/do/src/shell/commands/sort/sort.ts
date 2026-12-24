@@ -117,7 +117,7 @@ export const sort: Command = async (context) => {
 
 function open(context: CommandContext, operand: string, check: boolean): ByteStream | string {
   if (operand === "-") return context.stdin ?? empty();
-  const path = resolve(context.cwd, operand);
+  const path = resolve(context, operand);
   const stat = context.fs.statTarget(path);
   if (stat === null) return `cannot read: ${operand}: No such file or directory`;
   if (stat.type === "dir") {
@@ -217,7 +217,7 @@ function publish(
   chunks: Iterable<Uint8Array>,
 ): string | null {
   try {
-    context.fs.writeFileStream(resolve(context.cwd, operand), chunks);
+    context.fs.writeFileStream(resolve(context, operand), chunks);
     return null;
   } catch (error) {
     if (!isFilesystemError(error)) throw error;
