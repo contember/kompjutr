@@ -10,6 +10,7 @@ import type { ByteStream } from "../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../exec/context.js";
 import { resolve } from "../exec/execute.js";
 import { parseFlags, UsageError } from "./flags.js";
+import { quote } from "./links/output.js";
 import { NOT_A_DIRECTORY, namesDirectory } from "./operand.js";
 
 function* nothing(): ByteStream {
@@ -167,22 +168,27 @@ export const rm: Command = (context) => {
       const path = resolve(context.cwd, dots?.[1] ?? operand);
       const stat =
         operand === "" ? null : dots === null ? context.fs.stat(path) : context.fs.statTarget(path);
-      const missing = stat === null || (dots !== null && stat.type !== "dir");
-      if (missing) {
+      if (stat === null) {
         if (force) continue;
-        const reason = stat === null ? "No such file or directory" : NOT_A_DIRECTORY;
-        return fail(context, `cannot remove '${operand}': ${reason}`);
+        return fail(context, `cannot remove '${operand}': No such file or directory`);
       }
-      if (stat.type === "dir" && !recursive) {
-        return fail(context, `cannot remove '${operand}': Is a directory`);
-      }
-      if (dots !== null) {
-        const shown = operand.replace(/\/+$/, "/");
-        context.warn(`refusing to remove '.' or '..' directory: skipping '${shown}'`);
-        status = 1;
+      if (dots === null) {
+        if (stat.type === "dir" && !recursive) {
+          return fail(context, `cannot remove '${operand}': Is a directory`);
+        }
+        paths.push(path);
         continue;
       }
-      paths.push(path);
+      // An earlier operand may take away what stands before the dots.
+      const gone =
+        dots[1] !== "" && paths.some((taken) => path === taken || path.startsWith(`${taken}/`));
+      if (force && (gone || stat.type !== "dir")) continue;
+      const shown = quote(operand.replace(/\/+$/, "/"));
+      if (gone) context.warn(`cannot remove ${shown}: No such file or directory`);
+      else if (stat.type !== "dir") context.warn(`cannot remove ${shown}: ${NOT_A_DIRECTORY}`);
+      else if (!recursive) return fail(context, `cannot remove ${shown}: Is a directory`);
+      else context.warn(`refusing to remove '.' or '..' directory: skipping ${shown}`);
+      status = 1;
     }
 
     // A range delete: one call, whatever the subtree holds.

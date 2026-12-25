@@ -47,6 +47,13 @@ describe.skipIf(!REAL_BASH)("rm refuses `.` and `..` as GNU rm does", () => {
     'rm -rf "$EMPTY" f; echo $?; ls',
     "mkdir ... .hidden d/..a; rm -r ... .hidden d/..a; echo $?; ls . d",
     "rm -r ./d; echo $?; ls",
+    "rm -rf d d/.; echo $?; ls",
+    "rm -r d d/s/..; echo $?; ls",
+    "rm -r d/s d/s/.. d/s/.; echo $?; ls d",
+    "cd d; rm -r ../e ../e/. .; echo $?; ls ..",
+    "rm -r f/. f; echo $?; ls",
+    "rm -r f/.///; echo $?; ls",
+    `mkdir "a'b"; rm -r "a'b/."; echo $?; ls`,
     "rm -r e/; echo $?; ls",
     "rm -rf ./d/../e; echo $?; ls",
   ])("still tells what is there: %j", async (source) => {
