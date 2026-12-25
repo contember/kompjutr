@@ -188,8 +188,11 @@ export interface Filesystem extends GitDrive {
   /** Update timestamps as one preflighted mutation without reading content. */
   touchFiles(paths: readonly string[], options?: TouchOptions): void;
 
-  /** Atomically stream a regular-file write without retaining the full content. */
-  writeFileStream(path: string, chunks: Iterable<Uint8Array>, options?: StreamWriteOptions): void;
+  /**
+   * Atomically stream a regular-file write without retaining the full content.
+   * Returns the inode of the file, for `options.inode` of a later write.
+   */
+  writeFileStream(path: string, chunks: Iterable<Uint8Array>, options?: StreamWriteOptions): number;
 
   /** Create directories, parents included. Existing ones are left alone. */
   makeDirectories(paths: readonly string[]): void;

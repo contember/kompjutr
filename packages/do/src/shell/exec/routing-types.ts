@@ -9,6 +9,8 @@ export interface FileDestination {
   /** The stderr bound before this target, where Bash reports that it failed. */
   readonly stderr: OutputDestination;
   opened: boolean;
+  /** The file once a write has opened it; the command may give its name to another. */
+  inode: number | undefined;
 }
 
 export type OutputDestination =

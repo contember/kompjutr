@@ -19,7 +19,7 @@ import {
   scan as scanPage,
 } from "./store/scan.js";
 import { discoverFilesContaining } from "./store/search.js";
-import { writeFileStream as writeStoredStream } from "./store/stream-write.js";
+import { writeOpenedFile, writeFileStream as writeStoredStream } from "./store/stream-write.js";
 import { subtreeRev } from "./store/subtree.js";
 import { TOUCH_PATH_LIMIT, touchFiles as touchStoredFiles } from "./store/touch.js";
 import {
@@ -157,9 +157,14 @@ export function createFilesystem(db: SqlDatabase, options: FilesystemOptions = {
       path: string,
       chunks: Iterable<Uint8Array>,
       streamOptions: StreamWriteOptions = {},
-    ): void {
-      writeStoredStream(db, realpath(db, path), chunks, streamOptions.append === true, now());
+    ): number {
+      const append = streamOptions.append === true;
+      const inode =
+        streamOptions.inode === undefined
+          ? writeStoredStream(db, realpath(db, path), chunks, append, now())
+          : writeOpenedFile(db, streamOptions.inode, chunks, append, now());
       mutated();
+      return inode;
     },
     makeDirectories(paths: readonly string[]): void {
       makeStoredDirectories(db, paths, now);

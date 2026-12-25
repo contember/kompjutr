@@ -21,6 +21,7 @@ interface Published {
   readonly fullChunks: number;
   readonly finalByte: number;
 }
+const INODE = 7;
 interface StreamSink {
   readonly fs: Filesystem;
   readonly state: {
@@ -37,7 +38,7 @@ function streamSink(failAfterDrain = false): StreamSink {
   };
   const fs: Filesystem = {
     ...base,
-    writeFileStream(path, chunks, options): void {
+    writeFileStream(path, chunks, options): number {
       state.calls++;
       let size = 0;
       let fullChunks = 0;
@@ -51,7 +52,7 @@ function streamSink(failAfterDrain = false): StreamSink {
       // The shell opens the target before the command, which adds nothing to it.
       if (size === 0 && options?.append === true) {
         state.calls--;
-        return;
+        return INODE;
       }
       if (failAfterDrain) {
         throw Object.assign(new Error("injected late filesystem failure"), { code: "EIO" });
@@ -63,6 +64,7 @@ function streamSink(failAfterDrain = false): StreamSink {
         fullChunks,
         finalByte,
       };
+      return INODE;
     },
   };
   return { fs, state };
@@ -187,8 +189,9 @@ describe("streamed shell redirects", () => {
     base.mkdir("/repo");
     const fs: Filesystem = {
       ...base,
-      writeFileStream(_path, chunks): void {
+      writeFileStream(_path, chunks): number {
         for (const _chunk of chunks) break;
+        return INODE;
       },
     };
     let retained: RetainedBudget | undefined;

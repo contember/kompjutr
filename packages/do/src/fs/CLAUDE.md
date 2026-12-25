@@ -22,7 +22,8 @@ Single-path calls exist for compatibility. The reason this layer was written is
 `discoverFilesContaining`, `readFileHandles`, `readFiles`, `writeFiles`,
 `copyFiles`, and `touchFiles`. Reads and discovery use indexed, bounded pages;
 copy keeps content inside SQLite; touch changes metadata without reading file
-bodies. `writeFileStream` is the atomic bounded sink for a chunk producer. A
+bodies. `writeFileStream` is the atomic bounded sink for a chunk producer; with
+`inode` it writes to an opened file, whatever its name is by then. A
 checkout of 9,329 files costs ~420,000 statements through a per-path API and a
 constant handful through this one.
 

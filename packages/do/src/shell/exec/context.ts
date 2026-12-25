@@ -323,9 +323,13 @@ export class BoundedFs {
     this.fs.touchFiles(paths, options);
   }
 
-  writeFileStream(path: string, chunks: Iterable<Uint8Array>, options?: StreamWriteOptions): void {
+  writeFileStream(
+    path: string,
+    chunks: Iterable<Uint8Array>,
+    options?: StreamWriteOptions,
+  ): number {
     this.#charge();
-    this.fs.writeFileStream(path, chunks, options);
+    return this.fs.writeFileStream(path, chunks, options);
   }
 
   makeDirectories(paths: readonly string[]): void {

@@ -354,6 +354,29 @@ describe("mutations", () => {
   });
 });
 
+describe("a write to an opened file", () => {
+  it("follows the file inside the read-write mounts and reaches nothing outside", () => {
+    const { base, view } = sessions();
+    const inode = view.writeFileStream(`${W}/log`, [text("a")]);
+    view.rename(`${W}/log`, `${W}/log.1`);
+    view.writeFileStream(`${W}/log`, [text("b")], { append: true, inode });
+    expect(DECODER.decode(base.readFile("/w/a/log.1"))).toBe("ab");
+    expect(view.exists(`${W}/log`)).toBe(false);
+
+    const before = outsideState(base);
+    const secret = base.stat("/w/b/src/main.ts")?.ino;
+    const tool = "/opt/tools/bin/tool";
+    const readOnly = view.stat(tool)?.ino;
+    const content = view.readFile(tool);
+    expect([secret, readOnly]).toEqual([expect.any(Number), expect.any(Number)]);
+    view.writeFileStream(`${W}/log`, [text("x")], { inode: secret });
+    view.writeFileStream(`${W}/log`, [text("x")], { inode: readOnly });
+    expect(outsideState(base)).toEqual(before);
+    expect(view.readFile(tool)).toEqual(content);
+    expect(view.exists(`${W}/log`)).toBe(false);
+  });
+});
+
 describe("a mount root reached through a symlink", () => {
   // `self/.` and `sub/up/` name the mount's source only once the store has
   // followed `self` or `up`; a lexical comparison cannot see it.

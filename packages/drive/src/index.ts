@@ -151,6 +151,11 @@ export interface TouchOptions {
 
 export interface StreamWriteOptions {
   append?: boolean;
+  /**
+   * Write to this file, as an open descriptor does, whatever its name is by now. When
+   * it has no name left, the chunks are consumed and nothing is stored.
+   */
+  inode?: number;
 }
 
 export interface RemoveOptions {
