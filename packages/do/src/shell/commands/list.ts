@@ -6,7 +6,7 @@ import type { ListCursor, Stat } from "../../fs/types.js";
 import { type ByteStream, concat, encode } from "../exec/bytes.js";
 import { type Command, type CommandContext, DEV_NULL, fail } from "../exec/context.js";
 import { displayUnder } from "../exec/display.js";
-import { resolve } from "../exec/execute.js";
+import { asksForDirectory, resolve, resolveName } from "../exec/files/directory.js";
 import { parseFlags, UsageError } from "./flags.js";
 import { NOT_A_DIRECTORY, openForRead } from "./operand.js";
 
@@ -30,11 +30,16 @@ export const ls: Command = (context) => {
       const files: Array<{ operand: string; stat: Stat }> = [];
       const directories: Array<{ operand: string; path: string }> = [];
       for (const operand of operands) {
-        let path = resolve(context.cwd, operand);
+        let path = resolveName(context, operand);
         let stat = context.fs.stat(path);
         // A trailing slash asks for the directory a link names; without one, `-l` and `-d`
         // show the link itself.
-        const asDirectory = operand.endsWith("/");
+        const asDirectory = asksForDirectory(operand);
+        if (asDirectory && stat?.type === "file") {
+          context.warn(`cannot access '${operand}': ${NOT_A_DIRECTORY}`);
+          status = 2;
+          continue;
+        }
         if (stat?.type === "symlink" && (asDirectory || (long === null && !flags.has("-d")))) {
           const opened = openForRead(context.fs, path);
           if (opened.kind === "directory") {
@@ -235,8 +240,11 @@ export const stat: Command = (context) => {
   let status = 0;
   const stream = (function* (): ByteStream {
     for (const operand of operands) {
-      const path = resolve(context.cwd, operand);
-      const found = dereference ? context.fs.statTarget(path) : context.fs.stat(path);
+      const path = resolve(context, operand);
+      const found =
+        dereference || asksForDirectory(operand)
+          ? context.fs.statTarget(path)
+          : context.fs.stat(path);
       if (found === null) {
         context.warn(`cannot stat '${operand}': No such file or directory (os error 2)`);
         status = 1;

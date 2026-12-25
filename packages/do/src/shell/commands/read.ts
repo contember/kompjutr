@@ -74,7 +74,7 @@ function catSource(
   failed: () => void,
 ): ByteStream {
   if (operand === "-") return context.stdin ?? empty();
-  const path = resolve(context.cwd, operand);
+  const path = resolve(context, operand);
   const stat = context.fs.statTarget(path);
   if (stat === null || stat.type === "dir") {
     context.warn(unreadable(operand, stat));
@@ -127,7 +127,7 @@ function plainCat(
   if (operands.length === 0) {
     return result(context.stdin ?? empty());
   }
-  const paths = operands.map((operand) => resolve(context.cwd, operand));
+  const paths = operands.map((operand) => resolve(context, operand));
   // Diagnostics name the operand as typed, as GNU cat does.
   const nameOf = (index: number): string => operands[index] ?? paths[index] ?? "";
 
@@ -316,7 +316,7 @@ async function* headFiles(
       stdin = null;
       continue;
     }
-    const path = resolve(context.cwd, operand);
+    const path = resolve(context, operand);
     const opened = openForRead(context.fs, path);
     if (opened.kind === "unreadable") {
       context.warn(`cannot open '${operand}' for reading: ${opened.reason}`);

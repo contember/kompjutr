@@ -286,8 +286,8 @@ function openReader(
 /** Two regular files with equal bytes skip the order check, as the reference does. */
 function sameBytes(context: CommandContext, operand1: string, operand2: string): boolean {
   if (operand1 === "-" || operand2 === "-") return false;
-  const path1 = resolve(context.cwd, operand1);
-  const path2 = resolve(context.cwd, operand2);
+  const path1 = resolve(context, operand1);
+  const path2 = resolve(context, operand2);
   const stat1 = context.fs.statTarget(path1);
   const stat2 = context.fs.statTarget(path2);
   if (stat1 === null || stat2 === null || stat1.size !== stat2.size) return false;

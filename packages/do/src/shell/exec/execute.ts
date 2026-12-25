@@ -6,7 +6,6 @@
 // implemented here as a rewrite — it falls out of the laziness, and the
 // planner's `limitHint` only sizes the first page.
 
-import { normalize } from "../../fs/path.js";
 import type { Filesystem } from "../../fs/types.js";
 import { ShellSyntaxError } from "../parse/ast.js";
 import type { Plan } from "../plan/types.js";
@@ -24,16 +23,17 @@ import {
   type Limits,
   ShellLimitError,
 } from "./context.js";
+import type { DirectoryIdentity, WorkingDirectory } from "./files/directory.js";
 import { prepareRunInput, type RunInputOwner } from "./input.js";
 import { Sink } from "./sink.js";
 import { WaitLedger } from "./waits.js";
 
-export { resolve } from "./arguments.js";
+export { resolve } from "./files/directory.js";
 export { RunInputOwner } from "./input.js";
 
 export interface ExecOptions {
   readonly fs: Filesystem;
-  readonly cwd: string;
+  readonly directory: WorkingDirectory;
   readonly commands: ReadonlyMap<string, Command>;
   /** Names in `commands` that are the consumer's, not the shell's own. */
   readonly replaced: ReadonlySet<string>;
@@ -57,9 +57,19 @@ export interface ExecResult {
   readonly peakRetainedBytes: number;
 }
 
-export async function execute(plan: Plan, options: ExecOptions): Promise<ExecResult> {
+/** What the run printed, and the directory it ended in. */
+export interface Executed {
+  readonly result: ExecResult;
+  readonly directory: WorkingDirectory;
+  readonly identity: DirectoryIdentity | null;
+  /** Whether the path of that directory leads elsewhere now. */
+  hasStrayed(): boolean;
+}
+
+export async function execute(plan: Plan, options: ExecOptions): Promise<Executed> {
   const limits = options.limits ?? DEFAULT_LIMITS;
   const fs = new BoundedFs(options.fs, limits);
+  fs.startIn(options.directory);
   const out = new Sink(limits.maxOutputBytes);
   const errors = new Sink(limits.maxOutputBytes);
   const runtime: Runtime = {
@@ -81,7 +91,7 @@ export async function execute(plan: Plan, options: ExecOptions): Promise<ExecRes
   try {
     try {
       runInput = prepareRunInput(options.stdin, options.env, fs);
-      shell = ShellState.initial(normalize(options.cwd), runInput?.env, fs.retained);
+      shell = ShellState.initial(options.directory, runInput?.env, fs.retained);
       const frame: Frame = {
         shell,
         io: {
@@ -108,14 +118,21 @@ export async function execute(plan: Plan, options: ExecOptions): Promise<ExecRes
       }
     }
 
-    return {
+    const directory = shell?.directory ?? options.directory;
+    const result: ExecResult = {
       stdout: out.bytes(),
       stderr: errors.bytes(),
       exitCode,
-      cwd: shell?.cwd ?? normalize(options.cwd),
+      cwd: directory.logical,
       truncated: runtime.truncated || out.truncated || errors.truncated,
       operations: fs.operations,
       peakRetainedBytes: fs.retained.peak,
+    };
+    return {
+      result,
+      directory,
+      identity: directory.identity(),
+      hasStrayed: () => directory.hasStrayed(fs),
     };
   } finally {
     try {

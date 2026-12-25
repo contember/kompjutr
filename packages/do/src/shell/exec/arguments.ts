@@ -4,7 +4,7 @@
 // pathname expansion.
 
 import { hasErrorCode } from "../../fs/errors.js";
-import { join, normalize } from "../../fs/path.js";
+import { basename, comparePaths, dirname, join } from "../../fs/path.js";
 import { expandTildes } from "../plan/tilde.js";
 import type { Argument, FlatPart } from "../plan/types.js";
 import { flatParts, generateWords, hasBraces } from "./braces.js";
@@ -19,7 +19,14 @@ import {
   resolveParts,
   type Segment,
 } from "./expansion/segments.js";
-import { compileGlob, escapeGlob, splitLiteralDirectory, sqlGlobFor } from "./glob.js";
+import { here, type Place, resolveName } from "./files/directory.js";
+import {
+  compileGlob,
+  escapeGlob,
+  hasGlobMetacharacter,
+  splitLiteralDirectory,
+  sqlGlobFor,
+} from "./glob.js";
 import { utf8Bytes } from "./utf8.js";
 
 export const ARGUMENT_COUNT_MAX = 10_000;
@@ -60,7 +67,7 @@ export async function expandArguments(
   args: readonly Argument[],
   expansion: Expansion,
 ): Promise<ExpandedArguments> {
-  const { fs, cwd } = expansion;
+  const { fs } = expansion;
   const out: string[] = [];
   const releases: Array<() => void> = [];
   const push = (value: string): void => {
@@ -86,7 +93,7 @@ export async function expandArguments(
             continue;
           }
           let matched = false;
-          for (const match of expandGlob(fieldPattern(field), fs, cwd)) {
+          for (const match of expandGlob(fieldPattern(field), expansion)) {
             push(match);
             matched = true;
           }
@@ -180,40 +187,131 @@ function* words(
 }
 
 /**
- * The names `pattern` matches, below the directory as typed.
+ * The names `pattern` matches, spelled as Bash spells them.
  *
- * The store names entries by their real path, so below a linked directory nothing
- * matches the path as typed. Only a pattern without a match pays for finding that out.
+ * A component `.`, `..` or an empty one behind a metacharacter is not matched but
+ * walked: it keeps only the directories before it, and `..` leaves the directory a link
+ * leads to. Read as text, `d?/../f` would hand a command files Bash does not.
  */
-function* expandGlob(pattern: string, fs: BoundedFs, cwd: string): Generator<string> {
-  const isAbsolute = pattern.startsWith("/");
-  // The working directory is a literal; only the pattern may hold metacharacters.
-  const absolute = isAbsolute ? normalize(pattern) : join(escapeGlob(cwd), pattern);
+function* expandGlob(pattern: string, place: Place): Generator<string> {
   const { typed, rest } = splitLiteralDirectory(pattern);
-  const root = isAbsolute ? normalize(typed) : join(cwd, typed);
-  let matched = false;
-  try {
-    for (const path of matchesBelow(root, absolute, fs)) {
-      matched = true;
-      yield isAbsolute ? path : `${typed}${below(root, path)}`;
-    }
-  } catch (error) {
-    // Below a loop of links there is nothing to match.
-    if (hasErrorCode(error, "ELOOP")) return;
-    throw error;
+  const parts = rest.split("/");
+  const cut = parts.findIndex((part) => part === "" || part === "." || part === "..");
+  if (cut < 0) {
+    yield* matches(typed, parts, place);
+    return;
   }
-  // A `..` is read as text, and a `.` or slash after a match does not leave files out.
-  // None may reach through a link, where a command would act on names Bash does not give it.
-  if (matched || /(?:^|\/)\.\.(?:\/|$)/.test(pattern) || /\/(?:\.?$|\.\/)/.test(rest)) return;
-  const real = realDirectory(fs, root);
-  if (real === null || real === root) return;
-  for (const path of matchesBelow(real, join(escapeGlob(real), rest), fs)) {
-    yield `${typed}${below(real, path)}`;
+  const root = typed === "" ? here(place) : resolveName(place, typed);
+  const isDirectory = directoryTest(place.fs);
+  const tail = parts.slice(cut).join("/");
+  const isWalk = parts.slice(cut).every((part) => part === "" || part === "." || part === "..");
+  for (const found of matches(typed, parts.slice(0, cut), place)) {
+    if (!isDirectory(join(root, found.slice(typed.length)))) continue;
+    if (isWalk) yield `${found}/${tail}`;
+    else yield* matchesIn(found, tail, place);
   }
 }
 
-function below(root: string, path: string): string {
-  return path.slice(root === "/" ? 1 : root.length + 1);
+/** What `tail` names in the directory `found`: one name when nothing in it is a pattern. */
+function* matchesIn(found: string, tail: string, place: Place): Generator<string> {
+  if (hasGlobMetacharacter(tail)) {
+    yield* expandGlob(`${escapeGlob(found)}/${tail}`, place);
+    return;
+  }
+  const name = `${found}/${splitLiteralDirectory(`${tail}/*`).typed.slice(0, -1)}`;
+  if (isThere(place, name)) yield name;
+}
+
+/**
+ * Names the components match below `typed`. The store knows a name below a link only by its
+ * real path, so a link that the components before the last one match is entered by itself.
+ */
+function* matches(typed: string, parts: readonly string[], place: Place): Generator<string> {
+  const { fs } = place;
+  const pattern = parts.join("/");
+  let root = typed === "" ? here(place) : resolveName(place, typed);
+  let names = namesBelow(root, pattern, fs);
+  let first = names.next();
+  // Below a linked directory nothing matches the path as typed. Only a pattern without a
+  // match pays for finding that out; the working directory is a real path already.
+  if (first.done === true && typed !== "") {
+    const real = realDirectory(fs, root);
+    if (real === null) return;
+    if (real !== root) {
+      root = real;
+      names = namesBelow(root, pattern, fs);
+      first = names.next();
+    }
+  }
+  const found: string[] = [];
+  for (; first.done !== true; first = names.next()) {
+    if (parts.length === 1) yield `${typed}${first.value}`;
+    else keep(found, `${typed}${first.value}`);
+  }
+  const direct = found.length;
+  const isDirectory = directoryTest(fs);
+  for (let end = 1; end < parts.length; end++) {
+    const tail = parts.slice(end).join("/");
+    for (const link of namesBelow(root, parts.slice(0, end).join("/"), fs, true)) {
+      if (!isDirectory(join(root, link))) continue;
+      for (const name of matchesIn(`${typed}${link}`, tail, place)) keep(found, name);
+    }
+  }
+  yield* found.length > direct ? found.sort(comparePaths) : found;
+}
+
+function keep(found: string[], name: string): void {
+  if (found.length >= ARGUMENT_COUNT_MAX) throw argumentLimit();
+  found.push(name);
+}
+
+function isThere(place: Place, name: string): boolean {
+  const path = resolveName(place, name);
+  if (!/\/\.?$/.test(name)) return place.fs.stat(path) !== null;
+  try {
+    return place.fs.statTarget(path)?.type === "dir";
+  } catch (error) {
+    if (hasErrorCode(error, "ELOOP")) return false;
+    throw error;
+  }
+}
+
+/** Names under the real path `root` that match, spelled from it. */
+function* namesBelow(
+  root: string,
+  pattern: string,
+  fs: BoundedFs,
+  linksOnly = false,
+): Generator<string, undefined> {
+  try {
+    for (const path of matchesBelow(root, join(escapeGlob(root), pattern), fs, linksOnly)) {
+      yield path.slice(root === "/" ? 1 : root.length + 1);
+    }
+  } catch (error) {
+    // Below a loop of links there is nothing to match.
+    if (!hasErrorCode(error, "ELOOP")) throw error;
+  }
+}
+
+/** Whether a path is a directory, or a link to one: one listing per parent, one lookup per link. */
+function directoryTest(fs: BoundedFs): (path: string) => boolean {
+  const listings = new Map<string, ReadonlyMap<string, string>>();
+  return (path) => {
+    const parent = dirname(path);
+    let types = listings.get(parent);
+    if (types === undefined) {
+      types = new Map(fs.readdir(parent).map((entry) => [entry.name, entry.type]));
+      listings.set(parent, types);
+    }
+    const type = types.get(basename(path));
+    if (type !== "symlink") return type === "dir";
+    try {
+      return fs.statTarget(path)?.type === "dir";
+    } catch (error) {
+      if (hasErrorCode(error, "ELOOP")) return false;
+      throw error;
+    }
+  };
 }
 
 function realDirectory(fs: BoundedFs, path: string): string | null {
@@ -233,7 +331,12 @@ function realDirectory(fs: BoundedFs, path: string): string | null {
  * a shell's does not. Over the ceiling the narrowing is dropped and the
  * subtree is scanned instead — correct either way, only slower.
  */
-function* matchesBelow(root: string, absolute: string, fs: BoundedFs): Generator<string> {
+function* matchesBelow(
+  root: string,
+  absolute: string,
+  fs: BoundedFs,
+  linksOnly: boolean,
+): Generator<string> {
   const matcher = compileGlob(absolute);
   const sql = sqlGlobFor(absolute);
   if (sql !== null) {
@@ -242,7 +345,9 @@ function* matchesBelow(root: string, absolute: string, fs: BoundedFs): Generator
       const page = fs.globPage(
         root,
         sql,
-        after === undefined ? { limit: PATH_PAGE_MAX } : { after, limit: PATH_PAGE_MAX },
+        after === undefined
+          ? { limit: PATH_PAGE_MAX, linksOnly }
+          : { after, limit: PATH_PAGE_MAX, linksOnly },
       );
       for (const path of page.paths) {
         if (matcher.test(path)) yield path;
@@ -259,14 +364,11 @@ function* matchesBelow(root: string, absolute: string, fs: BoundedFs): Generator
       after === undefined ? { limit: PATH_PAGE_MAX } : { after, limit: PATH_PAGE_MAX },
     );
     for (const entry of page) {
+      if (linksOnly && entry.type !== "symlink") continue;
       if (matcher.test(entry.path)) yield entry.path;
     }
     if (page.length < PATH_PAGE_MAX) return;
     after = page[page.length - 1]?.path;
     if (after === undefined) return;
   }
-}
-
-export function resolve(cwd: string, path: string): string {
-  return path.startsWith("/") ? normalize(path) : join(cwd, path);
 }

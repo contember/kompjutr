@@ -7,6 +7,7 @@ import type { Plan } from "../../plan/types.js";
 import type { DiagnosticPort, Frame, Runtime, SubstitutionIO } from "../compound/frame.js";
 import type { ShellState } from "../compound/state.js";
 import type { BoundedFs } from "../context.js";
+import type { WorkingDirectory } from "../files/directory.js";
 import type { Captured, Expansion, Parameters } from "./segments.js";
 
 /** Shared by every expansion of one command. */
@@ -27,8 +28,8 @@ export class ShellExpansion implements Expansion {
     this.fs = runtime.fs;
   }
 
-  get cwd(): string {
-    return this.frame.shell.cwd;
+  get directory(): WorkingDirectory {
+    return this.frame.shell.directory;
   }
 
   async substitute(body: Plan): Promise<Captured> {

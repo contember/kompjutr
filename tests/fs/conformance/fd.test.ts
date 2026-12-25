@@ -10,6 +10,7 @@ import { NodeFsCompat } from "../../../packages/do/src/fs/compat/node.js";
 import { createFilesystemOps } from "../../../packages/do/src/fs/ops.js";
 import { initializeFsSchema } from "../../../packages/do/src/fs/schema.js";
 import { copyFiles } from "../../../packages/do/src/fs/store/copy.js";
+import { directoryAt } from "../../../packages/do/src/fs/store/directory.js";
 import { currentRev } from "../../../packages/do/src/fs/store/meta.js";
 import { readFileHandles, readFiles } from "../../../packages/do/src/fs/store/read.js";
 import { removeFiles } from "../../../packages/do/src/fs/store/remove.js";
@@ -45,6 +46,7 @@ function createTestProvider(): NodeFsCompat {
     rev: () => currentRev(db),
     subtreeRev: (root) => subtreeRev(db, root),
     realpath: (path) => realpath(db, path),
+    directory: (at) => directoryAt(db, { realpath: (path) => realpath(db, path) }, at),
     scan: (root, options) => scan(db, realpath(db, root), options),
     scanStream: (root, options) => scanStream(db, root, options),
     discoverFiles: (root, pattern, options) => discoverFiles(db, root, pattern, options),

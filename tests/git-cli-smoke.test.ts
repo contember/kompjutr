@@ -45,7 +45,8 @@ describe("Git CLI smoke", () => {
       stdout: "1\n",
       stderr: "",
       exitCode: 0,
-      operations: 0,
+      // Git opens the repository of this directory, so each git command looks it up.
+      operations: 1,
     });
   });
 });

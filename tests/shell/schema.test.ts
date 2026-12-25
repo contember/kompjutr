@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createFilesystem } from "../../packages/do/src/fs/filesystem.js";
 import { createShell } from "../../packages/do/src/shell/index.js";
 import { SHELL_SCHEMA_VERSION } from "../../packages/do/src/shell/schema.js";
+import * as published from "../fixtures/shell-0.1.10/session.mjs";
 import { TestDatabase } from "../helpers/db.js";
 
 // Exactly what @kompjutr/do@0.1.7 and earlier ran; never edit.
@@ -109,5 +110,66 @@ describe("shell schema", () => {
     expect(() => createShell({ fs: withRepo(db) })).toThrow(
       expect.objectContaining({ code: "EIO" }),
     );
+  });
+});
+
+// A release goes back and forth over one database: 0.1.10 does not know the table with
+// the directories, and must neither trip over it nor be misled by it later.
+describe("a database shared with 0.1.10", () => {
+  function openPublished(db: TestDatabase, sessionId = "agent-1"): published.ShellSession {
+    published.initializeShellSchema(db);
+    return new published.ShellSession(db, sessionId);
+  }
+
+  it("written by the published release is opened, sessions included", async () => {
+    const db = new TestDatabase();
+    const fs = withRepo(db);
+    openPublished(db).setCwd("/repo/src");
+    const before = schemaSql(db);
+
+    const shell = createShell({ fs, sessionId: "agent-1" });
+    expect((await shell.run("pwd; cat alpha.ts")).stdout).toBe("/repo/src\nalpha\n");
+    expect(schemaSql(db)).toEqual(expect.arrayContaining(before));
+    // Found by its path once; from now on it is the directory itself.
+    fs.rename("/repo/src", "/repo/moved");
+    fs.makeDirectories(["/repo/src"]);
+    const revived = createShell({ fs, sessionId: "agent-1" });
+    expect((await revived.run("cat alpha.ts")).stdout).toBe("alpha\n");
+  });
+
+  it("written by this release is opened by the published one, and then by this one", async () => {
+    const db = new TestDatabase();
+    const fs = withRepo(db);
+    fs.writeFiles([{ path: "/repo/lib/beta.ts", bytes: ENCODER.encode("beta\n") }]);
+    await createShell({ fs, sessionId: "agent-1" }).run("cd /repo/src");
+    await createShell({ fs, sessionId: "agent-2" }).run("cd /repo/src");
+
+    const old = openPublished(db);
+    expect(old.cwd()).toBe("/repo/src");
+    old.setCwd("/repo/lib");
+    expect(openPublished(db, "agent-2").cwd()).toBe("/repo/src");
+
+    const shell = createShell({ fs, sessionId: "agent-1" });
+    expect((await shell.run("pwd; cat beta.ts; cat ../src/alpha.ts")).stdout).toBe(
+      "/repo/lib\nbeta\nalpha\n",
+    );
+    const untouched = createShell({ fs, sessionId: "agent-2" });
+    expect((await untouched.run("cat alpha.ts")).stdout).toBe("alpha\n");
+  });
+
+  it("does not take the directory of an earlier `cd` for that of a later one", async () => {
+    const db = new TestDatabase();
+    const fs = withRepo(db);
+    fs.writeFiles([{ path: "/repo/lib/alpha.ts", bytes: ENCODER.encode("lib\n") }]);
+    await createShell({ fs, sessionId: "agent-1" }).run("cd /repo/src");
+    const old = openPublished(db);
+    old.cwd();
+    old.setCwd("/repo/lib");
+    old.setCwd("/repo/src");
+    fs.rename("/repo/src", "/repo/gone");
+    fs.rename("/repo/lib", "/repo/src");
+
+    const shell = createShell({ fs, sessionId: "agent-1" });
+    expect((await shell.run("cat alpha.ts")).stdout).toBe("lib\n");
   });
 });

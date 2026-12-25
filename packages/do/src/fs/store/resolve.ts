@@ -453,6 +453,11 @@ export function confinedResolver(db: SqlDatabase, root: string, top = false): Pa
   };
 }
 
+/** A `fs_paths.path` just read: the store keeps real paths only. */
+export function storedRealPath(path: string): RealPath {
+  return asRealPath(path);
+}
+
 /**
  * A canonical path no stored symlink can affect, such as a mounted view's
  * synthetic directory or a path the view reports as absent.

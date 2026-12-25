@@ -56,7 +56,7 @@ export const wc: Command = async (context) => {
       inputs.push({ name, source: context.stdin, problem: null });
       continue;
     }
-    const path = resolve(context.cwd, operand);
+    const path = resolve(context, operand);
     const opened = openForRead(context.fs, path);
     if (opened.kind === "unreadable") {
       inputs.push({ name: operand, source: null, problem: opened.reason });

@@ -45,6 +45,33 @@ export function owned(stream: ByteStream, release: () => void): ByteStream {
   return new OwnedByteStream(stream, release);
 }
 
+/** `owned`, but a synchronous stream stays one: a redirection writes it without buffering. */
+export function afterwards(stream: ByteStream, act: () => void): ByteStream {
+  if (isAsyncByteStream(stream)) return owned(stream, act);
+  const source = stream;
+  const watched: IterableIterator<Uint8Array, void, undefined> = {
+    [Symbol.iterator]: () => watched,
+    next() {
+      let more = false;
+      try {
+        const next = source.next();
+        more = next.done !== true;
+        return next;
+      } finally {
+        if (!more) act();
+      }
+    },
+    return() {
+      try {
+        return source.return?.() ?? { done: true, value: undefined };
+      } finally {
+        act();
+      }
+    },
+  };
+  return watched;
+}
+
 class OwnedByteStream implements AsyncIterableIterator<Uint8Array, void, undefined> {
   #closed = false;
 

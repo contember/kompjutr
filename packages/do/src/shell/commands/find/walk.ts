@@ -35,6 +35,8 @@ export interface Walk {
   readonly operand: string;
   readonly start: string;
   readonly root: Stat;
+  /** The operand is `link/`: rmdir(2) refuses that spelling, so `-delete` leaves the link. */
+  readonly throughLink: boolean;
   /** An `-exec` may change the tree mid-walk, so rows and emptiness are re-read. */
   readonly live: boolean;
   /** The expression tests `-empty` or `-delete`. */
@@ -212,7 +214,7 @@ async function* finish(
       },
       remove: () => {
         if (deleter === null) return unreachableRemoval();
-        const removal = remove(deleter, entry);
+        const removal = remove(walk, deleter, entry);
         outcome.generation = removal.generation;
         return removal.succeeded;
       },
@@ -235,12 +237,13 @@ interface RemovalOutcome {
   readonly generation: number | null;
 }
 
-function remove(deleter: Deleter, entry: Frame): RemovalOutcome {
+function remove(walk: Walk, deleter: Deleter, entry: Frame): RemovalOutcome {
   if (entry.depth === 0) {
     // GNU skips `.` and reports true; other dot operands fail as rmdir(2) does.
     if (entry.display === ".") return { succeeded: true, generation: null };
     const last = entry.display.replace(/\/+$/, "").split("/").at(-1);
-    const reason = last === "." ? "Invalid argument" : last === ".." ? "Directory not empty" : null;
+    const dots = last === "." ? "Invalid argument" : last === ".." ? "Directory not empty" : null;
+    const reason = dots ?? (walk.throughLink ? "Not a directory" : null);
     if (reason !== null) {
       deleter.refuse(entry.display, reason);
       return { succeeded: false, generation: null };
@@ -251,7 +254,9 @@ function remove(deleter: Deleter, entry: Frame): RemovalOutcome {
     return { succeeded: false, generation: null };
   }
   const generation = entry.childEpoch === deleter.epoch ? entry.childGeneration + 1 : 0;
-  return deleter.queue({ path: entry.path, display: entry.display }, generation)
+  const leadsOn = entry.type !== "file";
+  const removal = { path: entry.path, display: entry.display, leadsOn };
+  return deleter.queue(removal, generation)
     ? { succeeded: true, generation }
     : { succeeded: false, generation: null };
 }

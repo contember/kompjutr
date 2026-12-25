@@ -68,6 +68,15 @@ export type {
   WriteOptions,
 } from "@kompjutr/drive";
 
+/** One directory: what it is, and where it is now. */
+export interface DirectoryLocation {
+  readonly path: RealPath;
+  /** Names the directory for its whole life; it is never used again after it. */
+  readonly inode: number;
+  /** The inode of the directory above; the root's own for the root. */
+  readonly parent: number;
+}
+
 export interface FilesystemOptions {
   /** Milliseconds. Injected so a test can pin `mtime`. Defaults to `Date.now`. */
   now?: () => number;
@@ -97,6 +106,14 @@ export interface Filesystem extends GitDrive {
    * the common case, one more per symlink encountered.
    */
   realpath(path: string): RealPath;
+
+  /**
+   * The directory a path leads to, or the one with this inode, wherever it was
+   * moved. `null` when there is none. A process keeps its working directory by
+   * this. When several mounts of a view show one directory, `near`, a path it
+   * was seen at, picks the mount.
+   */
+  directory(at: string | number, near?: string): DirectoryLocation | null;
 
   // -- single-path reads ---------------------------------------------
 

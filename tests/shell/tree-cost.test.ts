@@ -41,8 +41,8 @@ describe("tree and du cost pages, not files", () => {
 
     const tree = await run(shell, "tree");
     expect(tree.stdout.endsWith("\n12 directories, 500 files\n")).toBe(true);
-    // One stat, then one listing page per directory: ., src, and ten below.
-    expect(tree.operations).toBe(13);
+    // The working directory, one stat, then one listing page per directory: ., src, and ten below.
+    expect(tree.operations).toBe(14);
     expect(tree.peakRetainedBytes).toBeLessThan(RETAINED_CEILING);
 
     const du = await run(shell, "du -s");
@@ -53,8 +53,8 @@ describe("tree and du cost pages, not files", () => {
         0,
       );
     expect(du.stdout).toBe(`${Math.ceil(bytes / 1024)}\t.\n`);
-    // One lstat and one scan page.
-    expect(du.operations).toBe(2);
+    // The working directory, one lstat and one scan page.
+    expect(du.operations).toBe(3);
     expect(du.peakRetainedBytes).toBeLessThan(RETAINED_CEILING);
   });
 

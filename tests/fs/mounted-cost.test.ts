@@ -147,9 +147,9 @@ describe("a long real prefix", () => {
     expect(run.stdout).toBe(
       `${Array.from({ length: 10 }, (_, index) => `src/f00${index}.ts`).join(" ")}\n`,
     );
-    // One filesystem call: the glob root's resolution and one pushed-down GLOB
-    // page, plus the session's cwd row.
-    expect(run.operations).toBe(1);
-    expect(storage.statementCount - before).toBe(3);
+    // Two filesystem calls: the working directory, and the glob root's resolution with one
+    // pushed-down GLOB page. One statement more reads the session's row.
+    expect(run.operations).toBe(2);
+    expect(storage.statementCount - before).toBe(4);
   });
 });

@@ -34,6 +34,8 @@ export interface Removal {
   readonly path: string;
   /** What a diagnostic names. */
   readonly display: string;
+  /** Whether a path may lead through it: a directory or a link. */
+  readonly leadsOn: boolean;
 }
 
 export class Deleter {
@@ -41,6 +43,7 @@ export class Deleter {
   #pending = 0;
   #epoch = 0;
   #failed = false;
+  #leadsOn = false;
   #releases: Array<() => void> = [];
 
   /**
@@ -77,6 +80,7 @@ export class Deleter {
       ),
     );
     this.#pending++;
+    if (removal.leadsOn) this.#leadsOn = true;
     if (this.immediate) return this.flush();
     if (this.#pending >= DELETE_BATCH) this.flush();
     return true;
@@ -88,12 +92,18 @@ export class Deleter {
     this.#failed = true;
   }
 
+  /** Call before a starting point is looked up: the way there may be queued. */
+  settle(): void {
+    if (this.#leadsOn) this.flush();
+  }
+
   /** Drops what is still queued, for a walk that failed before its final flush. */
   discard(): void {
     for (const release of this.#releases) release();
     this.#generations = [];
     this.#releases = [];
     this.#pending = 0;
+    this.#leadsOn = false;
   }
 
   /** Removes everything queued. True when every removal succeeded. */
@@ -103,6 +113,7 @@ export class Deleter {
     this.#generations = [];
     this.#releases = [];
     this.#pending = 0;
+    this.#leadsOn = false;
     this.#epoch++;
     let succeeded = true;
     try {

@@ -49,7 +49,8 @@ export function commandContext(
     };
   const context: CommandContext = {
     fs: runtime.fs,
-    cwd: shell.cwd,
+    cwd: shell.directory.logical,
+    directory: shell.directory,
     argv,
     stdin,
     env,
@@ -64,10 +65,10 @@ export function commandContext(
     output,
     diagnostic,
     warn: warnAs(label.name),
-    chdir: (path: string) => {
+    chdir: (directory) => {
       // Bash exports OLDPWD once `cd` sets it.
-      shell.variables.export("OLDPWD", shell.cwd);
-      shell.cwd = path;
+      shell.variables.export("OLDPWD", shell.directory.logical);
+      shell.directory = directory;
     },
     oldpwd: shell.variables.get("OLDPWD"),
     redirected: {

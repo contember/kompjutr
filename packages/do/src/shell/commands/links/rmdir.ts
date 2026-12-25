@@ -10,8 +10,9 @@ import {
   result,
 } from "../../exec/context.js";
 import { strerror } from "../../exec/errno.js";
-import { resolve } from "../../exec/execute.js";
+import { resolveName } from "../../exec/files/directory.js";
 import { isFilesystemError } from "../../exec/redirections.js";
+import { whyNoDirectory } from "../files/operands.js";
 import { unresolved } from "./canonical.js";
 import { ClapError, has, missingRequired, type OptionSpec, parseOptions } from "./options.js";
 import { HeldOutput, quote } from "./output.js";
@@ -82,15 +83,15 @@ function removeOne(
   operand: string,
 ): string | null {
   if (settings.verbose) output.write(`rmdir: removing directory, ${quote(operand)}\n`);
-  const path = resolve(context.cwd, operand);
+  const path = resolveName(context, operand);
   try {
     // resolve() is lexical, so the kernel's answers for a final `.` or `..`
     // and for a slash-terminated symlink are decided here, before it.
     if (path === "/") return "Device or resource busy";
     const last = finalComponent(operand);
     if (last === "." || last === "..") {
-      if (context.fs.statTarget(unresolved(context.cwd, operand)) === null) {
-        return "No such file or directory";
+      if (context.fs.statTarget(unresolved(context, operand)) === null) {
+        return whyNoDirectory(context, operand.replace(/\.*\/*$/, ""));
       }
       return last === "." ? "Invalid argument" : "Directory not empty";
     }

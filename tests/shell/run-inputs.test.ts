@@ -225,7 +225,8 @@ describe("caller stdin", () => {
     });
     expect(await shell.run("called", { stdin: supplied })).toMatchObject({
       exitCode: 0,
-      operations: 0,
+      // The working directory, which a consumer's command may move.
+      operations: 1,
       peakRetainedBytes: supplied.length,
     });
     expect(calls).toBe(1);

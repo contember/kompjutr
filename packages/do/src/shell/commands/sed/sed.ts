@@ -11,7 +11,8 @@ import {
   type RetainedBudget,
   result,
 } from "../../exec/context.js";
-import { resolve } from "../../exec/execute.js";
+import { asksForDirectory, resolveName } from "../../exec/files/directory.js";
+import { isShared, replaceFile } from "../../exec/files/replace.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 import { parseFlags, UsageError } from "../flags.js";
 import { IS_A_DIRECTORY, NOT_A_DIRECTORY, openForRead } from "../operand.js";
@@ -53,13 +54,13 @@ export const sed: Command = async (context) => {
   let status = 0;
   const readable = (operand: string): ByteStream | null => {
     if (operand === "-" && !inPlace) return context.stdin ?? empty();
-    const path = resolve(context.cwd, operand);
+    const path = resolveName(context, operand);
     const opened = openForRead(context.fs, path);
     let reason = IS_A_DIRECTORY;
     if (opened.kind === "unreadable") reason = opened.reason;
     else if (opened.kind === "file") {
       // Checked before `-i` writes: `link/` must not replace the link.
-      if (!operand.endsWith("/")) return streamFile(context, path, opened.size, "sed input");
+      if (!asksForDirectory(operand)) return streamFile(context, path, opened.size, "sed input");
       reason = NOT_A_DIRECTORY;
     }
     context.warn(`can't read ${operand}: ${reason}`);
@@ -70,10 +71,15 @@ export const sed: Command = async (context) => {
   if (inPlace) {
     if (operands.length === 0) throw new UsageError("no input files");
     for (const operand of operands) {
-      const path = resolve(context.cwd, operand);
+      const path = resolveName(context, operand);
       const entry = entryAt(context, path);
+      // GNU sed gives up here, and leaves the files behind the directory as they are.
+      if (leadsToDirectory(context, path, entry)) {
+        context.warn(`couldn't edit ${operand}: not a regular file`);
+        return result(empty(), 4);
+      }
       const source =
-        entry?.type === "file" && !operand.endsWith("/")
+        entry?.type === "file" && !asksForDirectory(operand)
           ? streamFile(context, path, entry.size, "sed input")
           : readable(operand);
       if (source === null) continue;
@@ -85,8 +91,10 @@ export const sed: Command = async (context) => {
           releases.push(context.fs.retained.retain(chunk.length, "sed -i output"));
           held.push(chunk);
         }
-        if (entry?.type === "symlink") replaceLink(context, path, held, releases);
-        else context.fs.writeFileStream(path, held);
+        // GNU sed puts a new file in place, which leaves hard links and a link's target alone.
+        if (isShared(entry)) {
+          replaceFile(context.fs, path, held, context.fs.statTarget(path)?.mode ?? null);
+        } else context.fs.writeFileStream(path, held);
       } finally {
         for (const release of releases) release();
       }
@@ -129,17 +137,9 @@ function entryAt(context: CommandContext, path: string): Stat | null {
   }
 }
 
-/** GNU `sed -i` puts a regular file in place of a symlink and leaves its target alone. */
-function replaceLink(
-  context: CommandContext,
-  path: string,
-  held: readonly Uint8Array[],
-  releases: Array<() => void>,
-): void {
-  const length = held.reduce((total, chunk) => total + chunk.length, 0);
-  releases.push(context.fs.retained.retain(length, "sed -i output"));
-  const mode = context.fs.statTarget(path)?.mode;
-  context.fs.writeFiles([{ path, bytes: concat(held), mode }]);
+function leadsToDirectory(context: CommandContext, path: string, entry: Stat | null): boolean {
+  if (entry?.type !== "symlink") return entry?.type === "dir";
+  return openForRead(context.fs, path).kind === "directory";
 }
 
 interface Cycle {

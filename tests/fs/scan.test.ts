@@ -10,6 +10,8 @@
 import { describe, expect, it } from "vitest";
 import type { SqlDatabase } from "../../packages/do/src/db/db.js";
 import { MAX_ROUTING_ROOTS_UTF8_BYTES } from "../../packages/do/src/db/routing.js";
+import { createFilesystem } from "../../packages/do/src/fs/filesystem.js";
+import { createMountedFilesystem } from "../../packages/do/src/fs/mounted/view.js";
 import { comparePaths, subtreeSuccessor } from "../../packages/do/src/fs/path.js";
 import { CHUNK_SIZE, initializeFsSchema } from "../../packages/do/src/fs/schema.js";
 import { allocateInodes } from "../../packages/do/src/fs/store/meta.js";
@@ -622,6 +624,25 @@ describe("glob", () => {
     const found = globPage(BIG.db, BIG.root, "*/d01/f00*.txt", { limit: 10 });
     expect(found.paths).toHaveLength(10);
     expect(found.next).toBeNull();
+  });
+
+  it("pages through the links alone", () => {
+    const db = new TestDatabase();
+    const fs = createFilesystem(db, { now: () => 0 });
+    fs.writeFiles([{ path: "/d/f", bytes: new Uint8Array(1) }]);
+    for (const name of ["a", "b", "d/c"]) fs.symlink("d", `/${name}`);
+    const root = realpath(db, "/");
+    const options = { linksOnly: true, limit: 2 };
+    expect(globPage(db, root, "/*", options)).toEqual({ paths: ["/a", "/b"], next: "/b" });
+    expect(globPage(db, root, "/*", { ...options, after: "/b" })).toEqual({
+      paths: ["/d/c"],
+      next: null,
+    });
+    const view = createMountedFilesystem(fs, [{ path: "/w/m", source: "/d", mode: "rw" }]);
+    expect(view.globPage("/", "/*", { linksOnly: true })).toEqual({
+      paths: ["/w/m/c"],
+      next: null,
+    });
   });
 
   it("finds non-ASCII names", () => {

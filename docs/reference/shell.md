@@ -144,10 +144,11 @@ substitution, field splitting, and pathname expansion.
 - **Globs.** Matches keep the directory as typed, below a symlink to a directory
   too: with `ln -s d ld`, `ld/*` gives `ld/f`. The store holds real paths, so a
   pattern that matches nothing as typed costs one lookup, and one page more when
-  a link was the reason. Three patterns still differ from Bash and match nothing
-  below a link, so that no command acts on names Bash would not give it: a `..`
-  is read as text (`ld/../*`), a slash or `.` after a match does not leave files
-  out (`ld/*/`, `ld/*/.`), and a link that the pattern itself matches is not entered (`*/f`).
+  a link was the reason. A slash, `.` or `..` after a match leaves files out and stays
+  in the name (`d*/`, `d*/.`, `*/../f`), at one listing of the directory and one lookup
+  for each link and each name behind a `..`. A link to a directory that a component
+  matches is entered by the next one (`*/f*`): each component behind the first pattern
+  costs one more page, and each link one lookup and a pattern of its own.
 - **Parameters.** The caller's env is a frozen snapshot of its own enumerable
   properties; the run layers shell variables over it and never mutates it.
   `$NAME`, `${NAME}`, `$?`, the positional parameters `$1`…`$9`, `${N}`,
@@ -270,6 +271,34 @@ every loop. A `for` loop variable
 is a shell variable: `$NAME` sees it during and after the loop, but
 `CommandContext.env` shows it only if the name is exported.
 
+### Paths and the working directory
+
+A path is resolved as the kernel resolves it. A `..` leaves the directory it
+stands in, so with `ln -s d/s sub`, `sub/..` is `d`; behind a missing name, a
+file, or a loop of links it is an error. A trailing `/` or `/.` asks for a
+directory and goes through a link to it. An empty operand names nothing. Every
+operand is resolved when its turn comes, after what the command did for the
+ones before.
+
+The shell is in a directory, not at a path. When that directory, one above it,
+or the link it was entered through is renamed or removed, relative paths still
+lead to the same directory, in later runs of the session as well. In a removed
+directory they name nothing. `pwd` keeps the path it was entered by, as Bash
+does, and `cd ..` goes up in that path; when it no longer leads anywhere, `cd`
+goes up from the directory itself.
+
+It differs from a Linux process in two ways. A removed directory lists as
+missing instead of empty, and its `..` is refused once the directory above was
+removed too. The limit of 40 links is counted anew after each `..`.
+
+A run that uses a relative path pays one operation to find the directory, and
+one more after a command that renamed or removed a name in its path. A `..`
+behind a name costs one `realpath`, a trailing `/` or `/.` on an operand to read
+one `stat`. An injected command may have moved anything, so the directory is
+looked up again when it is next needed; `git` needs it, so each `git` command
+pays one operation. In a session that never left the directory it was created in
+only its name is known, so there any injected command, `rm`, and `cp` pay one too.
+
 ## Supported commands
 
 Options not listed here are rejected unless the row states otherwise. Short
@@ -294,9 +323,9 @@ jq 1.8.1. A row names the reference where it differs from that list.
 | `ls` | `-l`, `-a`, `-A`, `-1`, `-R`, `-d`, `-h`. Output is one entry per line. Missing operands are reported, then files, then directories, each group in name order. `-l` prints its own stable fields, not GNU's owner and date columns; `-h` prints its size as uutils does (powers of 1024, rounded up, one decimal below 10). `-R` groups follow path byte order. A symlink to a directory is listed as that directory, except under `-d` and `-l` without a trailing slash; with one, a symlink to anything else is an error. |
 | `find` | Several starting points (default `.`); `-name`, `-iname`, `-path`, `-ipath`, `-type f\|d\|l` with comma lists, `-maxdepth`, `-mindepth`, `-depth`/`-d`, `-prune`, `-size [+-]N[cwbkMG]`, `-empty`, `-newer FILE`, `-mmin [+-]N`, `-mtime [+-]N`, `-print`, `-print0`, `-delete`, `-exec CMD … \;`, `-exec CMD … {} +`, `-true`, `-false`; `!`/`-not`, `-a`/`-and`, `-o`/`-or`, and parentheses. Without an action the expression prints. See [find actions](#find-actions). Malformed expressions exit 1 with GNU's diagnostics; `-execdir`, `-ok`, `-okdir`, `-regex`, access- and change-time tests (`-atime`, `-amin`, `-ctime`, `-cmin`, `-anewer`, `-cnewer`, `-newerXY`, `-used`, `-daystart`), and other predicates are refused with status 2: the filesystem keeps only mtime. Results follow path byte order, where GNU follows readdir. |
 | `stat` | One or more paths; without a format, stable text fields for file, size, type, mode, and mtime. `-c`/`--format` (a newline after each file) and `--printf` (with uutils' `\NNN`, `\xHH`, `\a \b \f \n \r \t \\ \"` escapes) take `%n %N %s %F %a %A %h %i %Y %y %%`; `-L` follows symlinks. Times are UTC. A directory's size is the filesystem's 0 and its link count 1, where a Linux host reports a block and 2 plus its subdirectories. Other directives (other times, owners, blocks, devices) and widths are refused, because the filesystem keeps none of them. |
-| `cp` | Files and `-r`/`-R`/`--recursive` trees. Metadata and content identity are preserved. An existing file is written into: it keeps its mode, its hard links, and an output opened on it. A source that cannot be copied (missing, or a directory without `-r`) is reported by its operand and skipped; the rest are copied and the status is 1. A destination whose directory does not exist fails the same way (uutils' message); `cp` never creates directories. |
-| `mv` | One or more sources and one destination; no options. |
-| `rm` | `-r`/`-R`/`--recursive`, `-f`/`--force`. |
+| `cp` | Files and `-r`/`-R`/`--recursive` trees. Metadata and content identity are preserved. An existing file is written into: it keeps its mode, its hard links, and an output opened on it. A source that cannot be copied (missing, or a directory without `-r`) is reported by its operand and skipped; the rest are copied and the status is 1. A symlink in the way of a file is written through and stays, unless it dangles, which is refused. `d/.` copies what `d` holds. Below a directory operand, an entry that cannot take the place of what is there is reported and left out, and the rest is copied. A file this command has just created is not overwritten by a later source, and a source directory it has copied is not copied again. A destination whose directory does not exist fails the same way (uutils' message); `cp` never creates directories. A copy of a directory into itself is refused before anything is copied. |
+| `mv` | One or more sources and one destination; no options. A source that cannot be moved is reported and stays, the rest are moved and the status is 1, as in GNU mv: a missing one, one that ends in `.` or `..`, a link with a slash behind it, a file over itself or over what this command has just moved there, and a directory over one that is not empty. |
+| `rm` | `-r`/`-R`/`--recursive`, `-f`/`--force`. Operands are removed one after another, as GNU rm removes them: one that cannot be removed is reported, the rest go, and the status is 1. A path that ends in `.` or `..` is refused, also when a glob gives it (`rm -rf d*/.`), and so is `/`. `rm -r ld/` on a link to a directory removes what the directory holds, reports the link, and keeps both, as GNU rm does. |
 | `mkdir` | `-p`/`--parents`. |
 | `touch` | Files, directories, and final symlinks; creates missing files. No options. |
 | `echo` | Bash's leading `-n`, `-e`, and `-E` option words. `-e` interprets `\a`, `\b`, `\c`, `\e`, `\f`, `\n`, `\r`, `\t`, `\v`, `\\`, `\0nnn`, and `\xHH`; `\u` and `\U` are rejected. |
@@ -305,14 +334,14 @@ jq 1.8.1. A row names the reference where it differs from that list.
 | `pwd`, `true`, `false`, `:` | No options. `:` ignores its operands. |
 | `test`, `[` | POSIX argument-count dispatch with `!` and a parenthesised whole expression; beyond four arguments, `-a`, `-o`, `!` and parentheses with Bash's precedence. File tests `-e`, `-f`, `-d`, `-s`, `-L`, `-h`, `-r`, `-w`, `-x` (one stat each); `-n`, `-z`, `=`, `==`, `!=`; `-eq`, `-ne`, `-lt`, `-le`, `-gt`, `-ge`. Other operators are rejected with status 2. |
 | `basename`, `dirname` | GNU output; `basename -a`, `-s`, `-z` and `dirname -z`. No filesystem access. |
-| `cd` | Exactly one directory, or `-` for `$OLDPWD` (printed, as Bash does); the session retains the resulting cwd. |
+| `cd` | Exactly one directory, or `-` for `$OLDPWD` (printed, as Bash does); the session retains the directory and the path it was entered by. No `-L` or `-P`. |
 | `which` | Reports built-in and injected command names as `/usr/bin/<name>`. |
 | `type` | Bash 5.2 wording over the registry: `NAME is a shell keyword`, `NAME is a shell builtin` for Bash builtins (including the executor's `set`, `break`, `continue`, `export`, `unset`), and `NAME is /usr/bin/NAME` otherwise; `-t`, `-p`, `-P`, `-f`. A missing name prints `bash: line N: type: NAME: not found` and exits 1. `-a` is refused. |
 | `command` | `-v` prints a builtin's or keyword's name, or `/usr/bin/NAME`; `-V` prints `type`'s description. `command NAME ARGS` runs a registered NAME with this stage's stdin. Refused: `-p`, and running a keyword or a builtin the executor implements (`export`, `unset`, `set`, `break`, `continue`). |
 | `set`, `break`, `continue`, `export`, `unset` | Executor builtins; see [Status and options](#status-and-options) and [Words and expansion](#words-and-expansion). |
 | `sort` | `-` reads stdin among the files. `-k KEYDEF` (repeatable; `F[.C][OPTS][,F[.C][OPTS]]` with per-key `b d f h n r V`), `-t SEP`, `-o FILE` (read fully, then published atomically, so it may name an input), `-s`, `-u`, `-r`, `-n`, `-h`, `-V`, `-f`, `-d`, `-b`, `-c`/`--check[=silent\|quiet\|diagnose-first]`, `-C`, `-z`, and their long spellings. Byte order in the C locale; numbers compare as exact decimals. Holds its input against `maxRetainedBytes`; `-c` streams. Argument and KEYDEF errors match uutils 0.2.2; `-g`, `-M`, `-R`, `-i`, `-m`, `--sort`, `-S`, `-T`, `--parallel`, `--debug`, and `--files0-from` are refused. |
 | `uniq` | `-c`/`--count`, `-d`, `-u`, `-i`, `-f`/`--skip-fields`, `-s`/`--skip-chars`, `-w`/`--check-chars`; `[INPUT [OUTPUT]]`, where `-` is stdin or stdout. As uutils in the C locale, `-s` counts bytes, `-w` counts UTF-8 characters, and `-i` folds ASCII letters only. An OUTPUT file is written once the input ends; its bytes are held against the retained budget. An OUTPUT that names the INPUT is refused, where uutils would empty the file. |
-| `sed` | Scripts from the operand or repeated `-e`, commands separated by `;` or newlines: `s` with `g`, `p`, `i`/`I`, and a numeric occurrence, `\1`–`\9` and `&` in the replacement; `p`, `d`, `q [status]`, `=`, one-line `a`, `i`, `c` (GNU's text rules: `\t`-style escapes, `\dNNN` `\oNNN` `\xHH` `\cX` up to 0x7f, `\` before a newline continues the text), and `{ }` blocks. Addresses are line numbers, `$`, `/re/[I]`, `addr,addr`, `addr,+N`, `0,/re/`, and `!`; a range whose start line an earlier `d` skipped starts on the next line past it, and one whose numeric end it skipped ends there without selecting that line, as in GNU sed. `-` reads stdin. `-n`, `-E`/`-r`, and `-i` (in place, published once per file; a symlink is replaced by a regular file and its target stays unchanged; that holds the output twice against the retained budget). Hold space, branches, labels, and file commands are refused by name. Script errors use GNU's `-e expression #N, char M:` diagnostics. |
+| `sed` | Scripts from the operand or repeated `-e`, commands separated by `;` or newlines: `s` with `g`, `p`, `i`/`I`, and a numeric occurrence, `\1`–`\9` and `&` in the replacement; `p`, `d`, `q [status]`, `=`, one-line `a`, `i`, `c` (GNU's text rules: `\t`-style escapes, `\dNNN` `\oNNN` `\xHH` `\cX` up to 0x7f, `\` before a newline continues the text), and `{ }` blocks. Addresses are line numbers, `$`, `/re/[I]`, `addr,addr`, `addr,+N`, `0,/re/`, and `!`; a range whose start line an earlier `d` skipped starts on the next line past it, and one whose numeric end it skipped ends there without selecting that line, as in GNU sed. `-` reads stdin. `-n`, `-E`/`-r`, and `-i` (in place, published once per file; a symlink, or a file with more than one hard link, is replaced by a new regular file, and the target or the hard links stay unchanged). Hold space, branches, labels, and file commands are refused by name. Script errors use GNU's `-e expression #N, char M:` diagnostics. |
 | `xargs` | `-n`/`--max-args`, `-I`/`--replace`, `-d`/`--delimiter`, `-0`/`--null`, `-r`/`--no-run-if-empty`, `-P`/`--max-procs` (validated; commands run one after another, so their output never interleaves). |
 | `paste` | Files or stdin (`-`, which may repeat to take lines in turn), `-d LIST` with `\n`, `\t`, `\\`, `\0` escapes, `-s`/`--serial`, `-z`. A missing file fails before any output, as uutils does. |
 | `cut` | `-b`, `-c` (bytes, as uutils in the C locale), `-f` with LIST (`N`, `N-M`, `N-`, `-M`, comma or space lists); `-d DELIM`, `-w`, `-s`, `--complement`, `--output-delimiter`, `-z`; files or stdin. |

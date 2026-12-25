@@ -6,7 +6,7 @@
 import { type ByteStream, concat, empty, encode, owned } from "../../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../../exec/context.js";
 import { strerror } from "../../exec/errno.js";
-import { resolve } from "../../exec/execute.js";
+import { resolve, resolveOutput } from "../../exec/files/directory.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 import { streamFile } from "../read.js";
 import { ClapError } from "../uutils/arguments.js";
@@ -117,7 +117,7 @@ export const sort: Command = async (context) => {
 
 function open(context: CommandContext, operand: string, check: boolean): ByteStream | string {
   if (operand === "-") return context.stdin ?? empty();
-  const path = resolve(context.cwd, operand);
+  const path = resolve(context, operand);
   const stat = context.fs.statTarget(path);
   if (stat === null) return `cannot read: ${operand}: No such file or directory`;
   if (stat.type === "dir") {
@@ -217,7 +217,7 @@ function publish(
   chunks: Iterable<Uint8Array>,
 ): string | null {
   try {
-    context.fs.writeFileStream(resolve(context.cwd, operand), chunks);
+    context.fs.writeFileStream(resolveOutput(context, operand), chunks);
     return null;
   } catch (error) {
     if (!isFilesystemError(error)) throw error;

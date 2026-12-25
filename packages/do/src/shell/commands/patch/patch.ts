@@ -9,7 +9,13 @@
 import { drainBounded, empty, owned } from "../../exec/bytes.js";
 import type { Command, CommandContext } from "../../exec/context.js";
 import { result } from "../../exec/context.js";
-import { resolve } from "../../exec/execute.js";
+import {
+  here,
+  type Place,
+  resolve,
+  resolveName,
+  WorkingDirectory,
+} from "../../exec/files/directory.js";
 import { processPatch, type Session } from "./file-patch.js";
 import { type PatchOptions, PatchUsageError, parsePatchArguments } from "./options.js";
 import { PatchFatalError, PatchRefusal, Report } from "./report.js";
@@ -32,24 +38,24 @@ export const patch: Command = async (context) => {
     return result(empty(), 2);
   };
 
-  let root = context.cwd;
+  let from: Place = context;
   if (options.directory !== null) {
-    root = resolve(context.cwd, options.directory);
-    const stat = context.fs.statTarget(root);
-    if (stat === null) {
-      return fatal(`Can't change to directory ${options.directory} : No such file or directory`);
+    const path = resolveName(context, options.directory);
+    const found = context.fs.directory(path);
+    if (found === null) {
+      const reason =
+        context.fs.statTarget(path) === null ? "No such file or directory" : "Not a directory";
+      return fatal(`Can't change to directory ${options.directory} : ${reason}`);
     }
-    if (stat.type !== "dir") {
-      return fatal(`Can't change to directory ${options.directory} : Not a directory`);
-    }
+    from = { fs: context.fs, directory: WorkingDirectory.at(path, found, context.fs) };
   }
 
-  const held = await readInput(context, options, root);
+  const held = await readInput(context, options, from);
   if (typeof held === "string") return fatal(held);
   const report = new Report(context.fs.retained, options.silent);
   let status: number;
   try {
-    status = runPatches(context, options, root, held.bytes, report);
+    status = runPatches(context, options, from, held.bytes, report);
   } catch (error) {
     report.handOver().release();
     throw error;
@@ -72,11 +78,11 @@ interface Held {
 async function readInput(
   context: CommandContext,
   options: PatchOptions,
-  root: string,
+  from: Place,
 ): Promise<Held | string> {
   const budget = context.fs.retained;
   if (options.input !== null && options.input !== "-") {
-    const path = resolve(root, options.input);
+    const path = resolve(from, options.input);
     const stat = context.fs.statTarget(path);
     if (stat === null) return `Can't open patch file ${options.input} : No such file or directory`;
     if (stat.type === "dir") return "read error : Is a directory";
@@ -96,15 +102,16 @@ async function readInput(
 function runPatches(
   context: CommandContext,
   options: PatchOptions,
-  root: string,
+  from: Place,
   bytes: Uint8Array,
   report: Report,
 ): number {
   const budget = context.fs.retained;
   const index = lineStarts(bytes, budget, "patch input lines");
-  const workspace = new Workspace(context.fs, root);
+  const workspace = new Workspace(context.fs, here(from));
   const session: Session = {
     fs: context.fs,
+    from,
     options,
     workspace,
     report,
@@ -112,7 +119,7 @@ function runPatches(
     operand:
       options.original === null
         ? null
-        : { name: options.original, path: resolve(root, options.original) },
+        : { name: options.original, path: resolve(from, options.original) },
     status: 0,
     rejectFileStarted: false,
   };

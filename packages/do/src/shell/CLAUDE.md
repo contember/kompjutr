@@ -39,6 +39,14 @@ plan and performed by the executor.
 - **Every filesystem call goes through `BoundedFs`.** It counts calls against
   `maxOperations` (default 10,000). Do not hand a command the raw `Filesystem` —
   the set of things a command can do to the database stays visible in one file.
+- **Resolve an operand with `resolve` (`exec/files/directory.ts`), when its turn comes.**
+  It returns a canonical path, or an unreachable one that every `BoundedFs` call refuses.
+  `resolveOutput` is for a file to write, `resolveName` for a command that looks at a
+  trailing slash itself: it does not refuse `f/`.
+  Never join an operand to `context.cwd`: that is `$PWD`, text for `pwd`, `cd` and
+  messages. A `BoundedFs` method that can move or remove a directory calls `settle()`
+  before it and updates `residences` after it
+  ([ADR-0034](../../../../docs/decisions/0034-keep-the-shell-in-a-directory-not-at-a-path.md)).
 - **Bounds are the executor's job, not the caller's discipline.** An agent that
   forgets `| head` must still get a bounded result. Defaults: 1 MB each for
   stdout and stderr, 10,000 operations, 1.5 MB per read statement, and 16 MiB

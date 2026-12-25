@@ -24,7 +24,7 @@ export type Input =
 
 export function openInput(context: CommandContext, operand: string): Input {
   if (operand === "-") return { kind: "stdin" };
-  const path = resolve(context.cwd, operand);
+  const path = resolve(context, operand);
   const stat = context.fs.statTarget(path);
   if (stat === null) return { kind: "missing" };
   if (stat.type !== "file") return { kind: "directory" };

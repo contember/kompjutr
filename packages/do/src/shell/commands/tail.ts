@@ -109,7 +109,7 @@ export const tail: Command = (context) => {
         if (lineStart !== null) return skipLines(source, Math.max(0, lineStart - 1));
         return lastLines(source, wanted, context.fs.retained);
       }
-      const path = resolve(context.cwd, operand);
+      const path = resolve(context, operand);
       const opened = openForRead(context.fs, path);
       // uutils tail gives this one reason for a loop of links too.
       if (opened.kind === "unreadable") {

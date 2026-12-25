@@ -13,6 +13,7 @@ import { filesystemError } from "../errors.js";
 import { assertWellFormedPath, dirname, isCanonicalPath } from "../path.js";
 import { resolveWithin } from "../store/resolve.js";
 import { type Mount, type MountTable, realOf, virtualOf } from "./mounts.js";
+import { translating } from "./translate.js";
 
 export type Location =
   | {
@@ -28,10 +29,13 @@ export type Location =
       readonly kind: "absent";
       /** True when the parent is a synthetic directory. */
       readonly parentSynthetic: boolean;
+      /** True when a link before a `..` leaves its mount, so the path names nothing at all. */
+      readonly refused?: true;
     };
 
 const ABSENT_UNDER_SYNTHETIC: Location = { kind: "absent", parentSynthetic: true };
 const ABSENT: Location = { kind: "absent", parentSynthetic: false };
+const REFUSED: Location = { kind: "absent", parentSynthetic: false, refused: true };
 
 function componentsOf(path: string): string[] {
   const rooted = path.replace(/^\/+/, "");
@@ -61,12 +65,15 @@ export function locate(db: SqlDatabase, table: MountTable, input: string): Locat
     const step = walk(table, path, input);
     if (step.kind !== "climb") return step.location;
 
-    const resolved = resolveWithin(db, step.mount.source, step.real, false, step.mount.top);
+    const { mount, real } = step;
+    const resolved = translating([mount], () =>
+      resolveWithin(db, mount.source, real, false, mount.top),
+    );
     if (typeof resolved === "string") {
-      return locateCanonical(table, virtualOf(step.mount, resolved));
+      return locateCanonical(table, virtualOf(mount, resolved));
     }
-    if (resolved.breach === "outside") return ABSENT;
-    const parent = dirname(step.mount.path);
+    if (resolved.breach === "outside") return REFUSED;
+    const parent = dirname(mount.path);
     path = `${parent === "/" ? "" : parent}/${resolved.rest.join("/")}`;
   }
 }

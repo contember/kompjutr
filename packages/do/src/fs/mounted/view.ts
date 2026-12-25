@@ -25,6 +25,7 @@ import {
 } from "./context.js";
 import { type Mount, type MountSpec, MountTable } from "./mounts.js";
 import {
+  directoryOf,
   readdirOf,
   readFileHandlesOf,
   readFileOf,
@@ -103,6 +104,7 @@ export function createMountedFilesystem(
     rev: () => base.rev(),
     subtreeRev: (root) => subtreeRevOf(context, root),
     realpath: (path) => realpathOf(context, path),
+    directory: (at, near) => directoryOf(context, at, near),
     stat: (path) => statOf(context, path, false),
     statTarget: (path) => statOf(context, path, true),
     exists: (path) => statOf(context, path, true) !== null,

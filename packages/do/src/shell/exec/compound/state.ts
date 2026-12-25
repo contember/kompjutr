@@ -7,6 +7,7 @@ import { refuseIfs } from "../../plan/plan.js";
 import type { PlannedCompound } from "../../plan/types.js";
 import type { Parameters } from "../arguments.js";
 import type { RetainedBudget } from "../context.js";
+import type { WorkingDirectory } from "../files/directory.js";
 import { utf8Bytes } from "../utf8.js";
 
 export interface ShellOptions {
@@ -226,7 +227,7 @@ const POSITIONAL = /^[1-9][0-9]*$/;
 
 export class ShellState {
   constructor(
-    public cwd: string,
+    public directory: WorkingDirectory,
     /** `$?`: the status of the most recent pipeline. */
     public status: number,
     readonly options: ShellOptions,
@@ -243,12 +244,12 @@ export class ShellState {
   ) {}
 
   static initial(
-    cwd: string,
+    directory: WorkingDirectory,
     env: Readonly<Record<string, string>> | undefined,
     retained: RetainedBudget,
   ): ShellState {
     return new ShellState(
-      cwd,
+      directory,
       0,
       { errexit: false, nounset: false, pipefail: false },
       new Variables(env, retained),
@@ -259,7 +260,7 @@ export class ShellState {
   /** A copy for a subshell; `forked` marks a compound body. */
   clone(forked: boolean): ShellState {
     return new ShellState(
-      this.cwd,
+      this.directory,
       this.status,
       { ...this.options },
       this.variables.clone(),

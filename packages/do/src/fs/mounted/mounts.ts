@@ -120,6 +120,12 @@ export class MountTable {
     return this.#synthetic.has(path);
   }
 
+  /** The synthetic directory with this inode. */
+  syntheticAt(inode: number): string | undefined {
+    for (const [path, ino] of this.#synthetic) if (ino === inode) return path;
+    return undefined;
+  }
+
   /** Children of a synthetic directory, as canonical virtual paths in path order. */
   childrenOf(path: string): readonly string[] {
     return this.#children.get(path) ?? [];
