@@ -296,7 +296,7 @@ jq 1.8.1. A row names the reference where it differs from that list.
 | `stat` | One or more paths; without a format, stable text fields for file, size, type, mode, and mtime. `-c`/`--format` (a newline after each file) and `--printf` (with uutils' `\NNN`, `\xHH`, `\a \b \f \n \r \t \\ \"` escapes) take `%n %N %s %F %a %A %h %i %Y %y %%`; `-L` follows symlinks. Times are UTC. A directory's size is the filesystem's 0 and its link count 1, where a Linux host reports a block and 2 plus its subdirectories. Other directives (other times, owners, blocks, devices) and widths are refused, because the filesystem keeps none of them. |
 | `cp` | Files and `-r`/`-R`/`--recursive` trees. Metadata and content identity are preserved. An existing file is written into: it keeps its mode, its hard links, and an output opened on it. A source that cannot be copied (missing, or a directory without `-r`) is reported by its operand and skipped; the rest are copied and the status is 1. A destination whose directory does not exist fails the same way (uutils' message); `cp` never creates directories. |
 | `mv` | One or more sources and one destination; no options. |
-| `rm` | `-r`/`-R`/`--recursive`, `-f`/`--force`. |
+| `rm` | `-r`/`-R`/`--recursive`, `-f`/`--force`. An operand whose last part is `.` or `..` is refused, also with `-f`; the rest are removed and the status is 1. An empty operand names nothing. |
 | `mkdir` | `-p`/`--parents`. |
 | `touch` | Files, directories, and final symlinks; creates missing files. No options. |
 | `echo` | Bash's leading `-n`, `-e`, and `-E` option words. `-e` interprets `\a`, `\b`, `\c`, `\e`, `\f`, `\n`, `\r`, `\t`, `\v`, `\\`, `\0nnn`, and `\xHH`; `\u` and `\U` are rejected. |

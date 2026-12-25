@@ -10,7 +10,7 @@ import type { ByteStream } from "../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../exec/context.js";
 import { resolve } from "../exec/execute.js";
 import { parseFlags, UsageError } from "./flags.js";
-import { namesDirectory } from "./operand.js";
+import { NOT_A_DIRECTORY, namesDirectory } from "./operand.js";
 
 function* nothing(): ByteStream {
   // These commands are silent on success, like their originals.
@@ -160,22 +160,34 @@ export const rm: Command = (context) => {
     }
 
     const paths: string[] = [];
+    let status = 0;
     for (const operand of parsed.operands) {
-      const path = resolve(context.cwd, operand);
-      const stat = context.fs.stat(path);
-      if (stat === null) {
+      // `x/.` and `x/..` name a directory, and exist, only when `x` is one.
+      const dots = /^((?:.*\/)?)\.\.?\/*$/s.exec(operand);
+      const path = resolve(context.cwd, dots?.[1] ?? operand);
+      const stat =
+        operand === "" ? null : dots === null ? context.fs.stat(path) : context.fs.statTarget(path);
+      const missing = stat === null || (dots !== null && stat.type !== "dir");
+      if (missing) {
         if (force) continue;
-        return fail(context, `cannot remove '${operand}': No such file or directory`);
+        const reason = stat === null ? "No such file or directory" : NOT_A_DIRECTORY;
+        return fail(context, `cannot remove '${operand}': ${reason}`);
       }
       if (stat.type === "dir" && !recursive) {
         return fail(context, `cannot remove '${operand}': Is a directory`);
+      }
+      if (dots !== null) {
+        const shown = operand.replace(/\/+$/, "/");
+        context.warn(`refusing to remove '.' or '..' directory: skipping '${shown}'`);
+        status = 1;
+        continue;
       }
       paths.push(path);
     }
 
     // A range delete: one call, whatever the subtree holds.
     if (paths.length > 0) context.fs.removeFiles(paths, { recursive, force });
-    return result(nothing());
+    return result(nothing(), status);
   } catch (error) {
     if (error instanceof UsageError) return fail(context, error.message, 2);
     throw error;
