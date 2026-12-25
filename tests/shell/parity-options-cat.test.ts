@@ -214,15 +214,15 @@ describe.skipIf(!REAL_BASH)("cat loses no operand around a file read by itself",
 });
 
 describe("cat's same-file check costs a stat of the output for each batched read", () => {
-  // Without the check each source here is one read and one append. An operand is asked
-  // for its inode only when it has the output's size.
+  // Without the check each source here opens its output, reads, and writes once. An
+  // operand is asked for its inode only when it has the output's size.
   it.each([
-    ["cat a b > out", 2],
-    ["printf x | cat >> out", 1],
-    ["cat a >> new", 3],
-    ["cat a >> out", 3],
-    ["cat a b >> out", 3],
-    ["cat a >> twin", 4],
+    ["cat a b > out", 3],
+    ["printf x | cat >> out", 2],
+    ["cat a >> new", 4],
+    ["cat a >> out", 4],
+    ["cat a b >> out", 4],
+    ["cat a >> twin", 5],
   ])("%s: %i operations", async (source, operations) => {
     const fs = createFilesystem(new TestDatabase());
     const bytes = new TextEncoder().encode("x\n");

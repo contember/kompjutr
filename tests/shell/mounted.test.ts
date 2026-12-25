@@ -117,6 +117,11 @@ describe("writes from session A", () => {
     const readOnly = await shell.run("touch /opt/tools/new");
     expect(readOnly.exitCode).toBe(1);
     expect(readOnly.stderr).toMatch(/read-only file system/i);
+    // Nothing runs when its output is refused, by the mount as by a missing directory.
+    const refused = await shell.run("rm out/deep/f > /opt/tools/new");
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toMatch(/read-only file system/i);
+    expect(base.exists("/w/a/out/deep/f")).toBe(true);
     const cross = await shell.run("ln src/main.ts ../session/hard.ts");
     expect(cross.exitCode).toBe(1);
     expect(cross.stderr).toMatch(/EXDEV|cross-device/);

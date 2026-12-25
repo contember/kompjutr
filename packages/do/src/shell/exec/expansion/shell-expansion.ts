@@ -5,6 +5,7 @@
 
 import type { Plan } from "../../plan/types.js";
 import type { DiagnosticPort, Frame, Runtime, SubstitutionIO } from "../compound/frame.js";
+import type { ShellState } from "../compound/state.js";
 import type { BoundedFs } from "../context.js";
 import type { Captured, Expansion, Parameters } from "./segments.js";
 
@@ -35,6 +36,11 @@ export class ShellExpansion implements Expansion {
     this.frame.shell.status = substituted.status;
     this.status.last = substituted.status;
     return substituted;
+  }
+
+  /** The same command, expanding in a copy of its shell. */
+  within(shell: ShellState): ShellExpansion {
+    return new ShellExpansion({ ...this.frame, shell }, this.runtime, this.io, this.status);
   }
 
   /** The same command, its substitutions' stderr bound to `stderr`. */

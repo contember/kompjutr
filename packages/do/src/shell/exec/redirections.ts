@@ -1,8 +1,9 @@
 import { filesystemError } from "../../fs/errors.js";
+import { dirname } from "../../fs/path.js";
 import type { Stat } from "../../fs/types.js";
 import type { PlannedRedirection } from "../plan/types.js";
 import { ExpansionFailure, expandTarget, expandText, resolve } from "./arguments.js";
-import { type ByteStream, close, isAsyncByteStream } from "./bytes.js";
+import { type ByteStream, close, isAsyncByteStream, unlessEmpty } from "./bytes.js";
 import type { DiagnosticPort } from "./compound/frame.js";
 import type { BoundedFs } from "./context.js";
 import { strerror } from "./errno.js";
@@ -188,8 +189,9 @@ export async function openRedirectionFiles(
   redirections: ResolvedRedirections,
   fs: BoundedFs,
   mayRead: (path: string) => boolean,
+  onlyPrints: boolean,
 ): Promise<void> {
-  // The stdout file opened last among the outputs is created by the write itself,
+  // The stdout file opened last among the outputs keeps its content until the write,
   // unless the command may also read it: Bash truncates it before the read.
   let lastOutput: FileDestination | undefined;
   for (const file of redirections.files) if (file.kind === "file") lastOutput = file;
@@ -201,7 +203,11 @@ export async function openRedirectionFiles(
       : undefined;
   let passed: FileDestination | undefined;
   for (const file of redirections.files) {
+    if (file.kind === "file" && /\/\.?$/.test(file.operand)) refuseDirectory(fs, file);
     if (file.kind === "file" && file === deferred) {
+      // A command that cannot open its output must not run. When all it does is
+      // print, the write finds that out as well.
+      if (!onlyPrints) await writeFile(fs, file, true, empty());
       passed = file;
       continue;
     }
@@ -216,6 +222,20 @@ export async function openRedirectionFiles(
       if (passed !== undefined) await openOutput(fs, passed);
       throw error;
     }
+  }
+}
+
+/** The resolved path has lost the trailing `/` or `/.`, which no output file may have. */
+function refuseDirectory(fs: BoundedFs, file: FileDestination): never {
+  try {
+    const within = /\/\.\/*$/.test(file.operand) ? file.path : dirname(file.path);
+    const parent = fs.stat(fs.realpath(within));
+    if (parent === null) throw filesystemError("ENOENT", "no such file or directory", file.path);
+    if (parent.type === "dir") throw filesystemError("EISDIR", "is a directory", file.path);
+    throw filesystemError("ENOTDIR", "not a directory", file.path);
+  } catch (error) {
+    if (isFilesystemError(error)) throw new RedirectionFailure(file.operand, error, file.stderr);
+    throw error;
   }
 }
 
@@ -284,13 +304,12 @@ export async function routeStageOutput(
   } else if (redirections.stdout.kind === "drop") {
     await drain(stdout);
   } else {
-    await writeFile(
-      fs,
-      redirections.stdout,
-      redirections.stdout.append || redirections.stdout.opened,
-      protectUpstream(stdout),
-    );
-    redirections.stdout.opened = true;
+    const file = redirections.stdout;
+    const written = protectUpstream(stdout);
+    // An opened file is complete when nothing more comes, and the command may have removed it.
+    const stream = file.opened ? await unlessEmpty(written) : written;
+    if (stream !== null) await writeFile(fs, file, file.append || file.opened, stream);
+    file.opened = true;
   }
 
   await flushSideFiles(activeSideFiles(redirections), diagnostics, fs);

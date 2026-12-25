@@ -45,6 +45,8 @@ export interface ShellIO {
 export interface Runtime {
   readonly fs: BoundedFs;
   readonly commands: ReadonlyMap<string, Command>;
+  /** Names whose command is the consumer's, so nothing is known about what it does. */
+  readonly replaced: ReadonlySet<string>;
   readonly loops: LoopBudget;
   readonly waits: WaitLedger;
   now(): number;

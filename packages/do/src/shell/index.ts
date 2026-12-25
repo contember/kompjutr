@@ -63,6 +63,7 @@ export function createShell(options: ShellOptions): Shell {
   const session = new ShellSession(options.fs.db, sessionId, options.cwd ?? DEFAULT_CWD);
 
   const commands = builtinCommands();
+  const replaced = new Set(options.commands?.keys());
   if (options.commands !== undefined) {
     for (const [name, command] of options.commands) commands.set(name, command);
   }
@@ -94,6 +95,7 @@ export function createShell(options: ShellOptions): Shell {
       fs: options.fs,
       cwd: before,
       commands,
+      replaced,
       limits: options.limits ?? DEFAULT_LIMITS,
       stdin: runOptions?.stdin,
       env: runOptions?.env,

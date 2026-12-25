@@ -340,6 +340,23 @@ describe("writeFiles — round-trip parity", () => {
     expect(bytes.subarray(0, CHUNK_SIZE).every((byte) => byte === 1)).toBe(true);
     expect([...bytes.subarray(CHUNK_SIZE)]).toEqual([2, 3]);
   });
+
+  it("leaves a file as it is when an append brings nothing", () => {
+    const db = setup();
+    const path = realpath(db, "/appended");
+    writeFileStream(db, path, [new Uint8Array([1])], false, 10);
+    const before = rowAt(db, path);
+    const rev = currentRev(db);
+
+    writeFileStream(db, path, [new Uint8Array(0)], true, 20);
+    expect(rowAt(db, path)).toEqual(before);
+    expect(currentRev(db)).toBe(rev);
+
+    writeFileStream(db, path, [new Uint8Array([2])], true, 30);
+    expect(rowAt(db, path)).toMatchObject({ mtime: 30, size: 2 });
+    writeFileStream(db, realpath(db, "/created"), [], true, 40);
+    expect(rowAt(db, "/created")).toMatchObject({ mtime: 40, size: 0 });
+  });
 });
 
 describe("writeFiles — statement cost", () => {

@@ -53,12 +53,20 @@ owns its redirections:
   descriptor. Redirections resolve left to right. A file named by an earlier
   binding is still created or truncated even if a later binding replaces it.
   Stdout bound to stderr does not become pipeline input.
-- The last stdout file is created by its write, which saves one operation,
-  unless the stage may read it: an input redirection or a word of a simple
-  command naming the same path, a compound command, or a function call. Then
-  it is truncated before the command runs, as in Bash. A read the words do
-  not name (`xargs`, `find -exec`, a recursive search) still sees the old
-  content.
+- A command whose redirection cannot be opened never starts, as in Bash:
+  `rm f > missing/x` keeps `f`. Opening an output is one operation before the
+  command. It creates a missing file and leaves an existing one as it is, times
+  included. The shell's own `echo` without an option and `printf` whose format is
+  not empty, does not start with `-`, and holds only text, `%s`, `%%`, `\n`, and
+  `\t` do nothing besides printing, so for them the write is the check and the
+  operation is saved. A consumer's command under these names is not spared.
+- The last stdout file keeps its content until the write replaces it, so a run
+  aborted in the middle of the output, by a limit or a thrown error, leaves it as
+  it was. A command that fails with a status replaces it. It is truncated before
+  the command runs, as in Bash, when the stage may read it: an input redirection
+  or a word of a simple command naming the same path, a compound command, or a
+  function call. A read the words do not name (`xargs`, `find -exec`, a recursive
+  search) still sees the old content.
 - `&> file`, `&>> file`, `>& file`, and `1>& file` are `> file 2>&1` and
   `>> file 2>&1`.
 - `2>/dev/null` drops diagnostics without allocating an intermediate buffer.

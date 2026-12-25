@@ -48,6 +48,11 @@ function streamSink(failAfterDrain = false): StreamSink {
         else if (chunk.length === 1) finalByte = chunk[0] ?? -1;
         else throw new Error("redirect yielded an unexpected chunk shape");
       }
+      // The shell opens the target before the command, which adds nothing to it.
+      if (size === 0 && options?.append === true) {
+        state.calls--;
+        return;
+      }
       if (failAfterDrain) {
         throw Object.assign(new Error("injected late filesystem failure"), { code: "EIO" });
       }
@@ -112,7 +117,7 @@ describe("streamed shell redirects", () => {
       }),
     );
     const run = await shell.run("produce > target");
-    expect(run).toMatchObject({ exitCode: 0, stdout: "", operations: 1 });
+    expect(run).toMatchObject({ exitCode: 0, stdout: "", operations: 2 });
     expect(sink.state.calls).toBe(1);
     expect(sink.state.published).toEqual({
       path: "/repo/target",
@@ -148,7 +153,7 @@ describe("streamed shell redirects", () => {
       }),
     );
     const run = await shell.run("produce > target");
-    expect(run).toMatchObject({ exitCode: 1, stdout: "", operations: 1 });
+    expect(run).toMatchObject({ exitCode: 1, stdout: "", operations: 2 });
     expect(run.stderr).toContain("injected late filesystem failure");
     expect(sink.state.calls).toBe(1);
     expect(sink.state.published.size).toBe(3);
@@ -173,7 +178,62 @@ describe("streamed shell redirects", () => {
       commands: new Map([["delayed", delayed]]),
     });
 
-    expect(await shell.run("delayed > target")).toMatchObject({ exitCode: 0, operations: 1 });
+    expect(await shell.run("delayed > target")).toMatchObject({ exitCode: 0, operations: 2 });
     expect(new TextDecoder().decode(base.readFile("/repo/target"))).toBe("firstsecond");
+  });
+
+  it("closes a source whose opened target stops reading at the first chunk", async () => {
+    const base = createFilesystem(new TestDatabase());
+    base.mkdir("/repo");
+    const fs: Filesystem = {
+      ...base,
+      writeFileStream(_path, chunks): void {
+        for (const _chunk of chunks) break;
+      },
+    };
+    let retained: RetainedBudget | undefined;
+    const produce = producer(false, (owner) => {
+      retained = owner;
+    });
+    const shell = createShell({
+      fs,
+      cwd: "/repo",
+      commands: new Map([["produce", produce]]),
+      limits: {
+        maxOutputBytes: 100,
+        maxOperations: 10,
+        readBudget: MIB,
+        maxRetainedBytes: 4 * MIB,
+      },
+    });
+    // The word that names the target makes the shell open it before the command.
+    expect(await shell.run("produce target > target")).toMatchObject({ exitCode: 0 });
+    expect(retained?.available).toBe(retained?.max);
+  });
+
+  it.each(["echo", "printf"])("opens the target before a consumer's own %s", async (name) => {
+    const fs = createFilesystem(new TestDatabase());
+    fs.mkdir("/repo");
+    let started = false;
+    const command: Command = () => {
+      started = true;
+      return result((function* (): ByteStream {})());
+    };
+    const commands = new Map([[name, command]]);
+    const shell = createShell({ fs, cwd: "/repo", commands });
+    commands.clear();
+    expect(await shell.run(`${name} hi > missing/x`)).toMatchObject({ exitCode: 1 });
+    expect(started).toBe(false);
+  });
+
+  // The clock of the parity helper stands still, so this one is not compared there.
+  it("does not make an existing target newer before the command", async () => {
+    let now = 0;
+    const fs = createFilesystem(new TestDatabase(), { now: () => now++ });
+    const bytes = new TextEncoder().encode("old\n");
+    fs.writeFiles(["/repo/log", "/repo/mark"].map((path) => ({ path, bytes })));
+    const shell = createShell({ fs, cwd: "/repo" });
+    await shell.run("find . -type f -newer mark -print -delete >> log");
+    expect(new TextDecoder().decode(fs.readFile("/repo/log"))).toBe("old\n");
   });
 });

@@ -292,3 +292,34 @@ export function firstNul(bytes: Uint8Array): number {
   }
   return -1;
 }
+
+/** The stream with its first bytes already pulled, or null when it has none. */
+export async function unlessEmpty(stream: ByteStream): Promise<ByteStream | null> {
+  for (;;) {
+    const first = await stream.next();
+    if (first.done === true) return null;
+    if (first.value.length > 0) return startingWith(first.value, stream);
+  }
+}
+
+/** A reader that stops at `first` still closes `rest`, which may hold reservations. */
+function startingWith(first: Uint8Array, rest: ByteStream): ByteStream {
+  if (!isAsyncByteStream(rest)) {
+    return (function* (): ByteStream {
+      try {
+        yield first;
+        yield* rest;
+      } finally {
+        rest.return?.();
+      }
+    })();
+  }
+  return (async function* (): ByteStream {
+    try {
+      yield first;
+      yield* rest;
+    } finally {
+      await rest.return?.();
+    }
+  })();
+}
