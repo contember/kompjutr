@@ -238,15 +238,16 @@ export function writeFileStreamOf(
   path: string,
   chunks: Iterable<Uint8Array>,
   options: StreamWriteOptions,
+  changes: () => number,
 ): number {
   const append = options.append === true;
   if (options.inode !== undefined) {
     const mounts = context.table.mounts.filter((mount) => mount.mode === "rw");
     // A name outside the read-write mounts must not make the file writable here.
     const shown = (real: string): boolean => mounts.some((mount) => inSource(mount, real));
-    const inode = options.inode;
+    const opened = { inode: options.inode, changes, shown };
     return context.translating(mounts, () =>
-      writeOpenedFile(context.db, inode, chunks, append, context.now(), shown),
+      writeOpenedFile(context.db, opened, chunks, append, context.now()),
     );
   }
   const { mount, real } = writable(context, path, "parent");

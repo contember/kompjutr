@@ -131,51 +131,66 @@ export function writeFileStream(
       );
     } else if (!append) truncate(db, inode);
 
-    const start = append ? (existing?.size ?? 0) : 0;
-    const end = writeChunks(db, inode, start, chunks);
+    const { end, written } = writeChunks(db, inode, append ? (existing?.size ?? 0) : 0, chunks);
     // As with a POSIX write of no bytes: the file, its times and its revision stay.
-    if (append && existing !== null && end === existing.size) return inode;
+    if (append && existing !== null && written === 0) return inode;
     publish(db, inode, end, mtime);
     recordSubtreeChanges(db, existing === null ? { created: [path] } : { changedInPlace: [path] });
     return inode;
   });
 }
 
+export interface OpenedFile {
+  readonly inode: number;
+  /** Counts the changes to the filesystem, the producer's own included. */
+  readonly changes: () => number;
+  /** Which names may be written through; by default every one. */
+  readonly shown?: (path: string) => boolean;
+}
+
 /**
- * The same write to a file opened before, found by its inode. Without a name for which
- * `shown` is true it is gone: the chunks are consumed, and nothing is stored.
+ * The same write to a file opened before, found by its inode. Without a name it is
+ * gone: the chunks are consumed, and nothing is stored.
  */
 export function writeOpenedFile(
   db: SqlDatabase,
-  inode: number,
+  { inode, changes, shown = () => true }: OpenedFile,
   chunks: Iterable<Uint8Array>,
   append: boolean,
   mtime: number,
-  shown: (path: string) => boolean = () => true,
 ): number {
   if (!Number.isSafeInteger(mtime)) throw fsError("EINVAL", "mtime must be a safe integer");
   return db.transactionSync(() => {
-    const existing =
-      nameOf(db, inode, shown) === null ? null : storedFile(db.one<TargetRow>(BY_INODE, inode));
-    if (existing === null) {
-      for (const _chunk of chunks) {
-        // The producer still has to finish: its work and its status count.
-      }
-      return inode;
-    }
-    if (!append) truncate(db, inode);
-    const end = writeChunks(db, inode, append ? existing.size : 0, chunks);
-    if (append && end === existing.size) return inode;
-    // The producer may have removed or renamed the file by now.
-    const path = nameOf(db, inode, () => true);
-    if (path === null) {
-      db.run("DELETE FROM fs_chunks WHERE inode = ?", inode);
-      return inode;
-    }
-    publish(db, inode, end, mtime);
+    let name = nameOf(db, inode, shown);
+    const existing = name === null ? null : storedFile(db.one<TargetRow>(BY_INODE, inode));
+    if (existing !== null && !append) truncate(db, inode);
+    let seen = changes();
+    // The producer may rename, remove or write the file between two chunks.
+    const resume = (offset: number): number | null => {
+      if (name === null || changes() === seen) return name === null ? null : offset;
+      seen = changes();
+      name = nameOf(db, inode, shown);
+      return name === null ? null : storedLength(db, inode);
+    };
+    const { end, written } = writeChunks(
+      db,
+      inode,
+      append ? (existing?.size ?? 0) : 0,
+      chunks,
+      resume,
+    );
+    if (existing === null || (append && written === 0)) return inode;
+    const last = resume(end);
+    const path = last === null ? nameOf(db, inode, () => true) : name;
+    if (path === null) return inode;
+    publish(db, inode, last ?? storedLength(db, inode), mtime);
     recordSubtreeChanges(db, { changedInPlace: [path] });
     return inode;
   });
+}
+
+function storedLength(db: SqlDatabase, inode: number): number {
+  return db.scalar<number>("SELECT sum(length(bytes)) FROM fs_chunks WHERE inode = ?", inode) ?? 0;
 }
 
 function nameOf(db: SqlDatabase, inode: number, shown: (path: string) => boolean): string | null {
@@ -191,18 +206,27 @@ function truncate(db: SqlDatabase, inode: number): void {
   db.run("UPDATE fs_nodes SET size = 0, content_id = NULL WHERE inode = ?", inode);
 }
 
-/** Stores the chunks from `offset` on and returns where they end. */
+/**
+ * Stores the chunks from `start` on. `resume` tells before each one where to go on, or
+ * null to drop it: the producer still has to finish, its work and its status count.
+ */
 function writeChunks(
   db: SqlDatabase,
   inode: number,
   start: number,
   chunks: Iterable<Uint8Array>,
-): number {
+  resume: (offset: number) => number | null = (offset) => offset,
+): { readonly end: number; readonly written: number } {
   let offset = start;
+  let written = 0;
   for (const chunk of chunks) {
     if (!(chunk instanceof Uint8Array)) {
       throw fsError("EINVAL", "redirect stream yielded a non-byte chunk");
     }
+    const from = resume(offset);
+    if (from === null) continue;
+    offset = from;
+    written += chunk.length;
     let at = 0;
     while (at < chunk.length) {
       const idx = Math.floor(offset / CHUNK_SIZE);
@@ -229,7 +253,7 @@ function writeChunks(
       at += length;
     }
   }
-  return offset;
+  return { end: offset, written };
 }
 
 function publish(db: SqlDatabase, inode: number, size: number, mtime: number): void {

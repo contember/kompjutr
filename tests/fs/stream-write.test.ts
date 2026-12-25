@@ -166,6 +166,33 @@ describe("Filesystem.writeFileStream", () => {
     expect(db.scalar("SELECT count(*) FROM fs_chunks WHERE inode = ?", inode)).toBe(0);
   });
 
+  it("goes on from the end when the source writes the file itself", () => {
+    const { fs } = open();
+    fs.writeFiles([
+      { path: "/log", bytes: ENCODER.encode("old") },
+      { path: "/src", bytes: ENCODER.encode("longer") },
+    ]);
+    const inode = fs.stat("/log")?.ino;
+    const during = (change: () => void) =>
+      (function* (): Generator<Uint8Array, void, undefined> {
+        yield ENCODER.encode("1");
+        change();
+        yield ENCODER.encode("2");
+        change();
+      })();
+    const copy = (): void => {
+      fs.copyFiles([{ source: "/src", destination: "/log" }], { inPlace: true });
+    };
+    fs.writeFileStream("/log", during(copy), { append: true, inode });
+    expect(DECODER.decode(fs.readFile("/log"))).toBe("longer");
+    fs.writeFileStream(
+      "/log",
+      during(() => fs.touchFiles(["/src"])),
+      { append: true, inode },
+    );
+    expect(DECODER.decode(fs.readFile("/log"))).toBe("longer12");
+  });
+
   it("leaves nothing behind when the source removes or renames the file", () => {
     const { db, fs } = open();
     fs.mkdir("/a");

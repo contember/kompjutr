@@ -49,6 +49,19 @@ import type {
   WriteOptions,
 } from "./types.js";
 
+function writeStream(
+  db: SqlDatabase,
+  path: string,
+  chunks: Iterable<Uint8Array>,
+  { append = false, inode }: StreamWriteOptions,
+  changes: () => number,
+  mtime: number,
+): number {
+  return inode === undefined
+    ? writeStoredStream(db, realpath(db, path), chunks, append, mtime)
+    : writeOpenedFile(db, { inode, changes }, chunks, append, mtime);
+}
+
 /** Open the standalone filesystem over one Durable Object SQLite database. */
 export function createFilesystem(db: SqlDatabase, options: FilesystemOptions = {}): Filesystem {
   const now = options.now ?? Date.now;
@@ -153,16 +166,8 @@ export function createFilesystem(db: SqlDatabase, options: FilesystemOptions = {
       touchStoredFiles(db, realpaths(db, paths), touchOptions.mtime ?? now(), touchOptions.create);
       if (paths.length > 0) mutated();
     },
-    writeFileStream(
-      path: string,
-      chunks: Iterable<Uint8Array>,
-      streamOptions: StreamWriteOptions = {},
-    ): number {
-      const append = streamOptions.append === true;
-      const inode =
-        streamOptions.inode === undefined
-          ? writeStoredStream(db, realpath(db, path), chunks, append, now())
-          : writeOpenedFile(db, streamOptions.inode, chunks, append, now());
+    writeFileStream(path, chunks, streamOptions = {}): number {
+      const inode = writeStream(db, path, chunks, streamOptions, currentEpoch, now());
       mutated();
       return inode;
     },

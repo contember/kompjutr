@@ -8,11 +8,10 @@ import { CHUNK_SIZE } from "../schema.js";
 import type { CopyOptions, EntryType, RealPath } from "../types.js";
 import { allocateInodes, bumpRev } from "./meta.js";
 import { recordSubtreeChanges } from "./subtree.js";
-import { utf8Length } from "./write/write-batches.js";
+import { jsonBatches, utf8Length } from "./write/write-batches.js";
 
 const DEFAULT_COPY_BUDGET = 1_500_000;
 export const COPY_ENTRY_LIMIT = 1_000;
-const MAX_JSON_BYTES = 1_500_000;
 const DEFAULT_DIR_MODE = 0o755;
 
 export interface ResolvedCopyEntry {
@@ -232,31 +231,14 @@ function validateExisting(row: ExistingRow): Existing {
   return { path: row.path, inode: row.inode, type: entryType(row.type) };
 }
 
-function jsonBatches(items: readonly string[]): string[] {
-  const out: string[] = [];
-  let group: string[] = [];
-  let bytes = 2;
-  for (const item of items) {
-    const itemBytes = utf8Length(item);
-    if (group.length > 0 && bytes + itemBytes + 1 > MAX_JSON_BYTES) {
-      out.push(`[${group.join(",")}]`);
-      group = [];
-      bytes = 2;
-    }
-    group.push(item);
-    bytes += itemBytes + 1;
-  }
-  if (group.length > 0) out.push(`[${group.join(",")}]`);
-  return out;
-}
-
 function selectByPaths<Row extends object>(
   db: SqlDatabase,
   sql: string,
   paths: readonly string[],
 ): Row[] {
   const out: Row[] = [];
-  for (const batch of jsonBatches(paths.map((path) => JSON.stringify(path)))) {
+  const items = paths.map((path) => JSON.stringify(path));
+  for (const batch of jsonBatches(items, items.map(utf8Length))) {
     out.push(...db.all<Row>(sql, batch));
   }
   return out;
@@ -278,7 +260,7 @@ function writeJsonBatches(
   items: readonly string[],
   ...bindings: readonly unknown[]
 ): void {
-  for (const batch of jsonBatches(items)) db.run(sql, ...bindings, batch);
+  for (const batch of jsonBatches(items, items.map(utf8Length))) db.run(sql, ...bindings, batch);
 }
 
 function allocatedInode(inodes: ReadonlyMap<string, number>, path: string): number {
@@ -376,11 +358,32 @@ export function copyFiles(
     }
   }
 
-  // Content that this batch still reads, or writes twice, is not overwritten in place.
-  const busy = new Set(selected.map((entry) => entry.source.inode));
+  const { planned, taken } = planEntries(selected, existing, options.inPlace === true);
+  if (planned.length > 0 || implicit.length > 0) publish(db, implicit, planned, now());
+  return taken;
+}
+
+/**
+ * Checks each entry against its destination. In place, a batch ends before an entry
+ * whose files an earlier one writes, or reads and this one writes: the copies must
+ * end as if made one by one, however the caller batches them.
+ */
+function planEntries(
+  selected: ReadonlyArray<{ readonly source: Source; readonly destination: RealPath }>,
+  existing: ReadonlyMap<string, Existing>,
+  overwrite: boolean,
+): { readonly planned: Planned[]; readonly taken: number } {
   const planned: Planned[] = [];
-  for (const entry of selected) {
+  const read = new Set<number>();
+  const written = new Set<number>();
+  for (const [index, entry] of selected.entries()) {
     const found = existing.get(entry.destination);
+    if (
+      written.has(entry.source.inode) ||
+      (overwrite && found !== undefined && (written.has(found.inode) || read.has(found.inode)))
+    ) {
+      return { planned, taken: index };
+    }
     if (found?.inode === entry.source.inode) {
       throw fsError("EINVAL", "source and destination are the same file", entry.destination);
     }
@@ -391,12 +394,9 @@ export function copyFiles(
     if (found !== undefined && entry.source.type === "dir") {
       throw fsError("EEXIST", "cannot replace a file with a directory", entry.destination);
     }
-    const inPlace =
-      options.inPlace === true &&
-      found?.type === "file" &&
-      entry.source.type === "file" &&
-      !busy.has(found.inode);
-    if (inPlace) busy.add(found.inode);
+    const inPlace = overwrite && found?.type === "file" && entry.source.type === "file";
+    if (inPlace) written.add(found.inode);
+    read.add(entry.source.inode);
     planned.push({
       source: entry.source,
       destination: entry.destination,
@@ -404,14 +404,20 @@ export function copyFiles(
       inPlace,
     });
   }
-  if (planned.length === 0 && implicit.length === 0) return selected.length;
+  return { planned, taken: selected.length };
+}
 
+function publish(
+  db: SqlDatabase,
+  implicit: readonly string[],
+  planned: readonly Planned[],
+  timestamp: number,
+): void {
   const replaced = planned.filter((entry) => !entry.inPlace);
   const overwritten = planned.filter((entry) => entry.inPlace);
   const orderedPaths = [...implicit, ...replaced.map((entry) => entry.destination)].sort(
     comparePaths,
   );
-  const timestamp = now();
   db.transactionSync(() => {
     const rev = bumpRev(db);
     const firstInode = orderedPaths.length === 0 ? 0 : allocateInodes(db, orderedPaths.length);
@@ -475,6 +481,4 @@ export function copyFiles(
       db.run(DELETE_OLD_NODES, encoded);
     }
   });
-
-  return selected.length;
 }

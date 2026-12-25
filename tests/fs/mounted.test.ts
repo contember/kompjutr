@@ -373,6 +373,15 @@ describe("a write to an opened file", () => {
     view.writeFileStream(`${W}/log`, [text("x")], { inode: readOnly });
     expect(outsideState(base)).toEqual(before);
     expect(view.readFile(tool)).toEqual(content);
+    // The last name the view shows goes away while the output is produced.
+    base.link("/w/a/log.1", "/w/b/log");
+    const removing = (function* () {
+      yield text("c");
+      view.unlink(`${W}/log.1`);
+      yield text("d");
+    })();
+    view.writeFileStream(`${W}/log`, removing, { append: true, inode });
+    expect(DECODER.decode(base.readFile("/w/b/log"))).toBe("abc");
     expect(view.exists(`${W}/log`)).toBe(false);
   });
 });
