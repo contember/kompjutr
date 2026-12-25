@@ -160,39 +160,42 @@ export const rm: Command = (context) => {
       return force ? result(nothing()) : fail(context, "missing operand", 2);
     }
 
-    const paths: string[] = [];
+    let paths: string[] = [];
+    // A range delete: one call, whatever the subtrees hold.
+    const removePending = (): void => {
+      if (paths.length > 0) context.fs.removeFiles(paths, { recursive, force });
+      paths = [];
+    };
     let status = 0;
     for (const operand of parsed.operands) {
       // `x/.` and `x/..` name a directory, and exist, only when `x` is one.
       const dots = /^((?:.*\/)?)\.\.?\/*$/s.exec(operand);
-      const path = resolve(context.cwd, dots?.[1] ?? operand);
-      const stat =
-        operand === "" ? null : dots === null ? context.fs.stat(path) : context.fs.statTarget(path);
+      if (dots !== null) {
+        // An earlier operand may take away what stands before the dots. Without `-r` the
+        // command may still stop here, and then nothing is removed.
+        if (recursive && dots[1] !== "") removePending();
+        const type = context.fs.statTarget(resolve(context.cwd, dots[1] ?? ""))?.type;
+        if (force && type !== "dir") continue;
+        const shown = quote(operand.replace(/\/+$/, "/"));
+        if (type === undefined) context.warn(`cannot remove ${shown}: No such file or directory`);
+        else if (type !== "dir") context.warn(`cannot remove ${shown}: ${NOT_A_DIRECTORY}`);
+        else if (!recursive) return fail(context, `cannot remove ${shown}: Is a directory`);
+        else context.warn(`refusing to remove '.' or '..' directory: skipping ${shown}`);
+        status = 1;
+        continue;
+      }
+      const path = resolve(context.cwd, operand);
+      const stat = operand === "" ? null : context.fs.stat(path);
       if (stat === null) {
         if (force) continue;
         return fail(context, `cannot remove '${operand}': No such file or directory`);
       }
-      if (dots === null) {
-        if (stat.type === "dir" && !recursive) {
-          return fail(context, `cannot remove '${operand}': Is a directory`);
-        }
-        paths.push(path);
-        continue;
+      if (stat.type === "dir" && !recursive) {
+        return fail(context, `cannot remove '${operand}': Is a directory`);
       }
-      // An earlier operand may take away what stands before the dots.
-      const gone =
-        dots[1] !== "" && paths.some((taken) => path === taken || path.startsWith(`${taken}/`));
-      if (force && (gone || stat.type !== "dir")) continue;
-      const shown = quote(operand.replace(/\/+$/, "/"));
-      if (gone) context.warn(`cannot remove ${shown}: No such file or directory`);
-      else if (stat.type !== "dir") context.warn(`cannot remove ${shown}: ${NOT_A_DIRECTORY}`);
-      else if (!recursive) return fail(context, `cannot remove ${shown}: Is a directory`);
-      else context.warn(`refusing to remove '.' or '..' directory: skipping ${shown}`);
-      status = 1;
+      paths.push(path);
     }
-
-    // A range delete: one call, whatever the subtree holds.
-    if (paths.length > 0) context.fs.removeFiles(paths, { recursive, force });
+    removePending();
     return result(nothing(), status);
   } catch (error) {
     if (error instanceof UsageError) return fail(context, error.message, 2);
