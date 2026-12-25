@@ -603,6 +603,25 @@ describe("receive-pack replay and certainty", () => {
     expect(bodies[1]).toEqual(bodies[0]);
   });
 
+  it("does not repeat a rate-limited POST with credentials", async () => {
+    let attempts = 0;
+    let asked = 0;
+    await expect(
+      receivePack(baseRequest([command()]), {
+        http: async (request) => {
+          attempts++;
+          await collectBody(request.body);
+          return response(utf8.encode("slow down"), 429, "text/plain");
+        },
+        onAuth: () => {
+          asked++;
+          return { username: "token" };
+        },
+      }),
+    ).rejects.toMatchObject({ code: "EPUSHUNCERTAIN", cause: { code: "EHTTP", status: 429 } });
+    expect({ attempts, asked }).toEqual({ attempts: 1, asked: 0 });
+  });
+
   it("does not retry POST transport failure and preserves it as uncertain cause", async () => {
     const failure = Object.assign(new Error("socket reset"), { code: "ECONNRESET" });
     let attempts = 0;

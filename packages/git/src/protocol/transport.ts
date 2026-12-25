@@ -154,6 +154,21 @@ function openRequest(request: GitHttpRequest | GitHttpRequestFactory): GitHttpRe
   return typeof request === "function" ? request() : request;
 }
 
+/**
+ * A host may rate-limit requests without credentials by address and answer them
+ * 429 before it would answer 401. Only a GET asks again: a POST may have been
+ * consumed by anything but a 401.
+ */
+function asksForCredentials(
+  status: number,
+  request: GitHttpRequest,
+  sent: Record<string, string>,
+): boolean {
+  if (status === 401) return true;
+  if (status !== 429 || request.method !== "GET") return false;
+  return !Object.keys(sent).some((name) => name.toLowerCase() === "authorization");
+}
+
 /** Credentials retained across one remote operation's discovery and POSTs. */
 export class RemoteAuthSession {
   #auth: GitAuth | undefined;
@@ -189,7 +204,9 @@ export class RemoteAuthSession {
       );
     }
     throwIfAborted(signal);
-    if (first.status !== 401 || options.onAuth === undefined) return first;
+    if (options.onAuth === undefined || !asksForCredentials(first.status, firstRequest, headers)) {
+      return first;
+    }
 
     await drain(first.body, signal);
     throwIfAborted(signal);
@@ -233,7 +250,8 @@ async function drain(
 }
 
 /**
- * Git's auth contract: static headers always and one retry through `onAuth`.
+ * Git's auth contract: static headers always and one retry through `onAuth`,
+ * after a 401 or a 429 to a GET that carried no `Authorization` header.
  * An idempotent GET also retries one transport failure; a POST never does.
  */
 export async function requestWithAuth(

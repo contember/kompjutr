@@ -645,7 +645,10 @@ rolled-back movements record nothing.
 ## Remotes and network
 
 Transport is Smart HTTP over `http(s)` only. Authentication is `headers` or an
-`onAuth` callback; there are no credential helpers and no `.netrc`.
+`onAuth` callback; there are no credential helpers and no `.netrc`. `headers` go
+with every request. `onAuth` is asked after a 401, and after a 429 to a GET that
+carried no `Authorization` header, since a host may rate-limit such requests by
+address.
 
 Native `clone()`, `fetch()`, `pull()`, `push()`, and `lsRemote()` accept an
 `AbortSignal` as `signal`. A confirmed cancellation throws `EABORTED`
