@@ -62,6 +62,8 @@ export interface Executed {
   readonly result: ExecResult;
   readonly directory: WorkingDirectory;
   readonly identity: DirectoryIdentity | null;
+  /** Whether the run moved or removed that directory. */
+  readonly moved: boolean;
 }
 
 export async function execute(plan: Plan, options: ExecOptions): Promise<Executed> {
@@ -126,7 +128,7 @@ export async function execute(plan: Plan, options: ExecOptions): Promise<Execute
       operations: fs.operations,
       peakRetainedBytes: fs.retained.peak,
     };
-    return { result, directory, identity: directory.identity(fs) };
+    return { result, directory, identity: directory.identity(), moved: directory.moved };
   } finally {
     try {
       shell?.release();

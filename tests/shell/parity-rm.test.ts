@@ -148,6 +148,46 @@ describe.skipIf(!REAL_BASH)("mv goes on after a source it cannot move", () => {
   });
 });
 
+describe.skipIf(!REAL_BASH)("cp -r goes on after an entry it cannot copy", () => {
+  // Two names at most are refused, so that the order of the messages does not matter.
+  it.each([
+    "mkdir -p a/z; echo 1 > a/one; echo 2 > a/z/k; mkdir one; cp -r a/. .; cat z/k",
+    "mkdir -p a/z/q; echo 1 > a/zz; echo 2 > a/z/q/k; echo keep > z; cp -r a/. .; cat z zz",
+    "mkdir -p a/z/q; echo 1 > a/zz; echo 2 > a/z/q/k; ln -s nope z; cp -r a/. .; cat zz; readlink z",
+    "mkdir -p a/z/q; echo 1 > a/zz; echo 2 > a/z/q/k; ln -s z z; cp -r a/. .; cat zz; readlink z",
+    "mkdir -p a/z/q; echo 1 > a/zz; echo 2 > a/z/q/k; ln -s e z; cp -r a/. .; cat zz; ls e",
+    "mkdir -p a/z; ln f a/f; ln a/f a/z/f; echo 2 > a/z/k; cp -r a/. .; ls z",
+    "mkdir -p a/z w/a; ln f a/f; ln f w/a/f; echo 2 > a/z/k; cp -r a g w; ls w/a/z",
+    "mkdir -p a w/a/x; ln -s d a/x; echo 1 > a/y; cp -r a w; ls w/a",
+    // What the copy did not bring, a later command would take for something else.
+    "mkdir a; ln -s g l; ln f a/f; ln -s f a/l; cp -r a/. .; echo gone > l; cat g",
+  ])("%s", async (source) => {
+    await leaves(source);
+    agreeWithBash(await compareWithBash(source, { tree: { ...TREE, g: "gee\n", "w/n": "" } }));
+  });
+
+  it("at a bounded cost for each", async () => {
+    const fs = createFilesystem(new TestDatabase(), { now: () => 0 });
+    const names = Array.from({ length: 900 }, (_, index) => `n${index}`);
+    fs.writeFiles(names.map((name) => ({ path: `/repo/a/${name}/k`, bytes: new Uint8Array(1) })));
+    fs.writeFiles(
+      ["n5", "n600"].map((name) => ({ path: `/repo/w/a/${name}`, bytes: new Uint8Array(2) })),
+    );
+    const run = await createShell({ fs, cwd: "/repo" }).run("cp -r a w");
+    expect(run.exitCode).toBe(1);
+    expect(fs.readdir("/repo/w/a")).toHaveLength(900);
+    expect(fs.stat("/repo/w/a/n600")?.size).toBe(2);
+    expect(run.operations).toBeLessThan(30);
+  });
+});
+
+it.skipIf(!REAL_BASH)("a copy that replaces a link leaves nothing of where it led", async () => {
+  await leaves(
+    "mkdir -p a/s b/s src; echo keep > a/f; echo old > b/f; ln -s a/s l; ln -s b/s src/l; " +
+      "cat l/../f; cp -r src/l .; rm l/../f; cat a/f; ls b",
+  );
+});
+
 describe.skipIf(!REAL_BASH)("cp goes on after a source it cannot copy", () => {
   it.each([
     "cp nope f w",
@@ -182,6 +222,11 @@ describe.skipIf(!REAL_BASH)("cp goes on after a source it cannot copy", () => {
     "ln -s f l; cp -r l new; readlink new",
     "ln -s d ld; cp -r ld new; readlink new",
     "ln -s d ld; cp -r ld/ new; readlink new",
+    // The same file, met below the operand.
+    "mkdir a; ln -s ../f a/f; cp -r a/. .; readlink f",
+    "mkdir a; ln -s ../f a/f; cp -r a/. . ; cp g f; cat a/f",
+    "mkdir a; ln -s ../g a/f; cp -r a/. .; readlink f",
+    "mkdir a; ln -s ../f a/f; ln -s f l; ln -s ../f a/l; cp -r a/. .; readlink f l",
   ])("%s", async (source) => {
     await leaves(source);
   });
@@ -222,6 +267,9 @@ it.each([
   ["/", "rm -rf . repo/f"],
   ["/", "rm -rf repo/.. repo/f"],
   ["/", "ln -s / r; rm -rf r/. repo/f"],
+  ["/", "ln -s / r; rm -rf r/ repo/f"],
+  ["/repo", "ln -s / r; rm -r r// f"],
+  ["/repo", "ln -s .. r; ln -s r/ rr; rm -rf rr/ f"],
 ])("rm keeps the root, in %s: %s", async (cwd, source) => {
   expect(await left(seeded(), cwd, source)).toEqual([1, "/repo/d/f"]);
 });
@@ -246,10 +294,59 @@ it.each([
   expect(["/ro/k", "/repo/d/f"].filter((path) => base.exists(path))).toHaveLength(2);
 });
 
+describe("two mounts of one directory", () => {
+  it.each([
+    "(cd /rw); rm f",
+    "cp f /rw; rm f",
+    "(cd /rw; rm nope); echo x > f",
+    "cd /rw; cd /ro; rm f",
+  ])("the shell stays in the read-only one: %s", async (source) => {
+    const base = seeded();
+    const view = createMountedFilesystem(base, [
+      { path: "/ro", source: "/repo", mode: "ro" },
+      { path: "/rw", source: "/repo", mode: "rw" },
+    ]);
+    expect((await createShell({ fs: view, cwd: "/ro" }).run(source)).exitCode).toBe(1);
+    expect(base.stat("/repo/f")?.size).toBe(1);
+  });
+});
+
 it.each(["ln -f nope f", "ln -vf nope f", "ln -f d f", "ln -s f l; ln -f l f"])(
   "keeps the file nothing can be linked over: %s",
   async (source) => {
     expect((await left(seeded(), "/repo", source)).slice(1)).toEqual(["/repo/d/f", "/repo/f"]);
+  },
+);
+
+it("a link in the way costs a copy only its own operations", async () => {
+  const operations = async (links: number): Promise<number> => {
+    const fs = createFilesystem(new TestDatabase(), { now: () => 0 });
+    const names = Array.from({ length: 1_500 }, (_, index) => `f${index}`);
+    fs.writeFiles(names.map((name) => ({ path: `/repo/d/${name}`, bytes: new Uint8Array(1) })));
+    fs.writeFiles([{ path: "/repo/p", bytes: new Uint8Array(2) }]);
+    fs.makeDirectories(["/repo/out/d"]);
+    fs.writeFiles(
+      names.slice(0, links).map((name) => ({ path: `/repo/out/d/${name}`, target: "../../p" })),
+    );
+    const run = await createShell({ fs, cwd: "/repo" }).run("cp -r d out");
+    expect([run.exitCode, fs.stat("/repo/p")?.size]).toEqual([0, links > 0 ? 1 : 2]);
+    expect(fs.readdir("/repo/out/d")).toHaveLength(1_500);
+    return run.operations;
+  };
+  const plain = await operations(0);
+  expect(await operations(1)).toBeLessThanOrEqual(plain + 8);
+  expect(await operations(10)).toBeLessThanOrEqual(plain + 80);
+});
+
+it.each(["rm -r e/../files", "ln -s files l; rm -r l/"])(
+  "rm empties a directory by pages: %s",
+  async (source) => {
+    const fs = createFilesystem(new TestDatabase(), { now: () => 0 });
+    const names = Array.from({ length: 2_500 }, (_, index) => `/repo/files/f${index}`);
+    fs.writeFiles(["/repo/e/k", ...names].map((path) => ({ path, bytes: new Uint8Array(1) })));
+    const run = await createShell({ fs, cwd: "/repo" }).run(source);
+    expect(fs.exists("/repo/files") ? fs.readdir("/repo/files") : []).toEqual([]);
+    expect(run.operations).toBeLessThan(20);
   },
 );
 

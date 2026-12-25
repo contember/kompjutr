@@ -36,6 +36,7 @@ import {
   RetainedBudget,
   ShellLimitError,
 } from "./budget.js";
+import type { WorkingDirectory } from "./directory.js";
 import { Residences } from "./residences.js";
 import { refuseUnreachable, unreachableCode } from "./unreachable.js";
 
@@ -68,7 +69,7 @@ interface Ledger {
   operations: number;
   readonly residences: Residences;
   /** Where the run started, until something may have moved it. */
-  start: { path(fs: BoundedFs): string | null } | null;
+  start: WorkingDirectory | null;
   /** The last directory `climb` looked up, until a name on the way may have changed. */
   climbed: { readonly path: string; readonly real: RealPath } | null;
 }
@@ -124,7 +125,7 @@ export class BoundedFs {
   }
 
   /** The directory the run starts in, looked up at the latest before one is moved or removed. */
-  startIn(directory: { path(fs: BoundedFs): string | null }): void {
+  startIn(directory: WorkingDirectory): void {
     this.#ledger.start = directory;
   }
 
@@ -139,6 +140,11 @@ export class BoundedFs {
     const start = this.#ledger.start;
     this.#ledger.start = null;
     start?.path(this);
+  }
+
+  /** As `settle`, before an injected command. One known by its inode is found after it too. */
+  settleUnknown(): void {
+    if (this.#ledger.start?.identity() === null) this.settle();
   }
 
   get readBudget(): number {
@@ -287,6 +293,7 @@ export class BoundedFs {
 
   writeFiles(entries: readonly WriteEntry[], options?: WriteOptions): void {
     this.#enter(entries.map((entry) => entry.path));
+    this.#ledger.climbed = null;
     this.fs.writeFiles(entries, options);
   }
 
@@ -295,6 +302,7 @@ export class BoundedFs {
     const fromNull = entries.filter((entry) => entry.source === DEV_NULL);
     if (fromNull.length === 0) {
       this.#enter(entries.flatMap((entry) => [entry.source, entry.destination]));
+      this.#ledger.climbed = null;
       return this.fs.copyFiles(entries, options);
     }
     this.writeFiles(
@@ -341,6 +349,7 @@ export class BoundedFs {
    * out of operations can still leave nothing hidden behind.
    */
   discardStaged(paths: readonly string[]): void {
+    this.#ledger.climbed = null;
     this.fs.removeFiles(paths, { recursive: true, force: true });
   }
 

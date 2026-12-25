@@ -11,18 +11,22 @@
 // invalidates anyway; an exec that does not `cd` pays nothing.
 
 import type { SqlDatabase } from "../db/db.js";
+import { filesystemError } from "../fs/errors.js";
 import { type DirectoryIdentity, WorkingDirectory } from "./exec/files/directory.js";
 
 export const DEFAULT_CWD = "/";
 
 interface SessionRow {
   cwd: string;
+  rev: number;
   inode: number | null;
   parent: number | null;
 }
 
 interface Stored {
   readonly cwd: string;
+  /** The row this was read from or written to. Another holder of the session raises it. */
+  readonly rev: number;
   readonly identity: DirectoryIdentity | null;
 }
 
@@ -46,17 +50,19 @@ export class ShellSession {
     return new WorkingDirectory(cwd, this.#stored?.identity ?? null);
   }
 
-  /** Persist where a run ended, if that is elsewhere. */
-  leave(cwd: string, identity: DirectoryIdentity | null): void {
-    if (cwd !== this.#load()) {
-      this.db.run(
+  /** Persist where a run ended, if that is elsewhere, or if the run `moved` the directory. */
+  leave(cwd: string, identity: DirectoryIdentity | null, moved: boolean): void {
+    if (cwd !== this.#load() || (moved && this.#stored === null)) {
+      const rev = this.db.scalar<number>(
         `INSERT INTO shell_sessions (session_id, cwd, rev) VALUES (?, ?, 1)
-           ON CONFLICT(session_id) DO UPDATE SET cwd = excluded.cwd, rev = rev + 1`,
+           ON CONFLICT(session_id) DO UPDATE SET cwd = excluded.cwd, rev = rev + 1
+         RETURNING rev`,
         this.sessionId,
         cwd,
       );
+      if (rev === undefined) throw filesystemError("EIO", "the shell session was not stored");
       this.#cwd = cwd;
-      this.#stored = { cwd, identity: null };
+      this.#stored = { cwd, rev, identity: null };
     }
     const stored = this.#stored;
     if (stored === null || identity === null) return;
@@ -65,27 +71,29 @@ export class ShellSession {
     }
     this.db.run(
       `INSERT OR REPLACE INTO shell_directories (session_id, rev, inode, parent)
-         SELECT session_id, rev, ?, ? FROM shell_sessions WHERE session_id = ?`,
+         SELECT session_id, rev, ?, ? FROM shell_sessions WHERE session_id = ? AND rev = ?`,
       identity.inode,
       identity.parent,
       this.sessionId,
+      stored.rev,
     );
-    this.#stored = { cwd, identity };
+    this.#stored = { cwd, rev: stored.rev, identity };
   }
 
   /** One statement the first time, none after that. */
   #load(): string {
     if (this.#cwd !== null) return this.#cwd;
     const row = this.db.one<SessionRow>(
-      `SELECT s.cwd, d.inode, d.parent FROM shell_sessions s
+      `SELECT s.cwd, s.rev, d.inode, d.parent FROM shell_sessions s
          LEFT JOIN shell_directories d ON d.session_id = s.session_id AND d.rev = s.rev
         WHERE s.session_id = ?`,
       this.sessionId,
     );
     if (row !== undefined) {
-      const { cwd, inode, parent } = row;
+      const { cwd, rev, inode, parent } = row;
       this.#stored = {
         cwd,
+        rev,
         identity: inode === null || parent === null ? null : { inode, parent },
       };
     }

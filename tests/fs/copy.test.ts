@@ -126,15 +126,40 @@ describe("Filesystem.copyFiles", () => {
       { source: "/new", destination: "/first" },
       { source: "/new", destination: "/link" },
     ];
-    expect(() => fs.copyFiles(entries, { inPlace: true })).toThrow(
-      expect.objectContaining({ code: "ELOOP", path: "/link" }),
-    );
-    expect(fs.exists("/first")).toBe(false);
+    const { copied, remaining } = fs.copyFiles(entries, { inPlace: true });
+    expect([copied, fs.exists("/first")]).toEqual([1, true]);
+    for (const link of [remaining, [{ source: "/link", destination: "/kept" }]]) {
+      expect(() => fs.copyFiles(link, { inPlace: true })).toThrow(
+        expect.objectContaining({ code: "ELOOP", path: link[0]?.destination }),
+      );
+    }
     expect(DECODER.decode(fs.readFile("/kept"))).toBe("kept");
 
     fs.copyFiles(entries);
     expect(fs.stat("/link")?.type).toBe("file");
     expect(DECODER.decode(fs.readFile("/kept"))).toBe("kept");
+  });
+
+  it("ends a batch in place before an entry that is refused", () => {
+    const { fs } = open();
+    fs.writeFiles(["/a", "/file"].map((path) => ({ path, bytes: ENCODER.encode(path) })));
+    fs.makeDirectories(["/dir", "/source"]);
+    fs.link("/a", "/same");
+    for (const [code, source, destination] of [
+      ["EINVAL", "/a", "/same"],
+      ["EISDIR", "/a", "/dir"],
+      ["EEXIST", "/source", "/file"],
+    ] as const) {
+      const refused = { source, destination };
+      const first = { source: "/a", destination: `/new-${code}` };
+      expect(() => fs.copyFiles([first, refused])).toThrow(expect.objectContaining({ code }));
+      expect(fs.exists(first.destination)).toBe(false);
+      const batch = fs.copyFiles([first, refused], { inPlace: true });
+      expect(batch).toEqual({ copied: 1, remaining: [refused] });
+      expect(() => fs.copyFiles(batch.remaining, { inPlace: true })).toThrow(
+        expect.objectContaining({ code, path: destination }),
+      );
+    }
   });
 
   it.each([1, 1_000])("copies in place as if one by one, with a budget of %i", (budget) => {

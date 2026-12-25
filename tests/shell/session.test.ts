@@ -3,7 +3,10 @@
 import { describe, expect, it } from "vitest";
 import { createFilesystem } from "../../packages/do/src/fs/filesystem.js";
 import type { Filesystem } from "../../packages/do/src/fs/types.js";
+import { empty } from "../../packages/do/src/shell/exec/bytes.js";
+import { result } from "../../packages/do/src/shell/exec/context.js";
 import { createShell, type Shell } from "../../packages/do/src/shell/index.js";
+import { ShellSession as PublishedSession } from "../fixtures/shell-0.1.10/session.mjs";
 import { TestDatabase } from "../helpers/db.js";
 
 const ENCODER = new TextEncoder();
@@ -143,6 +146,56 @@ describe("the directory itself persists, not its name", () => {
     await revive().run("mv /repo/src /repo/sub/src");
     await revive().run("rm -r /repo/sub/src");
     expect((await revive().run("cat ../README.md")).stdout).toBe("sub\n");
+  });
+
+  it.each(["cd .; ", ""])("holds for the first directory: %j", async (enter) => {
+    const fs = workspace();
+    const revive = (): Shell => createShell({ fs, sessionId: "agent-1", cwd: "/repo/src" });
+    await revive().run(`${enter}mv ../src ../moved; mkdir ../src; echo new > ../src/alpha.ts`);
+    expect((await revive().run("rm alpha.ts; pwd")).stdout).toBe("/repo/src\n");
+    expect(fs.exists("/repo/moved/alpha.ts")).toBe(false);
+    expect(fs.exists("/repo/src/alpha.ts")).toBe(true);
+  });
+
+  it("is nowhere once a run removed the first directory", async () => {
+    const fs = workspace();
+    const revive = (): Shell => createShell({ fs, sessionId: "agent-1", cwd: "/repo/src" });
+    await revive().run("rm -r ../src; mkdir /repo/src; echo new > /repo/src/alpha.ts");
+    expect((await revive().run("rm -f alpha.ts *; cat ../README.md")).stdout).toBe("readme\n");
+    expect(fs.exists("/repo/src/alpha.ts")).toBe(true);
+  });
+
+  it("does not give its directory to a session that went elsewhere since", async () => {
+    const { fs, revive } = await entered();
+    fs.writeFiles([{ path: "/repo/two/alpha.ts", bytes: ENCODER.encode("two\n") }]);
+    const stale = revive();
+    expect(stale.cwd()).toBe("/repo/src");
+    new PublishedSession(fs.db, "agent-1").setCwd("/repo/two");
+    await stale.run("cat alpha.ts");
+    expect((await revive().run("pwd; rm alpha.ts")).stdout).toBe("/repo/two\n");
+    expect(["/repo/src", "/repo/two"].map((path) => fs.readdir(path).length)).toEqual([1, 0]);
+  });
+
+  it("costs an injected command a lookup only while nobody knows the directory", async () => {
+    const fs = workspace();
+    let act = (): void => {};
+    const mine = async () => {
+      act();
+      return result(empty());
+    };
+    const revive = (): Shell =>
+      createShell({ fs, sessionId: "agent-1", cwd: "/repo", commands: new Map([["mine", mine]]) });
+    // It may move the directory, and then the name would lead a later command elsewhere.
+    expect((await revive().run("mine; mine")).operations).toBe(1);
+    await revive().run("cd src");
+    expect((await revive().run("mine; mine")).operations).toBe(0);
+    act = () => {
+      fs.rename("/repo/src", "/repo/moved");
+      fs.writeFiles([{ path: "/repo/src/alpha.ts", bytes: ENCODER.encode("new\n") }]);
+    };
+    expect((await revive().run("mine; rm alpha.ts")).exitCode).toBe(0);
+    expect(fs.exists("/repo/moved/alpha.ts")).toBe(false);
+    expect(fs.exists("/repo/src/alpha.ts")).toBe(true);
   });
 
   it("costs a session nothing before its first `cd`", async () => {

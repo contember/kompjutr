@@ -14,7 +14,7 @@ import {
   type CommandResult,
   result,
 } from "../../exec/context.js";
-import { resolve } from "../../exec/execute.js";
+import { resolve, resolveName } from "../../exec/files/directory.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 import { UsageError } from "../flags.js";
 import { canonicalize, relativeTo, unresolved } from "./canonical.js";
@@ -131,7 +131,7 @@ function linkInto(
     let destination: string;
     if (settings.noDereference && settings.force) {
       // uutils replaces a symlinked target directory itself rather than linking inside it.
-      const path = resolve(context, directory);
+      const path = resolveName(context, directory);
       if (context.fs.stat(path)?.type === "symlink") context.fs.removeFiles([path]);
       destination = directory;
     } else {
@@ -163,7 +163,7 @@ function linkOne(
     return report("No such file or directory");
   }
 
-  const path = resolve(context, destination);
+  const path = resolveName(context, destination);
   try {
     const linked = settings.symbolic ? null : context.fs.stat(resolve(context, source));
     if (linked?.type === "symlink") {
@@ -202,7 +202,7 @@ function linkOne(
 
 /** `-r`: the target spelled from the link's directory, both sides fully resolved. */
 function relativeTarget(context: CommandContext, source: string, destination: string): string {
-  const from = canonicalize(context.fs, dirname(resolve(context, destination)), "missing");
+  const from = canonicalize(context.fs, dirname(resolveName(context, destination)), "missing");
   const to = canonicalize(context.fs, unresolved(context, source), "missing");
   return relativeTo(from, to);
 }
@@ -218,7 +218,7 @@ function joinName(directory: string, source: string): string {
 
 function isDirectory(context: CommandContext, operand: string): boolean {
   if (operand === "") return false;
-  return targetOf(context, resolve(context, operand))?.type === "dir";
+  return targetOf(context, resolveName(context, operand))?.type === "dir";
 }
 
 function sameFile(context: CommandContext, source: string, destination: string): boolean {

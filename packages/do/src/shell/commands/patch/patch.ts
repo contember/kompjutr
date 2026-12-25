@@ -9,7 +9,13 @@
 import { drainBounded, empty, owned } from "../../exec/bytes.js";
 import type { Command, CommandContext } from "../../exec/context.js";
 import { result } from "../../exec/context.js";
-import { here, type Place, resolve, WorkingDirectory } from "../../exec/files/directory.js";
+import {
+  here,
+  type Place,
+  resolve,
+  resolveName,
+  WorkingDirectory,
+} from "../../exec/files/directory.js";
 import { processPatch, type Session } from "./file-patch.js";
 import { type PatchOptions, PatchUsageError, parsePatchArguments } from "./options.js";
 import { PatchFatalError, PatchRefusal, Report } from "./report.js";
@@ -34,7 +40,7 @@ export const patch: Command = async (context) => {
 
   let from: Place = context;
   if (options.directory !== null) {
-    const path = resolve(context, options.directory);
+    const path = resolveName(context, options.directory);
     const found = context.fs.directory(path);
     if (found === null) {
       const reason =

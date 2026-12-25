@@ -83,6 +83,38 @@ describe.skipIf(!REAL_BASH)("a glob below a linked directory", () => {
   });
 });
 
+describe.skipIf(!REAL_BASH)("a pattern enters a link it matches", () => {
+  const TREE = { f: "one\n", "d/f": "two\n", "d/s/x": "ex\n", "e/f": "three\n", "e/k": "k\n" };
+  const LINKS =
+    "ln -s d ld; ln -s f lf; ln -s loop loop; ln -s nope no; ln -s d/s sub; ln -s ../d e/up; ln -s ld l2";
+  it.each([
+    "echo l*/f l?/f",
+    "echo */*",
+    "echo */*/*",
+    "echo */s/x */up/f e/*/f",
+    "echo l*/s/* */*/x sub*/x*",
+    "echo ld/*/x ld/s/* ld/*/*",
+    "echo l*/. l*/*/ l*/*/.. l*/s/../f",
+    "echo lo*/f no*/f lf*/f lo*/*/x n*/*",
+    "cd e; echo u*/f u*/*/x ../l*/f ../*/up/f",
+    'mkdir "*x"; echo a > "*x/q"; ln -s "*x" lq; echo lq*/q lq*/[q]',
+    "rm l*/f; ls . d",
+    "rm e/*/f; ls d e",
+    "rm */f; ls d e",
+    // What the first command leaves behind, the second one puts in place of another file.
+    "rm l*/f; mv d/f e; cat e/f",
+    "for name in l*/f; do echo $name; done",
+    "cat < l[d]/f; echo x > l[d]/new; ls d",
+  ])("%s", async (source) => {
+    agreeWithBash(
+      await compareWithBash(`${LINKS}; { ${source}; } 2>/dev/null`, {
+        tree: TREE,
+        env: { name: "" },
+      }),
+    );
+  });
+});
+
 describe.skipIf(!REAL_BASH)("find below a linked directory", () => {
   it.each([
     "find ld/ -name in",
@@ -128,6 +160,12 @@ describe("the cost of a glob and a find", () => {
     // Whether a link is the reason costs one lookup, and reading behind it one page.
     expect(await operations("echo d/nope*")).toBe(3);
     expect(await operations("echo ld/*")).toBe(4);
+  });
+
+  it("pays one page for each component behind a pattern, and a pattern for each link", async () => {
+    expect(await operations("echo d/*/c")).toBe(3);
+    // The directory, the names, the links, the types, whether it is one, and the name in it.
+    expect(await operations("echo l*/a")).toBe(6);
   });
 
   it("does not grow when a reader wants one name of many", async () => {

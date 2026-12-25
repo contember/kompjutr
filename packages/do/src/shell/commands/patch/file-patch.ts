@@ -311,7 +311,11 @@ function write(
   const mode = gitMode(session, header);
   if (git === null && !workspace.queued(path)) {
     if (remove) workspace.removeNow(path, settings.backup);
-    else workspace.writeNow(path, render(plan, file, session.fs.retained), settings.backup, mode);
+    else {
+      const { backup } = settings;
+      const chunks = render(plan, file, session.fs.retained);
+      workspace.writeNow(path, chunks, { backup, mode, existing: target.lookup.stat });
+    }
     return;
   }
   const moved = source !== target && source.lookup.path !== path;

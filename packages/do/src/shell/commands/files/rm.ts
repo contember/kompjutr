@@ -8,7 +8,7 @@ import { dirname } from "../../../fs/path.js";
 import type { ByteStream } from "../../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../../exec/context.js";
 import { strerror } from "../../exec/errno.js";
-import { climbsBehindName, resolve } from "../../exec/files/directory.js";
+import { climbsBehindName, resolveName } from "../../exec/files/directory.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 import { parseFlags, UsageError } from "../flags.js";
 import { quote } from "../links/output.js";
@@ -77,8 +77,7 @@ class Removal {
     } else if (found.ending === "dots") {
       this.#complain(`refusing to remove '.' or '..' directory: skipping ${quoted(operand)}`);
     } else if (path === "/") {
-      this.#complain("it is dangerous to operate recursively on '/'");
-      this.#complain("use --no-preserve-root to override this failsafe");
+      this.#refuseRoot("'/'");
     } else if (found.throughLink) {
       this.#emptyBehindLink(operand, path);
     } else if (stat.type === "dir" && climbsBehindName(operand)) {
@@ -95,7 +94,7 @@ class Removal {
     if (endingOf(operand) === "dots") return true;
     if (this.#through === null) return false;
     if (climbsBehindName(operand)) return true;
-    const parent = dirname(resolve(this.context, operand));
+    const parent = dirname(resolveName(this.context, operand));
     return parent !== this.#through || !this.#isPlain(parent);
   }
 
@@ -130,11 +129,9 @@ class Removal {
   /** `d/s/../../d`: with what the directory holds goes the way to it, and then it stays. */
   #climbedInto(operand: string, path: string): void {
     this.flush();
-    const { fs } = this.context;
-    const entries = fs.readdir(path).map((entry) => `${path}/${entry.name}`);
-    let reason = entries.length === 0 ? null : this.#remove(entries);
+    let reason = this.#empty(path);
     if (reason === null) {
-      const isThere = resolve(this.context, operand) === path;
+      const isThere = resolveName(this.context, operand) === path;
       reason = isThere ? this.#remove([path]) : this.force ? null : NO_SUCH_FILE;
     }
     if (reason !== null) this.#cannot(operand, reason);
@@ -152,13 +149,30 @@ class Removal {
 
   /** `ld/`: what the directory holds goes away, the link does not. */
   #emptyBehindLink(operand: string, path: string): void {
-    const { fs } = this.context;
-    const directory = fs.realpath(path);
-    const prefix = directory === "/" ? "" : directory;
-    const entries = fs.readdir(directory).map((entry) => `${prefix}/${entry.name}`);
-    const reason = entries.length === 0 ? null : this.#remove(entries);
+    const directory = this.context.fs.realpath(path);
+    if (directory === "/") {
+      this.#refuseRoot(`${quote(operand)} (same as '/')`);
+      return;
+    }
+    const reason = this.#empty(directory);
     if (reason !== null) this.#cannot(operand, reason);
     else if (!this.force) this.#cannot(operand, NOT_A_DIRECTORY);
+  }
+
+  /** Remove what a directory holds, by pages; the reason when something stays. */
+  #empty(directory: string): string | null {
+    for (;;) {
+      const page = this.context.fs.listEntries(directory, { limit: 1_000 });
+      const paths = page.items.flatMap(({ entry }) => (entry === null ? [] : [entry.path]));
+      if (paths.length === 0) return null;
+      const reason = this.#remove(paths);
+      if (reason !== null || page.next === null) return reason;
+    }
+  }
+
+  #refuseRoot(shown: string): void {
+    this.#complain(`it is dangerous to operate recursively on ${shown}`);
+    this.#complain("use --no-preserve-root to override this failsafe");
   }
 
   #cannot(operand: string, reason: string): void {

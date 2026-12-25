@@ -101,7 +101,7 @@ export function createShell(options: ShellOptions): Shell {
       env: runOptions?.env,
       now: options.now,
     });
-    session.leave(outcome.directory.logical, outcome.identity);
+    session.leave(outcome.directory.logical, outcome.identity, outcome.moved);
     return outcome.result;
   };
 
@@ -127,7 +127,7 @@ export function createShell(options: ShellOptions): Shell {
 function injected(command: Command): Command {
   return async (context) => {
     const { fs } = context;
-    fs.settle();
+    fs.settleUnknown();
     try {
       const outcome = await command(context);
       return {

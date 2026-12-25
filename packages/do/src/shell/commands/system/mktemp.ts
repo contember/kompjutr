@@ -5,7 +5,7 @@
 
 import { empty, encode, line, one } from "../../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../../exec/context.js";
-import { resolve } from "../../exec/execute.js";
+import { resolveName } from "../../exec/files/directory.js";
 import { type CommandSpec, has, last, parseCommandLine, parseFailure } from "./clap.js";
 
 const FAILED = 1;
@@ -85,7 +85,7 @@ export const mktemp: Command = (context) => {
   const display = join(parent, `${prefix}${placeholder}${fullSuffix}`);
   for (;;) {
     const name = join(parent, `${prefix}${randomName(placeholder.length)}${fullSuffix}`);
-    const path = resolve(context, name);
+    const path = resolveName(context, name);
     if (context.fs.stat(path) !== null) continue;
     if (!has(parsed, "dry-run")) {
       const failure = create(context, path, directory);

@@ -35,6 +35,7 @@ export interface ScanOptions {
 export interface GlobOptions {
   after?: string;
   limit?: number;
+  linksOnly?: boolean;
 }
 
 export interface GlobPage {
@@ -134,8 +135,9 @@ export interface CopyOptions {
   budget?: number;
   /**
    * Write a file over an existing one into it, as `cp` does: it keeps its inode, mode
-   * and hard links. A symlink in its way is `ELOOP`: the caller says where it leads.
-   * Without it the copy replaces the existing file or link.
+   * and hard links. A batch ends before an entry that cannot replace what is there; as the
+   * first one it throws. A link against a file is `ELOOP`: only the caller knows where the
+   * link leads. Without it the copy replaces the existing file or link.
    */
   inPlace?: boolean;
 }

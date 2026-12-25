@@ -15,7 +15,7 @@ import type { ScanEntry } from "../../../fs/types.js";
 import { type ByteStream, encode } from "../../exec/bytes.js";
 import { type Command, type CommandContext, fail } from "../../exec/context.js";
 import { displayUnder } from "../../exec/display.js";
-import { resolve } from "../../exec/execute.js";
+import { asksForDirectory, resolveName } from "../../exec/files/directory.js";
 import { parseFlags, UsageError } from "../flags.js";
 import { humanSize } from "./size.js";
 
@@ -73,10 +73,10 @@ export const du: Command = (context) => {
     let total = 0;
     const roots = new Set<number>();
     for (const operand of operands) {
-      const path = resolve(context, operand);
+      const path = resolveName(context, operand);
       // A trailing slash asks for the directory a symlink names, as in POSIX path resolution.
-      const stat = operand.endsWith("/") ? context.fs.statTarget(path) : context.fs.stat(path);
-      if (stat === null) {
+      const stat = asksForDirectory(operand) ? context.fs.statTarget(path) : context.fs.stat(path);
+      if (stat === null || (asksForDirectory(operand) && stat.type !== "dir")) {
         context.warn(`cannot access '${operand}': No such file or directory`);
         status = 1;
         continue;

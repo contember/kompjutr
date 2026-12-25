@@ -10,7 +10,7 @@ import {
   result,
 } from "../../exec/context.js";
 import { strerror } from "../../exec/errno.js";
-import { resolve } from "../../exec/execute.js";
+import { resolveName } from "../../exec/files/directory.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 import { whyNoDirectory } from "../files/operands.js";
 import { unresolved } from "./canonical.js";
@@ -83,7 +83,7 @@ function removeOne(
   operand: string,
 ): string | null {
   if (settings.verbose) output.write(`rmdir: removing directory, ${quote(operand)}\n`);
-  const path = resolve(context, operand);
+  const path = resolveName(context, operand);
   try {
     // resolve() is lexical, so the kernel's answers for a final `.` or `..`
     // and for a slash-terminated symlink are decided here, before it.

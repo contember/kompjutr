@@ -4,11 +4,15 @@
 // Results print under the starting point as typed, as GNU find does. The
 // walks, `-exec`, and `-delete` live in `find/`.
 
+import { hasErrorCode } from "../../fs/errors.js";
+import type { Stat } from "../../fs/types.js";
 import { type ByteStream, owned } from "../exec/bytes.js";
 import { type Command, fail } from "../exec/context.js";
 import { displayUnder } from "../exec/display.js";
-import { resolve } from "../exec/execute.js";
+import { strerror } from "../exec/errno.js";
+import { asksForDirectory, resolve, resolveName } from "../exec/files/directory.js";
 import { sqlGlobFor } from "../exec/glob.js";
+import { isFilesystemError } from "../exec/redirections.js";
 import { Deleter } from "./find/delete.js";
 import { type Candidate, type Evaluation, evaluate } from "./find/evaluate.js";
 import { ExecRunner } from "./find/exec.js";
@@ -33,7 +37,9 @@ export const find: Command = (context) => {
   const newer = new Map<string, number>();
   for (const node of expressionNodes) {
     if (node.kind !== "newer" || newer.has(node.reference)) continue;
-    const reference = context.fs.stat(resolve(context, node.reference));
+    const path = resolve(context, node.reference);
+    const isDirectory = asksForDirectory(node.reference);
+    const reference = isDirectory ? context.fs.statTarget(path) : context.fs.stat(path);
     if (reference === null) {
       return fail(context, `'${node.reference}': No such file or directory`, 1);
     }
@@ -62,11 +68,20 @@ export const find: Command = (context) => {
   const stream = (async function* (): AsyncGenerator<Uint8Array, void, undefined> {
     for (const operand of command.startingPoints) {
       deleter?.settle();
-      const start = resolve(context, operand);
+      const start = resolveName(context, operand);
       // A trailing slash or `.` names a directory: GNU follows a symlink to one and
       // refuses anything else before the walk.
-      const namesDirectory = operand === "." || /\/\.?$/.test(operand);
-      const root = namesDirectory ? context.fs.statTarget(start) : context.fs.stat(start);
+      const namesDirectory = operand === "." || asksForDirectory(operand);
+      let root: Stat | null;
+      try {
+        root = namesDirectory ? context.fs.statTarget(start) : context.fs.stat(start);
+      } catch (error) {
+        // A loop of links on the way to one starting point leaves the others.
+        if (!hasErrorCode(error, "ELOOP") || !isFilesystemError(error)) throw error;
+        context.warn(`'${operand}': ${strerror(error)}`);
+        missing = true;
+        continue;
+      }
       if (root === null) {
         lost(operand);
         continue;
@@ -83,6 +98,8 @@ export const find: Command = (context) => {
         operand,
         start,
         root,
+        throughLink:
+          deleter !== null && operand.endsWith("/") && context.fs.stat(start)?.type === "symlink",
         live,
         needsEmptiness,
         lost,

@@ -13,7 +13,7 @@ import {
   result,
 } from "../exec/context.js";
 import { strerror } from "../exec/errno.js";
-import { climbsBehindName, resolve } from "../exec/files/directory.js";
+import { climbsBehindName, resolveName } from "../exec/files/directory.js";
 import { unreachable, unreachableCode } from "../exec/files/unreachable.js";
 import { isFilesystemError } from "../exec/redirections.js";
 import { cp } from "./files/cp.js";
@@ -39,7 +39,7 @@ export const mkdir: Command = (context) => {
     if (parsed.operands.some(climbsBehindName))
       return makeInTurn(context, parsed.operands, parents);
 
-    const paths = parsed.operands.map((operand) => resolve(context, operand));
+    const paths = parsed.operands.map((operand) => resolveName(context, operand));
     if (!parents) {
       for (const path of paths) {
         if (context.fs.stat(path) !== null) {
@@ -67,15 +67,15 @@ function makeInTurn(
       if (parents) {
         // Whatever a `..` leaves has to be there before it.
         for (const step of operand.matchAll(/\/\.\.(?=\/|$)/g)) {
-          const before = resolve(context, operand.slice(0, step.index) || "/");
+          const before = resolveName(context, operand.slice(0, step.index) || "/");
           if (fs.directory(before) === null) fs.makeDirectories([before]);
         }
-      } else if (fs.stat(resolve(context, operand)) !== null) {
+      } else if (fs.stat(resolveName(context, operand)) !== null) {
         context.warn(`${operand}: File exists`);
         status = 1;
         continue;
       }
-      fs.makeDirectories([resolve(context, operand)]);
+      fs.makeDirectories([resolveName(context, operand)]);
     } catch (error) {
       if (!isFilesystemError(error)) throw error;
       context.warn(`${operand}: ${strerror(error)}`);
@@ -87,7 +87,7 @@ function makeInTurn(
 
 /** What `touch` changes: a name behind a slash has to be a directory. */
 function touched(context: CommandContext, operand: string): string {
-  const path = resolve(context, operand);
+  const path = resolveName(context, operand);
   if (!/\/\.?$/.test(operand) || unreachableCode(path) !== null) return path;
   const target = context.fs.statTarget(path);
   if (target === null) return unreachable("ENOENT", operand);

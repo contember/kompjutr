@@ -10,7 +10,7 @@ import {
   result,
 } from "../exec/context.js";
 import { strerror } from "../exec/errno.js";
-import { resolve, WorkingDirectory } from "../exec/files/directory.js";
+import { resolve, resolveName, resolveOutput, WorkingDirectory } from "../exec/files/directory.js";
 import { isFilesystemError } from "../exec/redirections.js";
 import { whyNoDirectory } from "./files/operands.js";
 import { count, parseFlags } from "./flags.js";
@@ -80,7 +80,7 @@ export const cd: Command = (context) => {
   let found = leavesDirectories(context, typed) ? context.fs.directory(logical) : null;
   if (found === null) {
     // `$PWD` may lead elsewhere by now, or nowhere; the directory itself still counts.
-    const path = resolve(context, target);
+    const path = resolveName(context, target);
     found = context.fs.directory(path);
     if (found === null) {
       // A process may stay in a directory that was removed.
@@ -169,7 +169,7 @@ export const uniq: Command = (context) => {
     }
     // uutils truncates OUTPUT before reading INPUT, so naming one file twice
     // empties it; that loss is refused rather than reproduced.
-    if (output !== "-" && resolve(context, output) === path) {
+    if (output !== "-" && resolveName(context, output) === path) {
       return fail(context, `OUTPUT '${output}' is the INPUT; refusing to empty it`);
     }
   }
@@ -221,7 +221,7 @@ async function publishTo(
 ): Promise<CommandResult> {
   const held = await drainBounded(stream, context.fs.retained, "uniq output");
   try {
-    context.fs.writeFileStream(resolve(context, output), [held.bytes]);
+    context.fs.writeFileStream(resolveOutput(context, output), [held.bytes]);
     return result(nothing());
   } catch (error) {
     if (!isFilesystemError(error)) throw error;

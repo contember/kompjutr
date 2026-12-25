@@ -14,7 +14,7 @@ import {
   DEV_NULL,
   result,
 } from "../exec/context.js";
-import { resolve } from "../exec/execute.js";
+import { asksForDirectory, resolveName } from "../exec/files/directory.js";
 import { isFilesystemError } from "../exec/redirections.js";
 
 /** A malformed or refused expression: status 2, as distinct from false. */
@@ -178,7 +178,7 @@ class Expression {
 function unary(context: CommandContext, operator: string, operand: string): boolean {
   if (STRING_TESTS.has(operator)) return operator === "-n" ? operand !== "" : operand === "";
   const deviceAnswer = operand === "" ? undefined : DEV_NULL_TESTS.get(operator);
-  if (deviceAnswer !== undefined && resolve(context, operand) === DEV_NULL) return deviceAnswer;
+  if (deviceAnswer !== undefined && resolveName(context, operand) === DEV_NULL) return deviceAnswer;
   if (FILE_TESTS.has(operator)) return fileTest(context, operator, operand);
   if (UNSUPPORTED_UNARY.has(operator)) throw new TestError(`${operator} is not supported`);
   throw new TestError(`${operator}: unary operator expected`);
@@ -186,10 +186,13 @@ function unary(context: CommandContext, operator: string, operand: string): bool
 
 function fileTest(context: CommandContext, operator: string, operand: string): boolean {
   if (operand === "") return false;
-  const path = resolve(context, operand);
+  const path = resolveName(context, operand);
   const link = operator === "-L" || operator === "-h";
-  const stat = statOrNull(() => (link ? context.fs.stat(path) : context.fs.statTarget(path)));
-  if (stat === null) return false;
+  const isSpelledOut = asksForDirectory(operand);
+  const stat = statOrNull(() =>
+    link && !isSpelledOut ? context.fs.stat(path) : context.fs.statTarget(path),
+  );
+  if (stat === null || (isSpelledOut && stat.type !== "dir")) return false;
   switch (operator) {
     case "-f":
       return stat.type === "file";

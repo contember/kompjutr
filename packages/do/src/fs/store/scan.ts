@@ -96,6 +96,13 @@ const GLOB_SQL = `SELECT fs_paths.path AS path
  ORDER BY fs_paths.path
  LIMIT ?`;
 
+const GLOB_LINKS_SQL = `SELECT fs_paths.path AS path
+  FROM fs_paths CROSS JOIN fs_nodes ON fs_nodes.inode = fs_paths.inode
+ WHERE fs_paths.path > ? AND fs_paths.path < ? AND fs_paths.path GLOB ?
+   AND fs_nodes.type = 'symlink'
+ ORDER BY fs_paths.path
+ LIMIT ?`;
+
 const LIST_SELECT = `SELECT groups.directory AS directory,
        fs_paths.path AS path,
        fs_paths.inode AS inode,
@@ -323,7 +330,13 @@ export function globPage(
   const after =
     options.after !== undefined && comparePaths(options.after, lower) > 0 ? options.after : lower;
   const found = db
-    .all<{ path: string }>(GLOB_SQL, after, upper, pattern, limit + 1)
+    .all<{ path: string }>(
+      options.linksOnly === true ? GLOB_LINKS_SQL : GLOB_SQL,
+      after,
+      upper,
+      pattern,
+      limit + 1,
+    )
     .map((row) => row.path);
   const paths = found.slice(0, limit);
   return {

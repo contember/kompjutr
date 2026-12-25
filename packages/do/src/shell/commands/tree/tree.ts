@@ -12,7 +12,7 @@ import type { ListCursor, ScanEntry, Stat } from "../../../fs/types.js";
 import { type ByteStream, encode } from "../../exec/bytes.js";
 import { type Command, type CommandContext, fail } from "../../exec/context.js";
 import { displayUnder } from "../../exec/display.js";
-import { resolve } from "../../exec/execute.js";
+import { resolveName } from "../../exec/files/directory.js";
 import { matchesPattern, printable } from "./pattern.js";
 import {
   type Charset,
@@ -73,7 +73,7 @@ export const tree: Command = (context) => {
   const stream = (function* (): ByteStream {
     const counts: Counts = { directories: 0, files: 0 };
     for (const operand of options.operands) {
-      const path = resolve(context, operand);
+      const path = resolveName(context, operand);
       const stat = context.fs.statTarget(path);
       if (stat === null || stat.type !== "dir") {
         yield encode(`${printable(operand)}  [error opening dir]\n`);

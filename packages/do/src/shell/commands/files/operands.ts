@@ -5,7 +5,7 @@ import { basename } from "../../../fs/path.js";
 import type { Stat } from "../../../fs/types.js";
 import type { CommandContext } from "../../exec/context.js";
 import { strerror } from "../../exec/errno.js";
-import { type Place, resolve, WorkingDirectory } from "../../exec/files/directory.js";
+import { type Place, resolveName, WorkingDirectory } from "../../exec/files/directory.js";
 import { refuseUnreachable, unreachable, unreachableCode } from "../../exec/files/unreachable.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 import { NO_SUCH_FILE, NOT_A_DIRECTORY, openForRead } from "../operand.js";
@@ -42,7 +42,7 @@ export function lookAt(place: Place, operand: string): Found {
   if (operand === "") return { reason: NO_SUCH_FILE };
   const { fs } = place;
   const ending = endingOf(operand);
-  const path = resolve(place, operand);
+  const path = resolveName(place, operand);
   try {
     refuseUnreachable(path);
     const stat = fs.stat(path);
@@ -75,7 +75,7 @@ export type Destination =
 export function destinationOf(context: CommandContext, operand: string): Destination {
   if (operand === "") return { kind: "nowhere", reason: NO_SUCH_FILE };
   const { fs } = context;
-  const path = resolve(context, operand);
+  const path = resolveName(context, operand);
   const found = fs.directory(path);
   if (found !== null) {
     return { kind: "directory", directory: WorkingDirectory.at(path, found, fs) };
@@ -93,7 +93,7 @@ export function destinationOf(context: CommandContext, operand: string): Destina
 
 /** What stat(2) says about a path that is no directory. */
 export function whyNoDirectory(place: Place, operand: string): string {
-  const path = resolve(place, operand);
+  const path = resolveName(place, operand);
   try {
     refuseUnreachable(path);
   } catch (error) {

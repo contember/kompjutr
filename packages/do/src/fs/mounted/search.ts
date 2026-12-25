@@ -102,6 +102,8 @@ export function globPageFrom(
     const wanted = limit - paths.length;
     if (wanted <= 0) return { paths, next: paths[paths.length - 1] ?? null };
     if (item.kind !== "tree") {
+      // A mount and what leads to one are directories.
+      if (options.linksOnly === true) continue;
       if (pointVisible(item.path, options) && glob.test(item.path)) paths.push(item.path);
       continue;
     }
@@ -111,7 +113,7 @@ export function globPageFrom(
     if (real === null || after === null) continue;
     const realRoot = root.kind === "mount" ? root.real : context.source(mount);
     const page = context.translating([mount], () =>
-      storeGlobPage(context.db, realRoot, real.sql, { after, limit: wanted }),
+      storeGlobPage(context.db, realRoot, real.sql, { ...options, after, limit: wanted }),
     );
     for (const found of page.paths) {
       const path = virtualOf(mount, found);

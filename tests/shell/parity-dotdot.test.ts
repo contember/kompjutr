@@ -506,3 +506,13 @@ describe.skipIf(!REAL_BASH)("a glob keeps the `..` before it as typed", () => {
     await does(`(${source})`);
   });
 });
+
+describe.skipIf(!REAL_BASH)("find goes on after a starting point it cannot reach", () => {
+  it.each([
+    "find loop1/../f d -name x -delete",
+    "find f loop1/ d/s -name x -delete",
+    "find loop1/. sub/../only -delete",
+  ])("%s", async (source) => {
+    await does(source);
+  });
+});

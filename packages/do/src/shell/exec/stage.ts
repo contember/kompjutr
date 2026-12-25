@@ -22,7 +22,7 @@ import type { ShellState } from "./compound/state.js";
 import { StreamCursor } from "./compound/stdin.js";
 import type { BoundedFs, CommandResult } from "./context.js";
 import { ShellExpansion } from "./expansion/shell-expansion.js";
-import { climbsBehindName, resolve } from "./files/directory.js";
+import { climbsBehindName, resolveName } from "./files/directory.js";
 import {
   AmbiguousRedirect,
   isFilesystemError,
@@ -167,7 +167,7 @@ export async function prepareStage(
       (!harmless &&
         ([name ?? "", ...expanded.argv].some((word) => /\bcp\b/.test(word)) ||
           expanded.argv.some(
-            (word) => climbsBehindName(word) || resolve(expansion, word) === path,
+            (word) => climbsBehindName(word) || resolveName(expansion, word) === path,
           )));
     await openRedirectionFiles(redirections, runtime.fs, mayRead, harmless);
   } catch (error) {

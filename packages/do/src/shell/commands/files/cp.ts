@@ -1,6 +1,5 @@
 // `cp`: files, and directories with `-r`. A subtree goes over in pages, not file by file.
 
-import { hasErrorCode } from "../../../fs/errors.js";
 import { dirname } from "../../../fs/path.js";
 import type { CopyEntry, Stat } from "../../../fs/types.js";
 import type { ByteStream } from "../../exec/bytes.js";
@@ -57,6 +56,15 @@ export const cp: Command = (context) => {
   }
 };
 
+/** The same file, a file over a directory, and a directory over a file. */
+const CONFLICTS: ReadonlySet<string> = new Set(["EINVAL", "EISDIR", "EEXIST"]);
+
+/** How messages name one entry of a copy. */
+interface Names {
+  readonly source: string;
+  readonly destination: string;
+}
+
 class Copy {
   status = 0;
   /** Inodes this command copied into the directory, by the name each got there. */
@@ -112,20 +120,17 @@ class Copy {
         return `will not overwrite just-created ${quote(shown)} with ${quote(operand)}`;
       }
     }
-    if (stat.type === "symlink") {
-      const inode = openInode(context, path);
-      if (inode !== null && context.fs.stat(target)?.ino === inode) {
-        return `${quote(operand)} and ${quote(shown)} are the same file`;
-      }
-    }
     if (stat.type === "dir") {
       if (this.#isCopied(stat.ino, target, operand, shown)) return null;
       this.#copied.set(stat.ino, { target, shown });
     }
     try {
-      const name = (destination: string): string => `${shown}${destination.slice(target.length)}`;
-      this.#entries([{ source: path, destination: target }], name);
-      if (stat.type === "dir") this.#subtree(path, target, operand, name);
+      const names = (destination: string): Names => {
+        const below = destination.slice(target.length);
+        return { source: `${operand}${below}`, destination: `${shown}${below}` };
+      };
+      this.#entries([{ source: path, destination: target }], names, null);
+      if (stat.type === "dir") this.#subtree(path, target, operand, names);
     } catch (error) {
       if (!isFilesystemError(error)) throw error;
       return cannotCopy(error, operand, stat, shown);
@@ -134,39 +139,69 @@ class Copy {
     return null;
   }
 
-  #entries(entries: readonly CopyEntry[], name: (destination: string) => string): void {
+  /**
+   * Copies in order. Below an operand, an entry that cannot be copied is reported and left
+   * out; what it holds joins `skipped`. The operand itself (`skipped` is null) throws.
+   */
+  #entries(
+    entries: readonly CopyEntry[],
+    names: (destination: string) => Names,
+    skipped: string[] | null,
+  ): void {
     const { fs } = this.context;
     let remaining = entries;
+    let limit = entries.length;
     while (remaining.length > 0) {
       let copied: number;
       try {
-        copied = fs.copyFiles(remaining, { budget: fs.readBudget, inPlace: true }).copied;
+        const batch = remaining.slice(0, limit);
+        copied = fs.copyFiles(batch, { budget: fs.readBudget, inPlace: true }).copied;
       } catch (error) {
-        if (!hasErrorCode(error, "ELOOP")) throw error;
-        // A link stands where a file goes. Only that one takes calls of its own.
-        copied = Math.min(remaining.length, 1_000);
-        for (const entry of remaining.slice(0, copied)) this.#throughLink(entry, name);
+        const [entry] = remaining;
+        if (entry === undefined || !isFilesystemError(error)) throw error;
+        // No name can be made below a file. The entry for the directory itself comes before.
+        const at = remaining.findIndex((one) => "path" in error && one.destination === error.path);
+        if (at > 0) {
+          limit = at;
+          continue;
+        }
+        const { source, destination } = names(entry.destination);
+        if (error.code === "ELOOP") this.#besideLink(entry, { source, destination });
+        else if (skipped === null || !CONFLICTS.has(error.code)) throw error;
+        else {
+          const stat = fs.stat(entry.source);
+          if (stat === null) throw error;
+          this.complain(cannotCopy(error, source, stat, destination));
+          if (stat.type === "dir") {
+            const held = `${entry.source}/`;
+            skipped.push(held);
+            remaining = remaining.filter(({ source: path }) => !path.startsWith(held));
+          }
+        }
+        copied = 1;
       }
       if (copied === 0) throw new Error("copyFiles made no progress");
       remaining = remaining.slice(copied);
+      limit = remaining.length;
     }
   }
 
-  /** As open(2) for writing: the file a link leads to is written, the link stays. */
-  #throughLink(entry: CopyEntry, name: (destination: string) => string): void {
+  /** A link meets a file. As open(2) for writing: the file it leads to is written, the link stays. */
+  #besideLink({ source, destination }: CopyEntry, names: Names): void {
     const { fs } = this.context;
-    try {
-      fs.copyFiles([entry], { inPlace: true });
-    } catch (error) {
-      if (!hasErrorCode(error, "ELOOP")) throw error;
-      const destination = fs.realpath(entry.destination);
-      if (fs.stat(destination) === null) {
-        const shown = quote(name(entry.destination));
-        this.complain(`not writing through dangling symlink ${shown}`);
-        return;
-      }
-      fs.copyFiles([{ source: entry.source, destination }], { inPlace: true });
+    if (fs.stat(destination)?.type !== "symlink") {
+      if (openInode(this.context, source) === fs.stat(destination)?.ino) {
+        const [from, to] = [quote(names.source), quote(names.destination)];
+        this.complain(`${from} and ${to} are the same file`);
+      } else fs.copyFiles([{ source, destination }]);
+      return;
     }
+    const target = fs.realpath(destination);
+    if (fs.stat(target) === null) {
+      this.complain(`not writing through dangling symlink ${quote(names.destination)}`);
+      return;
+    }
+    fs.copyFiles([{ source, destination: target }], { inPlace: true });
   }
 
   /** Whether an earlier operand was this directory, which is reported and not copied again. */
@@ -187,7 +222,7 @@ class Copy {
     source: string,
     target: string,
     operand: string,
-    name: (destination: string) => string,
+    names: (destination: string) => Names,
   ): void {
     const { fs } = this.context;
     const skipped: string[] = [];
@@ -210,12 +245,12 @@ class Copy {
         const destination = `${target}${entry.path.slice(above)}`;
         if (
           entry.type === "dir" &&
-          this.#isCopied(entry.ino, destination, operand, name(destination))
+          this.#isCopied(entry.ino, destination, operand, names(destination).destination)
         ) {
           skipped.push(`${entry.path}/`);
         } else entries.push({ source: entry.path, destination });
       }
-      this.#entries(entries, name);
+      this.#entries(entries, names, skipped);
 
       if (page.length < 1_000) return;
       after = page[page.length - 1]?.path;

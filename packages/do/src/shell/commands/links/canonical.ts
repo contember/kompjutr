@@ -9,7 +9,7 @@
 import { filesystemError } from "../../../fs/errors.js";
 import { dirname, normalize } from "../../../fs/path.js";
 import type { BoundedFs } from "../../exec/context.js";
-import { type Place, resolve } from "../../exec/files/directory.js";
+import { type Place, resolveName } from "../../exec/files/directory.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 
 /** uutils' MissingHandling: which components must exist. */
@@ -26,7 +26,7 @@ const MAX_FOLLOWS = 40;
 export function unresolved({ fs, directory }: Place, operand: string): string {
   if (operand.startsWith("/")) return operand;
   const cwd = directory.path(fs);
-  if (cwd === null) return resolve({ fs, directory }, operand);
+  if (cwd === null) return resolveName({ fs, directory }, operand);
   return operand === "" ? cwd : `${cwd}/${operand}`;
 }
 

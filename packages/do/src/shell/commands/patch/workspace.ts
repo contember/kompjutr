@@ -15,6 +15,7 @@
 
 import type { Stat } from "../../../fs/types.js";
 import type { BoundedFs } from "../../exec/context.js";
+import { isShared, replaceFile } from "../../exec/files/replace.js";
 
 export type Lookup =
   | { readonly safe: true; readonly path: string; readonly stat: Stat | null }
@@ -156,10 +157,23 @@ export class Workspace {
   }
 
   /** Replace or create a file now, backing up the original first when asked. */
-  writeNow(path: string, chunks: Iterable<Uint8Array>, backup: boolean, mode: number | null): void {
+  writeNow(
+    path: string,
+    chunks: Iterable<Uint8Array>,
+    settings: {
+      readonly backup: boolean;
+      readonly mode: number | null;
+      readonly existing: Stat | null;
+    },
+  ): void {
+    const { backup, mode, existing } = settings;
     if (backup) this.#backup([path]);
     this.#touched.add(path);
     this.#ensureParent(path);
+    if (existing !== null && isShared(existing)) {
+      replaceFile(this.fs, path, chunks, mode ?? existing.mode);
+      return;
+    }
     this.fs.writeFileStream(path, chunks);
     if (mode !== null) this.fs.chmod(path, mode & 0o7777);
   }
@@ -184,10 +198,11 @@ export class Workspace {
     return this.fs.stat(path)?.type === "symlink";
   }
 
-  /** GNU replaces a reject file that is a symbolic link rather than writing through it. */
+  /** GNU replaces a reject file, also one that is a link, rather than writing into it. */
   writeReject(path: string, chunks: Iterable<Uint8Array>, append: boolean): void {
     const existing = this.fs.stat(path);
-    if (existing?.type === "symlink") this.fs.removeFiles([path]);
+    if (existing?.type === "symlink" || (!append && isShared(existing)))
+      this.fs.removeFiles([path]);
     else this.#ensureParent(path);
     this.fs.writeFileStream(path, chunks, { append: append && existing?.type === "file" });
   }

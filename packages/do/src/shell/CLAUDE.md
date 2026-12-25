@@ -41,6 +41,8 @@ plan and performed by the executor.
   the set of things a command can do to the database stays visible in one file.
 - **Resolve an operand with `resolve` (`exec/files/directory.ts`), when its turn comes.**
   It returns a canonical path, or an unreachable one that every `BoundedFs` call refuses.
+  `resolveOutput` is for a file to write, `resolveName` for a command that looks at a
+  trailing slash itself: it does not refuse `f/`.
   Never join an operand to `context.cwd`: that is `$PWD`, text for `pwd`, `cd` and
   messages. A `BoundedFs` method that can move or remove a directory calls `settle()`
   before it and updates `residences` after it

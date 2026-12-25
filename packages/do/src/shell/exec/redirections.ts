@@ -8,7 +8,7 @@ import type { DiagnosticPort } from "./compound/frame.js";
 import type { BoundedFs } from "./context.js";
 import { strerror } from "./errno.js";
 import { DROPPED, type ShellExpansion } from "./expansion/shell-expansion.js";
-import { resolve } from "./files/directory.js";
+import { resolve, resolveName } from "./files/directory.js";
 import type {
   FileDestination,
   HeldChunk,
@@ -139,7 +139,8 @@ export async function resolveRedirections(
         stderr,
       );
     }
-    const path = resolve(expansion, operand);
+    const path =
+      redirection.kind === "read" ? resolve(expansion, operand) : resolveName(expansion, operand);
     if (redirection.kind === "read") {
       // `/dev/stdin` is the input already bound: nothing to rebind.
       if (path === "/dev/stdin") continue;

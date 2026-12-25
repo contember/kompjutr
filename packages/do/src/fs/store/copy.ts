@@ -6,6 +6,7 @@ import { filesystemError as fsError } from "../errors.js";
 import { comparePaths, dirname, normalize } from "../path.js";
 import { CHUNK_SIZE } from "../schema.js";
 import type { CopyOptions, EntryType, RealPath } from "../types.js";
+import { type Existing, type Planned, planEntries, type Source } from "./copy-plan.js";
 import { allocateInodes, bumpRev } from "./meta.js";
 import { recordSubtreeChanges } from "./subtree.js";
 import { jsonBatches, utf8Length } from "./write/write-batches.js";
@@ -37,30 +38,10 @@ interface SourceRow {
   invalid_chunks: unknown;
 }
 
-interface Source {
-  path: string;
-  inode: number;
-  type: EntryType;
-  size: number;
-}
-
 interface ExistingRow {
   path: unknown;
   inode: unknown;
   type: unknown;
-}
-
-interface Existing {
-  path: string;
-  inode: number;
-  type: EntryType;
-}
-
-interface Planned {
-  source: Source;
-  destination: RealPath;
-  previousInode: number | null;
-  inPlace: boolean;
 }
 
 interface PathRow {
@@ -363,53 +344,6 @@ export function copyFiles(
   if (taken < selected.length) return copyFiles(db, entries.slice(0, taken), options, now);
   if (planned.length > 0 || implicit.length > 0) publish(db, implicit, planned, now());
   return taken;
-}
-
-/**
- * Checks each entry against its destination. In place, a batch ends before an entry
- * whose files an earlier one writes, or reads and this one writes: the copies must
- * end as if made one by one, however the caller batches them.
- */
-function planEntries(
-  selected: ReadonlyArray<{ readonly source: Source; readonly destination: RealPath }>,
-  existing: ReadonlyMap<string, Existing>,
-  overwrite: boolean,
-): { readonly planned: Planned[]; readonly taken: number } {
-  const planned: Planned[] = [];
-  const read = new Set<number>();
-  const written = new Set<number>();
-  for (const [index, entry] of selected.entries()) {
-    const found = existing.get(entry.destination);
-    if (
-      written.has(entry.source.inode) ||
-      (overwrite && found !== undefined && (written.has(found.inode) || read.has(found.inode)))
-    ) {
-      return { planned, taken: index };
-    }
-    if (found?.inode === entry.source.inode) {
-      throw fsError("EINVAL", "source and destination are the same file", entry.destination);
-    }
-    if (found?.type === "dir" && entry.source.type === "dir") continue;
-    if (found?.type === "dir") {
-      throw fsError("EISDIR", "cannot replace a directory", entry.destination);
-    }
-    if (found !== undefined && entry.source.type === "dir") {
-      throw fsError("EEXIST", "cannot replace a file with a directory", entry.destination);
-    }
-    if (overwrite && found?.type === "symlink" && entry.source.type === "file") {
-      throw fsError("ELOOP", "the destination is a symbolic link", entry.destination);
-    }
-    const inPlace = overwrite && found?.type === "file" && entry.source.type === "file";
-    if (inPlace) written.add(found.inode);
-    read.add(entry.source.inode);
-    planned.push({
-      source: entry.source,
-      destination: entry.destination,
-      previousInode: found?.inode ?? null,
-      inPlace,
-    });
-  }
-  return { planned, taken: selected.length };
 }
 
 function publish(
