@@ -359,6 +359,8 @@ export function copyFiles(
   }
 
   const { planned, taken } = planEntries(selected, existing, options.inPlace === true);
+  // The parents above were planned for the whole batch.
+  if (taken < selected.length) return copyFiles(db, entries.slice(0, taken), options, now);
   if (planned.length > 0 || implicit.length > 0) publish(db, implicit, planned, now());
   return taken;
 }

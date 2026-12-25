@@ -22,10 +22,6 @@ class LateChunkFailureDatabase implements SqlDatabase {
   ) {}
 
   run(query: string, ...bindings: unknown[]): void {
-    if (query.includes("INSERT INTO fs_chunks")) {
-      this.chunkWrites++;
-      if (this.chunkWrites === this.failAt) throw new Error("injected late chunk failure");
-    }
     this.inner.run(query, ...bindings);
   }
 
@@ -38,6 +34,10 @@ class LateChunkFailureDatabase implements SqlDatabase {
   }
 
   scalar<T>(query: string, ...bindings: unknown[]): T | undefined {
+    if (query.includes("INSERT INTO fs_chunks")) {
+      this.chunkWrites++;
+      if (this.chunkWrites === this.failAt) throw new Error("injected late chunk failure");
+    }
     return this.inner.scalar<T>(query, ...bindings);
   }
 
@@ -167,7 +167,8 @@ describe("Filesystem.writeFileStream", () => {
   });
 
   it("goes on from the end when the source writes the file itself", () => {
-    const { fs } = open();
+    const { db, fs } = open();
+    const second = createFilesystem(db);
     fs.writeFiles([
       { path: "/log", bytes: ENCODER.encode("old") },
       { path: "/src", bytes: ENCODER.encode("longer") },
@@ -181,13 +182,13 @@ describe("Filesystem.writeFileStream", () => {
         change();
       })();
     const copy = (): void => {
-      fs.copyFiles([{ source: "/src", destination: "/log" }], { inPlace: true });
+      second.copyFiles([{ source: "/src", destination: "/log" }], { inPlace: true });
     };
     fs.writeFileStream("/log", during(copy), { append: true, inode });
     expect(DECODER.decode(fs.readFile("/log"))).toBe("longer");
     fs.writeFileStream(
       "/log",
-      during(() => fs.touchFiles(["/src"])),
+      during(() => second.touchFiles(["/src"])),
       { append: true, inode },
     );
     expect(DECODER.decode(fs.readFile("/log"))).toBe("longer12");
@@ -209,8 +210,8 @@ describe("Filesystem.writeFileStream", () => {
     expect(fs.subtreeRev(fs.realpath("/b"))).toBe(before + 2);
 
     const removing = (function* (): Generator<Uint8Array, void, undefined> {
-      yield ENCODER.encode("two");
-      fs.unlink("/b/file");
+      yield new Uint8Array(CHUNK_SIZE);
+      createFilesystem(db).unlink("/b/file");
       yield new Uint8Array(CHUNK_SIZE);
     })();
     fs.writeFileStream("/b/file", removing, { inode });

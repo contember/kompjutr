@@ -138,6 +138,22 @@ describe("Filesystem.copyFiles", () => {
     expect([read("/b"), read("/d")]).toEqual(["b", "a"]);
   });
 
+  it("creates the parents a shortened batch needs", () => {
+    const { fs } = open();
+    fs.writeFiles(["a", "c"].map((name) => ({ path: `/${name}`, bytes: ENCODER.encode(name) })));
+    fs.link("/c", "/c-link");
+    fs.mkdir("/dir");
+    const entries = [
+      { source: "/a", destination: "/new/child" },
+      { source: "/a", destination: "/c" },
+      { source: "/a", destination: "/c-link" },
+      { source: "/dir", destination: "/new" },
+    ];
+    expect(fs.copyFiles(entries, { inPlace: true }).remaining).toEqual(entries.slice(2));
+    expect(fs.stat("/new")?.type).toBe("dir");
+    expect(DECODER.decode(fs.readFile("/new/child"))).toBe("a");
+  });
+
   it("rejects copying a directory inside itself before mutation", () => {
     const { fs } = open();
     fs.writeFiles([{ path: "/source/file", bytes: ENCODER.encode("x") }]);

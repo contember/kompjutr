@@ -155,7 +155,7 @@ export function createMountedFilesystem(
       if (paths.length > 0) mutated();
     },
     writeFileStream(path, chunks, options = {}) {
-      const inode = writeFileStreamOf(context, path, chunks, options, internals.epoch);
+      const inode = writeFileStreamOf(context, path, chunks, options);
       mutated();
       return inode;
     },

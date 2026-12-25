@@ -54,12 +54,11 @@ function writeStream(
   path: string,
   chunks: Iterable<Uint8Array>,
   { append = false, inode }: StreamWriteOptions,
-  changes: () => number,
   mtime: number,
 ): number {
   return inode === undefined
     ? writeStoredStream(db, realpath(db, path), chunks, append, mtime)
-    : writeOpenedFile(db, { inode, changes }, chunks, append, mtime);
+    : writeOpenedFile(db, { inode }, chunks, append, mtime);
 }
 
 /** Open the standalone filesystem over one Durable Object SQLite database. */
@@ -167,7 +166,7 @@ export function createFilesystem(db: SqlDatabase, options: FilesystemOptions = {
       if (paths.length > 0) mutated();
     },
     writeFileStream(path, chunks, streamOptions = {}): number {
-      const inode = writeStream(db, path, chunks, streamOptions, currentEpoch, now());
+      const inode = writeStream(db, path, chunks, streamOptions, now());
       mutated();
       return inode;
     },

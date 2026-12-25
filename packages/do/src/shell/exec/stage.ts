@@ -158,13 +158,13 @@ export async function prepareStage(
     );
     // A compound body or a function may read anything; a simple command reads what its words
     // name. A `cp`, also of `find` or `xargs`, may write the output under another name.
+    const harmless =
+      name === null || (!runtime.replaced.has(name) && onlyPrints(name, expanded.argv));
     const mayRead = (path: string): boolean =>
       planned.kind !== "command" ||
       (name !== null && frame.shell.functions.has(name)) ||
-      [name ?? "", ...expanded.argv].some((word) => /\bcp\b/.test(word)) ||
+      (!harmless && [name ?? "", ...expanded.argv].some((word) => /\bcp\b/.test(word))) ||
       expanded.argv.some((word) => resolve(expansion.cwd, word) === path);
-    const harmless =
-      name === null || (!runtime.replaced.has(name) && onlyPrints(name, expanded.argv));
     await openRedirectionFiles(redirections, runtime.fs, mayRead, harmless);
   } catch (error) {
     expanded.release();
