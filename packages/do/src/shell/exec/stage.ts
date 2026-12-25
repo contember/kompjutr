@@ -137,7 +137,8 @@ export async function prepareStage(
       (name !== null && frame.shell.functions.has(name)) ||
       expanded.argv.some((word) => resolve(expansion.cwd, word) === path);
     // With no command left, Bash reports the target and still makes the assignments.
-    const harmless = name === null || onlyPrints(name, expanded.argv);
+    const harmless =
+      name === null || (!runtime.replaced.has(name) && onlyPrints(name, expanded.argv));
     await openRedirectionFiles(redirections, runtime.fs, mayRead, harmless);
   } catch (error) {
     expanded.release();

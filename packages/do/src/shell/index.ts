@@ -94,6 +94,7 @@ export function createShell(options: ShellOptions): Shell {
       fs: options.fs,
       cwd: before,
       commands,
+      replaced: new Set(options.commands?.keys()),
       limits: options.limits ?? DEFAULT_LIMITS,
       stdin: runOptions?.stdin,
       env: runOptions?.env,

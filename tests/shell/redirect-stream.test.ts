@@ -181,4 +181,46 @@ describe("streamed shell redirects", () => {
     expect(await shell.run("delayed > target")).toMatchObject({ exitCode: 0, operations: 2 });
     expect(new TextDecoder().decode(base.readFile("/repo/target"))).toBe("firstsecond");
   });
+
+  it("closes a source whose opened target stops reading at the first chunk", async () => {
+    const base = createFilesystem(new TestDatabase());
+    base.mkdir("/repo");
+    const fs: Filesystem = {
+      ...base,
+      writeFileStream(_path, chunks): void {
+        for (const _chunk of chunks) break;
+      },
+    };
+    let retained: RetainedBudget | undefined;
+    const produce = producer(false, (owner) => {
+      retained = owner;
+    });
+    const shell = createShell({
+      fs,
+      cwd: "/repo",
+      commands: new Map([["produce", produce]]),
+      limits: {
+        maxOutputBytes: 100,
+        maxOperations: 10,
+        readBudget: MIB,
+        maxRetainedBytes: 4 * MIB,
+      },
+    });
+    // The word that names the target makes the shell open it before the command.
+    expect(await shell.run("produce target > target")).toMatchObject({ exitCode: 0 });
+    expect(retained?.available).toBe(retained?.max);
+  });
+
+  it.each(["echo", "printf"])("opens the target before a consumer's own %s", async (name) => {
+    const fs = createFilesystem(new TestDatabase());
+    fs.mkdir("/repo");
+    let started = false;
+    const command: Command = () => {
+      started = true;
+      return result((function* (): ByteStream {})());
+    };
+    const shell = createShell({ fs, cwd: "/repo", commands: new Map([[name, command]]) });
+    expect(await shell.run(`${name} hi > missing/x`)).toMatchObject({ exitCode: 1 });
+    expect(started).toBe(false);
+  });
 });

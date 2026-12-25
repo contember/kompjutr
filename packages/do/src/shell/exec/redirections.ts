@@ -1,8 +1,9 @@
 import { filesystemError } from "../../fs/errors.js";
+import { dirname } from "../../fs/path.js";
 import type { Stat } from "../../fs/types.js";
 import type { PlannedRedirection } from "../plan/types.js";
 import { ExpansionFailure, expandTarget, expandText, resolve } from "./arguments.js";
-import { type ByteStream, close, isAsyncByteStream } from "./bytes.js";
+import { type ByteStream, close, isAsyncByteStream, unlessEmpty } from "./bytes.js";
 import type { DiagnosticPort } from "./compound/frame.js";
 import type { BoundedFs } from "./context.js";
 import { strerror } from "./errno.js";
@@ -202,6 +203,7 @@ export async function openRedirectionFiles(
       : undefined;
   let passed: FileDestination | undefined;
   for (const file of redirections.files) {
+    if (file.kind === "file" && file.operand.endsWith("/")) refuseDirectory(fs, file);
     if (file.kind === "file" && file === deferred) {
       // A command that cannot open its output must not run. When all it does is
       // print, the write finds that out as well.
@@ -220,6 +222,19 @@ export async function openRedirectionFiles(
       if (passed !== undefined) await openOutput(fs, passed);
       throw error;
     }
+  }
+}
+
+/** The resolved path has lost the trailing slash, which no output file may have. */
+function refuseDirectory(fs: BoundedFs, file: FileDestination): never {
+  try {
+    const parent = fs.stat(fs.realpath(dirname(file.path)));
+    if (parent === null) throw filesystemError("ENOENT", "no such file or directory", file.path);
+    if (parent.type === "dir") throw filesystemError("EISDIR", "is a directory", file.path);
+    throw filesystemError("ENOTDIR", "not a directory", file.path);
+  } catch (error) {
+    if (isFilesystemError(error)) throw new RedirectionFailure(file.operand, error, file.stderr);
+    throw error;
   }
 }
 
@@ -342,28 +357,6 @@ async function flushSideFiles(
       stageOutput(empty(), chunks, () => {}, false),
     );
   }
-}
-
-/** The stream with its first bytes already pulled, or null when it has none. */
-async function unlessEmpty(stream: ByteStream): Promise<ByteStream | null> {
-  for (;;) {
-    const first = await stream.next();
-    if (first.done === true) return null;
-    if (first.value.length > 0) return startingWith(first.value, stream);
-  }
-}
-
-function startingWith(first: Uint8Array, rest: ByteStream): ByteStream {
-  if (!isAsyncByteStream(rest)) {
-    return (function* (): ByteStream {
-      yield first;
-      yield* rest;
-    })();
-  }
-  return (async function* (): ByteStream {
-    yield first;
-    yield* rest;
-  })();
 }
 
 async function drain(stream: ByteStream): Promise<void> {

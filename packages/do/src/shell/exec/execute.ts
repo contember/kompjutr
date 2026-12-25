@@ -35,6 +35,8 @@ export interface ExecOptions {
   readonly fs: Filesystem;
   readonly cwd: string;
   readonly commands: ReadonlyMap<string, Command>;
+  /** Names in `commands` that are the consumer's, not the shell's own. */
+  readonly replaced: ReadonlySet<string>;
   readonly limits?: Limits;
   readonly stdin?: Uint8Array | string;
   readonly env?: Readonly<Record<string, string>>;
@@ -63,6 +65,7 @@ export async function execute(plan: Plan, options: ExecOptions): Promise<ExecRes
   const runtime: Runtime = {
     fs,
     commands: options.commands,
+    replaced: options.replaced,
     loops: new LoopBudget(),
     waits: new WaitLedger(),
     now: options.now ?? Date.now,
