@@ -64,9 +64,11 @@ export async function commandTarget(
         (assignment.append ? (variables.get(assignment.name) ?? "") : "") + value,
       );
     }
-    // Read when it runs: a substitution in a redirection target comes after these.
+    // Bash opens `< file` in a child, whose status hides that of any substitution.
+    const inChild = planned.redirections.some(({ kind }) => kind === "read");
     return {
-      runner: () => finished(expansion.status.last ?? 0),
+      // Read when it runs: a substitution in an output target comes after the assignments.
+      runner: () => finished(inChild ? 0 : (expansion.status.last ?? 0)),
       env: undefined,
       release: () => {},
     };
