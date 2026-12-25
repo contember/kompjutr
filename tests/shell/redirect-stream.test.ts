@@ -225,4 +225,15 @@ describe("streamed shell redirects", () => {
     expect(await shell.run(`${name} hi > missing/x`)).toMatchObject({ exitCode: 1 });
     expect(started).toBe(false);
   });
+
+  // The clock of the parity helper stands still, so this one is not compared there.
+  it("does not make an existing target newer before the command", async () => {
+    let now = 0;
+    const fs = createFilesystem(new TestDatabase(), { now: () => now++ });
+    const bytes = new TextEncoder().encode("old\n");
+    fs.writeFiles(["/repo/log", "/repo/mark"].map((path) => ({ path, bytes })));
+    const shell = createShell({ fs, cwd: "/repo" });
+    await shell.run("find . -type f -newer mark -print -delete >> log");
+    expect(new TextDecoder().decode(fs.readFile("/repo/log"))).toBe("old\n");
+  });
 });

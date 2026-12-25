@@ -105,17 +105,15 @@ export function writeFileStream(
   const existing = existingFile(db, path);
 
   db.transactionSync(() => {
-    const rev = bumpRev(db);
     const inode = existing?.inode ?? allocateInodes(db, 1);
     if (existing === null) {
       db.run(
         `INSERT INTO fs_nodes
            (inode, type, mode, mtime, size, rev, nlink, link_target, content_id)
-         VALUES (?, 'file', ?, ?, 0, ?, 1, NULL, NULL)`,
+         VALUES (?, 'file', ?, ?, 0, 0, 1, NULL, NULL)`,
         inode,
         DEFAULT_FILE_MODE,
         mtime,
-        rev,
       );
       db.run(
         "INSERT INTO fs_paths (path, parent, inode) VALUES (?, ?, ?)",
@@ -161,6 +159,10 @@ export function writeFileStream(
       }
     }
 
+    // As with a POSIX write of no bytes: the file, its times and its revision stay.
+    if (append && existing !== null && offset === existing.size) return;
+
+    const rev = bumpRev(db);
     db.run(
       `UPDATE fs_nodes
           SET size = ?, mtime = ?, rev = ?, content_id = NULL
