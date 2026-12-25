@@ -142,8 +142,8 @@ substitution, field splitting, and pathname expansion.
   pattern that matches nothing as typed costs one lookup, and one page more when
   a link was the reason. Three patterns still differ from Bash and match nothing
   below a link, so that no command acts on names Bash would not give it: a `..`
-  is read as text (`ld/../*`), a trailing slash does not leave files out
-  (`ld/*/`), and a link that the pattern itself matches is not entered (`*/f`).
+  is read as text (`ld/../*`), a slash or `.` after a match does not leave files
+  out (`ld/*/`, `ld/*/.`), and a link that the pattern itself matches is not entered (`*/f`).
 - **Parameters.** The caller's env is a frozen snapshot of its own enumerable
   properties; the run layers shell variables over it and never mutates it.
   `$NAME`, `${NAME}`, `$?`, the positional parameters `$1`…`$9`, `${N}`,

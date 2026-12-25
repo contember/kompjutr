@@ -127,7 +127,9 @@ async function* globbed(walk: Walk, pattern: string): ByteStream {
   yield* evaluate(command.expression, rootCandidate, evaluation, rootVisit);
 
   const real = realPrefix(context, start);
-  const pageSize = Math.min(GLOB_PAGE, Math.max(1, (context.limitHint ?? 500) * 2));
+  // A reader's limit sizes the first page only: the pattern may let through many
+  // names that the expression then refuses.
+  let pageSize = Math.min(GLOB_PAGE, Math.max(1, (context.limitHint ?? 500) * 2));
   let after: string | undefined;
   for (;;) {
     const page = context.fs.globPage(
@@ -147,6 +149,7 @@ async function* globbed(walk: Walk, pattern: string): ByteStream {
     }
     if (page.next === null) return;
     after = page.next;
+    pageSize = GLOB_PAGE;
   }
 }
 

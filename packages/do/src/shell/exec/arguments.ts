@@ -202,9 +202,9 @@ function* expandGlob(pattern: string, fs: BoundedFs, cwd: string): Generator<str
     if (hasErrorCode(error, "ELOOP")) return;
     throw error;
   }
-  // A `..` is read as text, and a trailing slash does not leave files out. Neither may
-  // reach through a link, where a command would act on names Bash does not give it.
-  if (matched || /(?:^|\/)\.\.(?:\/|$)|\/$/.test(pattern)) return;
+  // A `..` is read as text, and a `.` or slash after a match does not leave files out.
+  // None may reach through a link, where a command would act on names Bash does not give it.
+  if (matched || /(?:^|\/)\.\.(?:\/|$)/.test(pattern) || /\/(?:\.?$|\.\/)/.test(rest)) return;
   const real = realDirectory(fs, root);
   if (real === null || real === root) return;
   for (const path of matchesBelow(real, join(escapeGlob(real), rest), fs)) {
