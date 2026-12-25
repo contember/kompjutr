@@ -375,7 +375,7 @@ describe("readFiles", () => {
       }
     });
 
-    for (const budget of [DEFAULT_READ_BUDGET, CHUNK_SIZE]) {
+    for (const budget of [CHUNK_SIZE * 8, DEFAULT_READ_BUDGET, CHUNK_SIZE]) {
       const { files } = readAll(fixture.db, paths, budget);
       expect(new Set(files.keys())).toEqual(new Set(paths));
       for (const [path, bytes] of Object.entries(linked)) {

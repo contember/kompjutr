@@ -11,10 +11,10 @@
 
 import { describe, expect, it } from "vitest";
 import { readBlob, type SqlDatabase } from "../../packages/do/src/db/db.js";
+import { createFilesystem } from "../../packages/do/src/fs/filesystem.js";
 import { comparePaths } from "../../packages/do/src/fs/path.js";
 import { CHUNK_SIZE, initializeFsSchema } from "../../packages/do/src/fs/schema.js";
 import { currentRev } from "../../packages/do/src/fs/store/meta.js";
-import { readFiles } from "../../packages/do/src/fs/store/read.js";
 import { realpath } from "../../packages/do/src/fs/store/resolve.js";
 import { writeFileStream } from "../../packages/do/src/fs/store/stream-write.js";
 import { makeDirectories, writeFiles } from "../../packages/do/src/fs/store/write.js";
@@ -570,18 +570,18 @@ describe("writeFiles — hard links to one file", () => {
   ])("keeps the last of two contents whole: %s", (_name, first, last) => {
     const db = setup();
     writeFiles(db, [{ path: "/a", bytes: encoder.encode("old") }]);
-    db.run(
-      "INSERT INTO fs_paths (path, parent, inode) SELECT '/b', '/', inode FROM fs_paths WHERE path = '/a'",
-    );
+    const fs = createFilesystem(db);
+    fs.makeDirectories(["/dir"]);
+    fs.link("/a", "/b");
+    fs.link("/a", "/dir/unnamed");
     writeFiles(db, [
       { path: "/b", bytes: last },
       { path: "/a", bytes: first },
       { path: "/c", bytes: first },
     ]);
-    const contents = readFiles(db, ["/a", "/b", "/c"]).files;
-    for (const [path, bytes] of Object.entries({ "/a": last, "/b": last, "/c": first })) {
-      expect(contents.get(path)).toEqual(bytes);
-    }
+    const contents = fs.readFiles(["/a", "/b", "/c", "/dir/unnamed"]).files;
+    for (const path of ["/a", "/b", "/dir/unnamed"]) expect(contents.get(path)).toEqual(last);
+    expect(contents.get("/c")).toEqual(first);
   });
 });
 

@@ -113,7 +113,7 @@ function readBatch(context: CommandContext, paths: readonly string[], guard: Sam
       deferOversized: true,
     });
   } catch (error) {
-    // A batch cannot hold an output that is being appended to.
+    // An output still being appended to can hold chunks its recorded size does not count yet.
     if (!guard.appends || !hasErrorCode(error, "EIO")) throw error;
     return null;
   }
