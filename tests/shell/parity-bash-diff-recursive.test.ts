@@ -239,9 +239,9 @@ describe("diff over directories: what the parity seed cannot express", () => {
     const run = await createShell({ fs, cwd: "/repo" }).run("diff -r l r");
     expect(run.stdout).toBe("diff -r l/changed r/changed\n1c1\n< 1\n---\n> 2\n");
     expect(run.exitCode).toBe(1);
-    // Two top-level stats, two listings per directory pair, one batched read
-    // for the changed pair: nothing per identical file.
-    expect(run.operations).toBe(2 + 2 * 5 + 1);
+    // The working directory, two top-level stats, two listings per directory pair, one
+    // batched read for the changed pair: nothing per identical file.
+    expect(run.operations).toBe(1 + 2 + 2 * 5 + 1);
     expect(run.operations).toBeLessThan(count / 10);
   });
 
@@ -253,7 +253,7 @@ describe("diff over directories: what the parity seed cannot express", () => {
     fs.link("/repo/l/b", "/repo/r/b");
     const run = await createShell({ fs, cwd: "/repo" }).run("diff -rs l r");
     expect(run.stdout).toBe("Files l/a and r/a are identical\nFiles l/b and r/b are identical\n");
-    expect(run.operations).toBe(2 + 2);
+    expect(run.operations).toBe(1 + 2 + 2);
   });
 
   it("decides differing sizes under -q without reading", async () => {
@@ -261,6 +261,6 @@ describe("diff over directories: what the parity seed cannot express", () => {
     write(fs, { "l/a": "1\n", "r/a": "22\n", "l/b": "1\n", "r/b": "333\n" });
     const run = await createShell({ fs, cwd: "/repo" }).run("diff -rq l r");
     expect(run.stdout).toBe("Files l/a and r/a differ\nFiles l/b and r/b differ\n");
-    expect(run.operations).toBe(2 + 2);
+    expect(run.operations).toBe(1 + 2 + 2);
   });
 });

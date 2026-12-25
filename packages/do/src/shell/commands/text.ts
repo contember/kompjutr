@@ -2,10 +2,17 @@
 
 import { normalize } from "../../fs/path.js";
 import { type ByteStream, concat, drainBounded, encode, lines } from "../exec/bytes.js";
-import { type Command, type CommandResult, fail, result } from "../exec/context.js";
+import {
+  type Command,
+  type CommandContext,
+  type CommandResult,
+  fail,
+  result,
+} from "../exec/context.js";
 import { strerror } from "../exec/errno.js";
-import { resolve } from "../exec/execute.js";
+import { resolve, WorkingDirectory } from "../exec/files/directory.js";
 import { isFilesystemError } from "../exec/redirections.js";
+import { whyNoDirectory } from "./files/operands.js";
 import { count, parseFlags } from "./flags.js";
 import { isKnown } from "./lookup/known.js";
 import { command, type } from "./lookup/type.js";
@@ -67,14 +74,36 @@ export const cd: Command = (context) => {
   const target = back ? context.oldpwd : operand;
   if (target === undefined) return fail(context, "OLDPWD not set");
 
-  const path = normalize(resolve(context.cwd, target));
-  const stat = context.fs.statTarget(path);
-  if (stat === null) return fail(context, `${target}: No such file or directory`);
-  if (stat.type !== "dir") return fail(context, `${target}: Not a directory`);
+  // As in Bash, `cd ..` goes up in `$PWD`, not from the directory a link led to.
+  const typed = target.startsWith("/") ? target : `${context.cwd}/${target}`;
+  let logical = normalize(typed);
+  let found = leavesDirectories(context, typed) ? context.fs.directory(logical) : null;
+  if (found === null) {
+    // `$PWD` may lead elsewhere by now, or nowhere; the directory itself still counts.
+    const path = resolve(context, target);
+    found = context.fs.directory(path);
+    if (found === null) {
+      // A process may stay in a directory that was removed.
+      if (/^\.(?:\/+\.)*\/*$/.test(target)) return result(nothing());
+      return fail(context, `${target}: ${whyNoDirectory(context, target)}`);
+    }
+    logical = found.path;
+  }
 
-  context.chdir(path);
-  return result(back ? one(encode(`${path}\n`)) : nothing());
+  context.chdir(WorkingDirectory.at(logical, found, context.fs));
+  return result(back ? one(encode(`${logical}\n`)) : nothing());
 };
+
+/** Whether every `..` of a path is behind a directory. Bash reads the path as text only then. */
+function leavesDirectories(context: CommandContext, path: string): boolean {
+  const { fs, directory } = context;
+  for (const step of path.matchAll(/\/\.\.(?=\/|$)/g)) {
+    const before = normalize(path.slice(0, step.index));
+    if (before === "/" || before === directory.path(fs)) continue;
+    if (fs.directory(before) === null) return false;
+  }
+  return true;
+}
 
 export const yes: Command = () => result(nothing(), 0);
 export const no: Command = () => result(nothing(), 1);
@@ -134,13 +163,13 @@ export const uniq: Command = (context) => {
   };
 
   if (input !== undefined && input !== "-") {
-    const path = resolve(context.cwd, input);
+    const path = resolve(context, input);
     if (context.fs.statTarget(path) === null) {
       return fail(context, `Could not open ${input}: No such file or directory`);
     }
     // uutils truncates OUTPUT before reading INPUT, so naming one file twice
     // empties it; that loss is refused rather than reproduced.
-    if (output !== "-" && resolve(context.cwd, output) === path) {
+    if (output !== "-" && resolve(context, output) === path) {
       return fail(context, `OUTPUT '${output}' is the INPUT; refusing to empty it`);
     }
   }
@@ -192,7 +221,7 @@ async function publishTo(
 ): Promise<CommandResult> {
   const held = await drainBounded(stream, context.fs.retained, "uniq output");
   try {
-    context.fs.writeFileStream(resolve(context.cwd, output), [held.bytes]);
+    context.fs.writeFileStream(resolve(context, output), [held.bytes]);
     return result(nothing());
   } catch (error) {
     if (!isFilesystemError(error)) throw error;
@@ -213,7 +242,7 @@ function sourceFor(
         if (context.stdin !== null) yield* context.stdin;
         continue;
       }
-      const path = resolve(context.cwd, operand);
+      const path = resolve(context, operand);
       const stat = context.fs.statTarget(path);
       if (stat === null) {
         context.warn(`${operand}: No such file or directory`);

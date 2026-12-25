@@ -115,6 +115,28 @@ describe("Filesystem.copyFiles", () => {
     expect(fs.stat("/a")).toMatchObject({ ino: inode, mode: 0o100600, nlink: 2 });
   });
 
+  it("leaves a link in the way of a copy in place to the caller", () => {
+    const { fs } = open();
+    fs.writeFiles([
+      { path: "/new", bytes: ENCODER.encode("new") },
+      { path: "/kept", bytes: ENCODER.encode("kept") },
+      { path: "/link", target: "kept" },
+    ]);
+    const entries = [
+      { source: "/new", destination: "/first" },
+      { source: "/new", destination: "/link" },
+    ];
+    expect(() => fs.copyFiles(entries, { inPlace: true })).toThrow(
+      expect.objectContaining({ code: "ELOOP", path: "/link" }),
+    );
+    expect(fs.exists("/first")).toBe(false);
+    expect(DECODER.decode(fs.readFile("/kept"))).toBe("kept");
+
+    fs.copyFiles(entries);
+    expect(fs.stat("/link")?.type).toBe("file");
+    expect(DECODER.decode(fs.readFile("/kept"))).toBe("kept");
+  });
+
   it.each([1, 1_000])("copies in place as if one by one, with a budget of %i", (budget) => {
     const { fs } = open();
     const copy = (...entries: ReadonlyArray<readonly [string, string]>): void => {

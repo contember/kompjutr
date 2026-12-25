@@ -14,7 +14,7 @@
 // numbers only with `-n`. There is no terminal here.
 
 import { type Command, fail } from "../../exec/context.js";
-import { resolve } from "../../exec/execute.js";
+import { here, resolve } from "../../exec/files/directory.js";
 import { compileIncludeGlob, GlobError } from "../../exec/glob.js";
 import { count, parseFlags, UsageError } from "../flags.js";
 import {
@@ -326,8 +326,8 @@ export const rg: Command = (context) => {
     // rg with no path searches the working directory, recursively.
     const roots =
       operands.length === 0
-        ? [{ path: context.cwd, operand: "" }]
-        : operands.map((operand) => ({ path: resolve(context.cwd, operand), operand }));
+        ? [{ path: here(context), operand: "" }]
+        : operands.map((operand) => ({ path: resolve(context, operand), operand }));
 
     const outcome = search(context.fs, {
       ...shared,

@@ -7,7 +7,7 @@
 import { type ByteStream, isAsyncByteStream } from "../exec/bytes.js";
 import type { Command } from "../exec/context.js";
 import { strerror } from "../exec/errno.js";
-import { resolve } from "../exec/execute.js";
+import { resolveOutput } from "../exec/files/directory.js";
 import { isFilesystemError } from "../exec/redirections.js";
 import { parseFlags } from "./flags.js";
 
@@ -21,7 +21,7 @@ export const tee: Command = (context) => {
   let status = 0;
   const write = (operand: string, chunks: readonly Uint8Array[], appending: boolean): boolean => {
     try {
-      context.fs.writeFileStream(resolve(context.cwd, operand), chunks, { append: appending });
+      context.fs.writeFileStream(resolveOutput(context, operand), chunks, { append: appending });
       return true;
     } catch (error) {
       if (!isFilesystemError(error)) throw error;

@@ -8,18 +8,25 @@ import { close } from "./shell/exec/bytes.js";
 import { type Command, ShellLimitError } from "./shell/exec/context.js";
 
 const ENCODER = new TextEncoder();
+const NO_WORKING_DIRECTORY =
+  "fatal: Unable to read current working directory: No such file or directory\n";
 
 /** Adapt the Git argv runner to one injected shell command. */
 export function createGitCommand(runner: GitCliRunner): Command {
   return async (context) => {
     await close(context.stdin);
+    const cwd = context.directory.path(context.fs);
+    if (cwd === null) {
+      context.diagnostic(ENCODER.encode(NO_WORKING_DIRECTORY));
+      return { stdout: (function* () {})(), status: () => 128 };
+    }
     const options = runOptions(context);
     let cliResult: GitCliResult;
     try {
       const input =
         context.env === undefined
-          ? { argv: context.argv, cwd: context.cwd }
-          : { argv: context.argv, cwd: context.cwd, env: context.env };
+          ? { argv: context.argv, cwd }
+          : { argv: context.argv, cwd, env: context.env };
       cliResult = await runner.runCli(input, options);
     } catch (error) {
       const mapped = shellLimit(error);

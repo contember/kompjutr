@@ -4,7 +4,7 @@
 // pathname expansion.
 
 import { hasErrorCode } from "../../fs/errors.js";
-import { join, normalize } from "../../fs/path.js";
+import { basename, dirname, join } from "../../fs/path.js";
 import { expandTildes } from "../plan/tilde.js";
 import type { Argument, FlatPart } from "../plan/types.js";
 import { flatParts, generateWords, hasBraces } from "./braces.js";
@@ -19,7 +19,14 @@ import {
   resolveParts,
   type Segment,
 } from "./expansion/segments.js";
-import { compileGlob, escapeGlob, splitLiteralDirectory, sqlGlobFor } from "./glob.js";
+import { here, type Place, resolve } from "./files/directory.js";
+import {
+  compileGlob,
+  escapeGlob,
+  hasGlobMetacharacter,
+  splitLiteralDirectory,
+  sqlGlobFor,
+} from "./glob.js";
 import { utf8Bytes } from "./utf8.js";
 
 export const ARGUMENT_COUNT_MAX = 10_000;
@@ -60,7 +67,7 @@ export async function expandArguments(
   args: readonly Argument[],
   expansion: Expansion,
 ): Promise<ExpandedArguments> {
-  const { fs, cwd } = expansion;
+  const { fs } = expansion;
   const out: string[] = [];
   const releases: Array<() => void> = [];
   const push = (value: string): void => {
@@ -86,7 +93,7 @@ export async function expandArguments(
             continue;
           }
           let matched = false;
-          for (const match of expandGlob(fieldPattern(field), fs, cwd)) {
+          for (const match of expandGlob(fieldPattern(field), expansion)) {
             push(match);
             matched = true;
           }
@@ -180,36 +187,94 @@ function* words(
 }
 
 /**
- * The names `pattern` matches, below the directory as typed.
+ * The names `pattern` matches, spelled as Bash spells them.
  *
- * The store names entries by their real path, so below a linked directory nothing
- * matches the path as typed. Only a pattern without a match pays for finding that out.
+ * A component `.`, `..` or an empty one behind a metacharacter is not matched but
+ * walked: it keeps only the directories before it, and `..` leaves the directory a link
+ * leads to. Read as text, `d?/../f` would hand a command files Bash does not.
  */
-function* expandGlob(pattern: string, fs: BoundedFs, cwd: string): Generator<string> {
-  const isAbsolute = pattern.startsWith("/");
-  // The working directory is a literal; only the pattern may hold metacharacters.
-  const absolute = isAbsolute ? normalize(pattern) : join(escapeGlob(cwd), pattern);
+function* expandGlob(pattern: string, place: Place): Generator<string> {
   const { typed, rest } = splitLiteralDirectory(pattern);
-  const root = isAbsolute ? normalize(typed) : join(cwd, typed);
+  const root = typed === "" ? here(place) : resolve(place, typed);
+  const parts = rest.split("/");
+  const cut = parts.findIndex((part) => part === "" || part === "." || part === "..");
+  if (cut < 0) {
+    for (const name of namesBelow(root, typed, rest, place.fs)) yield `${typed}${name}`;
+    return;
+  }
+  const isDirectory = directoryTest(place.fs);
+  const tail = parts.slice(cut).join("/");
+  const literal = splitLiteralDirectory(`${tail}/*`).typed.slice(0, -1);
+  const isWalk = parts.slice(cut).every((part) => part === "" || part === "." || part === "..");
+  for (const name of namesBelow(root, typed, parts.slice(0, cut).join("/"), place.fs)) {
+    if (!isDirectory(join(root, name))) continue;
+    const found = `${typed}${name}`;
+    if (hasGlobMetacharacter(tail)) yield* expandGlob(`${escapeGlob(found)}/${tail}`, place);
+    else if (isWalk || isThere(place, `${found}/${literal}`)) yield `${found}/${literal}`;
+  }
+}
+
+function isThere(place: Place, name: string): boolean {
+  const path = resolve(place, name);
+  if (!/\/\.?$/.test(name)) return place.fs.stat(path) !== null;
+  try {
+    return place.fs.statTarget(path)?.type === "dir";
+  } catch (error) {
+    if (hasErrorCode(error, "ELOOP")) return false;
+    throw error;
+  }
+}
+
+/**
+ * Names under `root`, spelled from it. The store names entries by their real path, so
+ * below a linked directory nothing matches the path as typed. Only a pattern without a
+ * match pays for finding that out.
+ */
+function* namesBelow(
+  root: string,
+  typed: string,
+  pattern: string,
+  fs: BoundedFs,
+): Generator<string> {
   let matched = false;
   try {
-    for (const path of matchesBelow(root, absolute, fs)) {
+    for (const path of matchesBelow(root, join(escapeGlob(root), pattern), fs)) {
       matched = true;
-      yield isAbsolute ? path : `${typed}${below(root, path)}`;
+      yield below(root, path);
     }
   } catch (error) {
     // Below a loop of links there is nothing to match.
     if (hasErrorCode(error, "ELOOP")) return;
     throw error;
   }
-  // A `..` is read as text, and a `.` or slash after a match does not leave files out.
-  // None may reach through a link, where a command would act on names Bash does not give it.
-  if (matched || /(?:^|\/)\.\.(?:\/|$)/.test(pattern) || /\/(?:\.?$|\.\/)/.test(rest)) return;
+  // The working directory is a real path already.
+  if (matched || typed === "") return;
   const real = realDirectory(fs, root);
   if (real === null || real === root) return;
-  for (const path of matchesBelow(real, join(escapeGlob(real), rest), fs)) {
-    yield `${typed}${below(real, path)}`;
+  for (const path of matchesBelow(real, join(escapeGlob(real), pattern), fs)) {
+    yield below(real, path);
   }
+}
+
+/** Whether a path is a directory, or a link to one: one listing per parent, one lookup per link. */
+function directoryTest(fs: BoundedFs): (path: string) => boolean {
+  const listings = new Map<string, ReadonlyMap<string, string>>();
+  return (path) => {
+    const parent = dirname(path);
+    let types = listings.get(parent);
+    if (types === undefined) {
+      types = new Map(fs.readdir(parent).map((entry) => [entry.name, entry.type]));
+      listings.set(parent, types);
+    }
+    const type = types.get(basename(path));
+    if (type !== "symlink") return type === "dir";
+    try {
+      return fs.statTarget(path)?.type === "dir";
+    } catch (error) {
+      if (hasErrorCode(error, "ELOOP")) return false;
+      throw error;
+    }
+  };
 }
 
 function below(root: string, path: string): string {
@@ -265,8 +330,4 @@ function* matchesBelow(root: string, absolute: string, fs: BoundedFs): Generator
     after = page[page.length - 1]?.path;
     if (after === undefined) return;
   }
-}
-
-export function resolve(cwd: string, path: string): string {
-  return path.startsWith("/") ? normalize(path) : join(cwd, path);
 }

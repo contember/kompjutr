@@ -86,7 +86,7 @@ describe("listing", () => {
     const run = await shell.run("ls -l src");
     expect(run.stdout).toContain("alpha.ts");
     expect(run.stdout).toContain("nested");
-    expect(run.operations).toBeLessThanOrEqual(2);
+    expect(run.operations).toBeLessThanOrEqual(3);
   });
   it("renders recursive groups including an empty directory", async () => {
     fs.mkdir("/repo/src/empty");

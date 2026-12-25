@@ -78,11 +78,8 @@ describe.skipIf(!REAL_BASH)("a glob below a linked directory", () => {
     await agrees("ln -s two one; ln -s one two; echo one/* one/x/*; echo $?");
   });
 
-  it("matches nothing where Bash would be given different names", async () => {
-    // Read as text, `..` leads beside the link; `*/` and `*/.` would let files through.
-    const patterns = "ld/s/../* ld/*/ ld/*/. ld/*/./deep";
-    const { ours } = await compareWithBash(`${LINKS}\necho ${patterns}`, { tree: TREE });
-    expect(new TextDecoder().decode(ours.stdout)).toBe(`${patterns}\n`);
+  it("is given what Bash is given behind a `..`, a `.` or a slash", async () => {
+    await agrees("echo ld/s/../* ld/*/ ld/*/. ld/*/./deep");
   });
 });
 
@@ -126,10 +123,11 @@ describe("the cost of a glob and a find", () => {
   };
 
   it("grows only where nothing matches as typed", async () => {
-    expect(await operations("echo d/* /repo/d/* *")).toBe(3);
+    // One of them is for the working directory.
+    expect(await operations("echo d/* /repo/d/* *")).toBe(4);
     // Whether a link is the reason costs one lookup, and reading behind it one page.
-    expect(await operations("echo d/nope*")).toBe(2);
-    expect(await operations("echo ld/*")).toBe(3);
+    expect(await operations("echo d/nope*")).toBe(3);
+    expect(await operations("echo ld/*")).toBe(4);
   });
 
   it("does not grow when a reader wants one name of many", async () => {
@@ -143,7 +141,7 @@ describe("the cost of a glob and a find", () => {
   });
 
   it("is one lookup for the names of what find met through a link", async () => {
-    expect(await operations("find d/ -name c")).toBe(2);
-    expect(await operations("find ld/ -name c")).toBe(3);
+    expect(await operations("find d/ -name c")).toBe(3);
+    expect(await operations("find ld/ -name c")).toBe(4);
   });
 });

@@ -75,7 +75,7 @@ function run(context: CommandContext): CommandResult {
 
   const output = new HeldOutput(context);
   for (const operand of operands) {
-    const path = unresolved(context.cwd, operand);
+    const path = unresolved(context, operand);
     try {
       const shown =
         mode === null

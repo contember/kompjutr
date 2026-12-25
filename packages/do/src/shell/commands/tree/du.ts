@@ -73,7 +73,7 @@ export const du: Command = (context) => {
     let total = 0;
     const roots = new Set<number>();
     for (const operand of operands) {
-      const path = resolve(context.cwd, operand);
+      const path = resolve(context, operand);
       // A trailing slash asks for the directory a symlink names, as in POSIX path resolution.
       const stat = operand.endsWith("/") ? context.fs.statTarget(path) : context.fs.stat(path);
       if (stat === null) {

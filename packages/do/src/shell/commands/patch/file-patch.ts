@@ -7,6 +7,7 @@
 // patch is queued in the workspace.
 
 import type { BoundedFs } from "../../exec/context.js";
+import type { Place } from "../../exec/files/directory.js";
 import { applyHunks } from "./apply.js";
 import { FileLines } from "./file-lines.js";
 import { type Hunk, HunkStore, isHunkStart, readHunk } from "./hunk.js";
@@ -21,6 +22,8 @@ import type { Workspace } from "./workspace.js";
 
 export interface Session {
   readonly fs: BoundedFs;
+  /** Where a file operand and `-r FILE` start. */
+  readonly from: Place;
   readonly options: PatchOptions;
   readonly workspace: Workspace;
   readonly report: Report;

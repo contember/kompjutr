@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { createFilesystem } from "../../packages/do/src/fs/filesystem.js";
 import type { Filesystem } from "../../packages/do/src/fs/types.js";
-import { createShell } from "../../packages/do/src/shell/index.js";
+import { createShell, type Shell } from "../../packages/do/src/shell/index.js";
 import { TestDatabase } from "../helpers/db.js";
 
 const ENCODER = new TextEncoder();
@@ -82,5 +82,72 @@ describe("cwd persists", () => {
     const shell = createShell({ fs: workspace(), cwd: "/" });
     expect((await shell.run("cd /repo/src && ls")).stdout).toBe("alpha.ts\n");
     expect(shell.cwd()).toBe("/repo/src");
+  });
+});
+
+// Between two runs only the row and the tables of the filesystem are left.
+describe("the directory itself persists, not its name", () => {
+  async function entered(way = "/repo/src"): Promise<{ fs: Filesystem; revive: () => Shell }> {
+    const fs = workspace();
+    fs.writeFiles([{ path: "/repo/link", target: "src" }]);
+    const revive = (): Shell => createShell({ fs, sessionId: "agent-1", cwd: "/repo" });
+    expect((await revive().run(`cd ${way}`)).exitCode).toBe(0);
+    return { fs, revive };
+  }
+
+  it("follows it when it is moved, or a directory above it", async () => {
+    const { fs, revive } = await entered();
+    fs.rename("/repo/src", "/repo/moved");
+    expect((await revive().run("cat alpha.ts; cat ../README.md")).stdout).toBe("alpha\nreadme\n");
+    fs.rename("/repo", "/top");
+    expect((await revive().run("cat alpha.ts ../README.md; pwd")).stdout).toBe(
+      "alpha\nreadme\n/repo/src\n",
+    );
+  });
+
+  it("stays in it when the link it was entered through leads elsewhere", async () => {
+    const { fs, revive } = await entered("/repo/link");
+    fs.writeFiles([{ path: "/repo/other/alpha.ts", bytes: ENCODER.encode("other\n") }]);
+    fs.removeFiles(["/repo/link"]);
+    fs.symlink("other", "/repo/link");
+    const shell = revive();
+    expect((await shell.run("cat alpha.ts; pwd")).stdout).toBe("alpha\n/repo/link\n");
+    expect((await shell.run("cd . && cat alpha.ts")).stdout).toBe("other\n");
+  });
+
+  it("is nowhere once it was removed, even if a new one gets its name", async () => {
+    const { fs, revive } = await entered();
+    fs.removeFiles(["/repo/src"], { recursive: true });
+    fs.writeFiles([{ path: "/repo/src/alpha.ts", bytes: ENCODER.encode("new\n") }]);
+    const shell = revive();
+    expect(await shell.run("cat alpha.ts")).toMatchObject({ exitCode: 1, stdout: "" });
+    expect((await shell.run("rm -rf alpha.ts *; echo x > made")).exitCode).toBe(1);
+    expect(fs.readdir("/repo/src").map((entry) => entry.name)).toEqual(["alpha.ts"]);
+    // It still knows the one above, and the way back in is a `cd` away.
+    expect((await shell.run("cat ../README.md; cd /repo/src && cat alpha.ts")).stdout).toBe(
+      "readme\nnew\n",
+    );
+  });
+
+  it("does not leave a removed directory for one above that is gone too", async () => {
+    const { fs, revive } = await entered();
+    fs.removeFiles(["/repo"], { recursive: true });
+    fs.writeFiles([{ path: "/repo/README.md", bytes: ENCODER.encode("new\n") }]);
+    expect(await revive().run("cat ../README.md; rm ../README.md")).toMatchObject({ exitCode: 1 });
+    expect(fs.exists("/repo/README.md")).toBe(true);
+  });
+
+  it("knows the directory it was moved into by a run that names it only absolutely", async () => {
+    const { fs, revive } = await entered();
+    fs.writeFiles([{ path: "/repo/sub/README.md", bytes: ENCODER.encode("sub\n") }]);
+    await revive().run("mv /repo/src /repo/sub/src");
+    await revive().run("rm -r /repo/sub/src");
+    expect((await revive().run("cat ../README.md")).stdout).toBe("sub\n");
+  });
+
+  it("costs a session nothing before its first `cd`", async () => {
+    const fs = workspace();
+    await createShell({ fs, sessionId: "agent-1", cwd: "/repo/src" }).run("cat alpha.ts");
+    expect(fs.db.one("SELECT count(*) AS n FROM shell_directories")).toEqual({ n: 0 });
   });
 });

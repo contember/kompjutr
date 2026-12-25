@@ -9,6 +9,7 @@
 import { filesystemError } from "../../../fs/errors.js";
 import { dirname, normalize } from "../../../fs/path.js";
 import type { BoundedFs } from "../../exec/context.js";
+import { type Place, resolve } from "../../exec/files/directory.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 
 /** uutils' MissingHandling: which components must exist. */
@@ -22,10 +23,11 @@ const MAX_FOLLOWS = 40;
  * resolve the link first, and a trailing slash demands a directory. An empty
  * operand names cwd, as uutils' canonicalisation treats it.
  */
-export function unresolved(cwd: string, operand: string): string {
+export function unresolved({ fs, directory }: Place, operand: string): string {
   if (operand.startsWith("/")) return operand;
-  if (operand === "") return cwd;
-  return `${cwd}/${operand}`;
+  const cwd = directory.path(fs);
+  if (cwd === null) return resolve({ fs, directory }, operand);
+  return operand === "" ? cwd : `${cwd}/${operand}`;
 }
 
 /** Resolve every symlink; throws a filesystem error carrying the uutils-visible code. */

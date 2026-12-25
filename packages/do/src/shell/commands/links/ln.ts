@@ -131,7 +131,7 @@ function linkInto(
     let destination: string;
     if (settings.noDereference && settings.force) {
       // uutils replaces a symlinked target directory itself rather than linking inside it.
-      const path = resolve(context.cwd, directory);
+      const path = resolve(context, directory);
       if (context.fs.stat(path)?.type === "symlink") context.fs.removeFiles([path]);
       destination = directory;
     } else {
@@ -163,26 +163,33 @@ function linkOne(
     return report("No such file or directory");
   }
 
-  const path = resolve(context.cwd, destination);
+  const path = resolve(context, destination);
   try {
+    const linked = settings.symbolic ? null : context.fs.stat(resolve(context, source));
+    if (linked?.type === "symlink") {
+      throw new UsageError("hard links to symbolic links are not supported");
+    }
     const existing = context.fs.stat(path);
+    if (/\/\.?$/.test(destination)) {
+      // Only a directory can be spelled so: there is nothing to replace, and no name to give.
+      return report(existing === null ? "No such file or directory" : "Already exists");
+    }
     if (existing !== null && settings.force) {
       if (existing.type !== "symlink" && sameFile(context, source, path)) {
         context.warn(`${quote(source)} and ${quote(destination)} are the same file`);
         return false;
       }
-      // A directory survives, as remove_file(2) leaves it, and creation then fails.
-      if (existing.type !== "dir") context.fs.removeFiles([path]);
+      // A directory survives, as remove_file(2) leaves it, and creation then fails. So does
+      // a file nothing can be linked over: GNU ln keeps it, uutils loses it.
+      if (existing.type !== "dir" && (settings.symbolic || linked?.type === "file")) {
+        context.fs.removeFiles([path]);
+      }
     }
 
     if (settings.symbolic) {
       context.fs.symlink(target, path);
     } else {
-      const sourcePath = resolve(context.cwd, source);
-      if (context.fs.stat(sourcePath)?.type === "symlink") {
-        throw new UsageError("hard links to symbolic links are not supported");
-      }
-      context.fs.link(sourcePath, path);
+      context.fs.link(resolve(context, source), path);
     }
   } catch (error) {
     if (!isFilesystemError(error)) throw error;
@@ -195,12 +202,8 @@ function linkOne(
 
 /** `-r`: the target spelled from the link's directory, both sides fully resolved. */
 function relativeTarget(context: CommandContext, source: string, destination: string): string {
-  const from = canonicalize(
-    context.fs,
-    dirname(unresolved(context.cwd, destination.replace(/\/+$/, ""))),
-    "missing",
-  );
-  const to = canonicalize(context.fs, unresolved(context.cwd, source), "missing");
+  const from = canonicalize(context.fs, dirname(resolve(context, destination)), "missing");
+  const to = canonicalize(context.fs, unresolved(context, source), "missing");
   return relativeTo(from, to);
 }
 
@@ -215,11 +218,11 @@ function joinName(directory: string, source: string): string {
 
 function isDirectory(context: CommandContext, operand: string): boolean {
   if (operand === "") return false;
-  return targetOf(context, resolve(context.cwd, operand))?.type === "dir";
+  return targetOf(context, resolve(context, operand))?.type === "dir";
 }
 
 function sameFile(context: CommandContext, source: string, destination: string): boolean {
-  const left = targetOf(context, resolve(context.cwd, source));
+  const left = targetOf(context, resolve(context, source));
   const right = targetOf(context, destination);
   return left !== null && right !== null && left.ino === right.ino;
 }

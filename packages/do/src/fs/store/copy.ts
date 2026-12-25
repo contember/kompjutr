@@ -396,6 +396,9 @@ function planEntries(
     if (found !== undefined && entry.source.type === "dir") {
       throw fsError("EEXIST", "cannot replace a file with a directory", entry.destination);
     }
+    if (overwrite && found?.type === "symlink" && entry.source.type === "file") {
+      throw fsError("ELOOP", "the destination is a symbolic link", entry.destination);
+    }
     const inPlace = overwrite && found?.type === "file" && entry.source.type === "file";
     if (inPlace) written.add(found.inode);
     read.add(entry.source.inode);

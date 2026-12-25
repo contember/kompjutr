@@ -2,7 +2,7 @@
 // patch that creates an existing file, or deletes a missing one, goes ahead;
 // and where its rejects are written.
 
-import { resolve } from "../../exec/arguments.js";
+import { resolve } from "../../exec/files/directory.js";
 import type { Session } from "./file-patch.js";
 import { namesAbsentFile } from "./names.js";
 import { chunked, type Rejects, rejectSection } from "./output.js";
@@ -80,7 +80,7 @@ export function writeRejects(
   let shown: string;
   let append = false;
   if (options.rejectFile !== null) {
-    path = resolve(workspace.root, options.rejectFile);
+    path = resolve(session.from, options.rejectFile);
     shown = options.rejectFile;
     append = session.rejectFileStarted;
     if (!append && workspace.isLink(path)) {

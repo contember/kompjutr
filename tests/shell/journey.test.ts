@@ -64,7 +64,8 @@ it("composes the complete bounded shell contract", async () => {
     cwd: "/repo",
     truncated: false,
   });
-  expect(run.operations).toBeLessThanOrEqual(17);
+  // Two of them find the working directory: at the start, and after the consumer's command.
+  expect(run.operations).toBeLessThanOrEqual(19);
   expect(run.peakRetainedBytes).toBeGreaterThan(0);
   expect(run.peakRetainedBytes).toBeLessThanOrEqual(256);
   expect(DECODER.decode(fs.readFile("/repo/found"))).toBe("src/a.txt\nsrc/b.txt\n");

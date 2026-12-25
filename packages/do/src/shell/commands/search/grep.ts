@@ -4,7 +4,7 @@
 
 import { decode, drainBounded, empty } from "../../exec/bytes.js";
 import { type Command, type CommandContext, type CommandResult, fail } from "../../exec/context.js";
-import { resolve } from "../../exec/execute.js";
+import { here, resolve } from "../../exec/files/directory.js";
 import { count, parseFlags, UsageError } from "../flags.js";
 import { compilePatternSet, type Dialect, literalNeedle, PatternError } from "./regex.js";
 import { type SearchRequest, type SearchRoot, search } from "./search.js";
@@ -208,7 +208,7 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
     patterns.splice(0, patterns.length, ...patterns.flatMap((pattern) => pattern.split("\n")));
 
     const roots: SearchRoot[] = operands.map((operand) => ({
-      path: resolve(context.cwd, operand),
+      path: resolve(context, operand),
       operand,
     }));
     // GNU grep with no pattern at all (an empty `-f` file) selects nothing
@@ -246,7 +246,7 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
     // when stdin is a pipe. Otherwise a pipe stage searches its input, not the
     // filesystem — R3. No path is resolved and no query is issued.
     if (operands.length === 0 && recursive) {
-      roots.push({ path: context.cwd, operand: "" });
+      roots.push({ path: here(context), operand: "" });
     } else if (operands.length === 0) {
       if (context.stdin === null) {
         return fail(context, "no input; give a file or pipe something in", 2);
@@ -340,7 +340,7 @@ async function patternFile(
       held.release();
     }
   } else {
-    const path = resolve(context.cwd, name);
+    const path = resolve(context, name);
     const stat = context.fs.statTarget(path);
     if (stat === null) return { kind: "error", message: `${name}: No such file or directory` };
     if (stat.type !== "file") return { kind: "error", message: `${name}: Is a directory` };

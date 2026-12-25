@@ -7,6 +7,7 @@ import { ShellSyntaxError } from "../../parse/ast.js";
 import { expandTildes } from "../../plan/tilde.js";
 import type { FlatPart, Plan } from "../../plan/types.js";
 import type { BoundedFs } from "../context.js";
+import type { WorkingDirectory } from "../files/directory.js";
 import { escapeGlob } from "../glob.js";
 import { utf8Bytes } from "../utf8.js";
 import { ArithmeticError, ArithmeticRefusal, evaluateArithmetic } from "./arithmetic.js";
@@ -55,7 +56,7 @@ export interface Captured {
 /** What word expansion reads and runs. */
 export interface Expansion {
   readonly fs: BoundedFs;
-  readonly cwd: string;
+  readonly directory: WorkingDirectory;
   readonly parameters: Parameters;
   /** Runs the list in a subshell and captures its stdout; updates `$?`. */
   substitute(body: Plan): Promise<Captured>;

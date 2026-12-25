@@ -66,7 +66,7 @@ export type Opened =
 /** A file operand, or stdin for `-` when the tool reads it that way. */
 export function open(context: CommandContext, operand: string, dashIsStdin: boolean): Opened {
   if (dashIsStdin && operand === "-") return { kind: "stream", stream: context.stdin ?? empty() };
-  const path = resolve(context.cwd, operand);
+  const path = resolve(context, operand);
   const stat = context.fs.statTarget(path);
   if (stat === null) return { kind: "missing" };
   if (stat.type === "dir") return { kind: "directory" };

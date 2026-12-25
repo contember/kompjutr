@@ -2,12 +2,13 @@ import { filesystemError } from "../../fs/errors.js";
 import { dirname } from "../../fs/path.js";
 import type { Stat } from "../../fs/types.js";
 import type { PlannedRedirection } from "../plan/types.js";
-import { ExpansionFailure, expandTarget, expandText, resolve } from "./arguments.js";
+import { ExpansionFailure, expandTarget, expandText } from "./arguments.js";
 import { type ByteStream, close, isAsyncByteStream, unlessEmpty } from "./bytes.js";
 import type { DiagnosticPort } from "./compound/frame.js";
 import type { BoundedFs } from "./context.js";
 import { strerror } from "./errno.js";
 import { DROPPED, type ShellExpansion } from "./expansion/shell-expansion.js";
+import { resolve } from "./files/directory.js";
 import type {
   FileDestination,
   HeldChunk,
@@ -112,7 +113,6 @@ export async function resolveRedirections(
   let stdout: OutputDestination = output;
   let stderr: OutputDestination = diagnostic;
   const files: (FileDestination | InputFile)[] = [];
-  const cwd = expansion.cwd;
 
   for (const redirection of planned.redirections) {
     if (redirection.kind === "duplicate") {
@@ -139,7 +139,7 @@ export async function resolveRedirections(
         stderr,
       );
     }
-    const path = resolve(cwd, operand);
+    const path = resolve(expansion, operand);
     if (redirection.kind === "read") {
       // `/dev/stdin` is the input already bound: nothing to rebind.
       if (path === "/dev/stdin") continue;

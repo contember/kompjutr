@@ -21,6 +21,16 @@ const META_TABLE = `CREATE TABLE shell_meta (
      v INTEGER NOT NULL
    ) WITHOUT ROWID`;
 
+// The directory a session's `cwd` led to at that `rev`. No version of its own: a release
+// that does not know the table leaves it alone, and its `cd` raises `rev`, which makes the
+// row void instead of wrong.
+const DIRECTORIES_TABLE = `CREATE TABLE IF NOT EXISTS shell_directories (
+     session_id TEXT NOT NULL PRIMARY KEY,
+     rev INTEGER NOT NULL,
+     inode INTEGER NOT NULL,
+     parent INTEGER NOT NULL
+   ) WITHOUT ROWID`;
+
 const EXPECTED_SCHEMA_OBJECTS = new Map([
   ["shell_sessions", SESSIONS_TABLE],
   ["shell_meta", META_TABLE],
@@ -76,25 +86,30 @@ function recordVersion(db: SqlDatabase): void {
  */
 export function initializeShellSchema(db: SqlDatabase): void {
   db.transactionSync(() => {
-    const objects = readSchemaObjects(db);
-    if (objects.size === 0) {
-      db.run(SESSIONS_TABLE);
-      recordVersion(db);
-      return;
-    }
-    if (!objects.has("shell_meta")) {
-      requireCurrentTable(objects, "shell_sessions");
-      recordVersion(db);
-      return;
-    }
-    // The version first, so a newer schema is refused as a version.
-    requireCurrentTable(objects, "shell_meta");
-    const version = readVersion(db);
-    if (version !== SHELL_SCHEMA_VERSION) {
-      throw schemaError(
-        `shell schema version ${version} is unsupported; expected ${SHELL_SCHEMA_VERSION}`,
-      );
-    }
-    requireCurrentTable(objects, "shell_sessions");
+    verifyVersionedTables(db);
+    db.run(DIRECTORIES_TABLE);
   });
+}
+
+function verifyVersionedTables(db: SqlDatabase): void {
+  const objects = readSchemaObjects(db);
+  if (objects.size === 0) {
+    db.run(SESSIONS_TABLE);
+    recordVersion(db);
+    return;
+  }
+  if (!objects.has("shell_meta")) {
+    requireCurrentTable(objects, "shell_sessions");
+    recordVersion(db);
+    return;
+  }
+  // The version first, so a newer schema is refused as a version.
+  requireCurrentTable(objects, "shell_meta");
+  const version = readVersion(db);
+  if (version !== SHELL_SCHEMA_VERSION) {
+    throw schemaError(
+      `shell schema version ${version} is unsupported; expected ${SHELL_SCHEMA_VERSION}`,
+    );
+  }
+  requireCurrentTable(objects, "shell_sessions");
 }

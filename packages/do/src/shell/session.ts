@@ -11,14 +11,23 @@
 // invalidates anyway; an exec that does not `cd` pays nothing.
 
 import type { SqlDatabase } from "../db/db.js";
+import { type DirectoryIdentity, WorkingDirectory } from "./exec/files/directory.js";
 
 export const DEFAULT_CWD = "/";
 
 interface SessionRow {
   cwd: string;
+  inode: number | null;
+  parent: number | null;
+}
+
+interface Stored {
+  readonly cwd: string;
+  readonly identity: DirectoryIdentity | null;
 }
 
 export class ShellSession {
+  #stored: Stored | null = null;
   #cwd: string | null = null;
 
   constructor(
@@ -27,34 +36,66 @@ export class ShellSession {
     private readonly initialCwd: string = DEFAULT_CWD,
   ) {}
 
-  /** One statement the first time, none after that. */
   cwd(): string {
-    if (this.#cwd !== null) return this.#cwd;
-    const row = this.db.one<SessionRow>(
-      "SELECT cwd FROM shell_sessions WHERE session_id = ?",
-      this.sessionId,
-    );
-    this.#cwd = row?.cwd ?? this.initialCwd;
-    return this.#cwd;
+    return this.#load();
   }
 
-  /**
-   * Persist a new working directory. The caller validates it first — a
-   * session must never hold a `cwd` that is not there.
-   */
-  setCwd(path: string): void {
-    if (path === this.#cwd) return;
+  /** Where the next run starts. A session that never did `cd` starts where the text leads. */
+  directory(): WorkingDirectory {
+    const cwd = this.#load();
+    return new WorkingDirectory(cwd, this.#stored?.identity ?? null);
+  }
+
+  /** Persist where a run ended, if that is elsewhere. */
+  leave(cwd: string, identity: DirectoryIdentity | null): void {
+    if (cwd !== this.#load()) {
+      this.db.run(
+        `INSERT INTO shell_sessions (session_id, cwd, rev) VALUES (?, ?, 1)
+           ON CONFLICT(session_id) DO UPDATE SET cwd = excluded.cwd, rev = rev + 1`,
+        this.sessionId,
+        cwd,
+      );
+      this.#cwd = cwd;
+      this.#stored = { cwd, identity: null };
+    }
+    const stored = this.#stored;
+    if (stored === null || identity === null) return;
+    if (stored.identity?.inode === identity.inode && stored.identity.parent === identity.parent) {
+      return;
+    }
     this.db.run(
-      `INSERT INTO shell_sessions (session_id, cwd, rev) VALUES (?, ?, 1)
-         ON CONFLICT(session_id) DO UPDATE SET cwd = excluded.cwd, rev = rev + 1`,
+      `INSERT OR REPLACE INTO shell_directories (session_id, rev, inode, parent)
+         SELECT session_id, rev, ?, ? FROM shell_sessions WHERE session_id = ?`,
+      identity.inode,
+      identity.parent,
       this.sessionId,
-      path,
     );
-    this.#cwd = path;
+    this.#stored = { cwd, identity };
+  }
+
+  /** One statement the first time, none after that. */
+  #load(): string {
+    if (this.#cwd !== null) return this.#cwd;
+    const row = this.db.one<SessionRow>(
+      `SELECT s.cwd, d.inode, d.parent FROM shell_sessions s
+         LEFT JOIN shell_directories d ON d.session_id = s.session_id AND d.rev = s.rev
+        WHERE s.session_id = ?`,
+      this.sessionId,
+    );
+    if (row !== undefined) {
+      const { cwd, inode, parent } = row;
+      this.#stored = {
+        cwd,
+        identity: inode === null || parent === null ? null : { inode, parent },
+      };
+    }
+    this.#cwd = row?.cwd ?? this.initialCwd;
+    return this.#cwd;
   }
 
   /** Drop the cache, as an eviction would. Used by tests. */
   forget(): void {
     this.#cwd = null;
+    this.#stored = null;
   }
 }

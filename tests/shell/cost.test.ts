@@ -53,7 +53,8 @@ describe("the no-parameter operations baseline", () => {
     const corpus: ReadonlyArray<readonly [string, number]> = [
       ["echo plain", 0],
       [`echo "quoted *" '*.ts'`, 0],
-      ["echo src/*.ts | head -1", 1],
+      // One operation for the working directory, wherever its path is needed.
+      ["echo src/*.ts | head -1", 2],
       ["ls /repo/docs", 2],
       [`find /repo/src -name '*.ts'`, 2],
       ["cat /repo/src/mod00000.ts", 1],
@@ -251,7 +252,7 @@ describe("set-based copy", () => {
     const shell = createShell({ fs, cwd: "/repo" });
     const copied = await shell.run("cp -r source copy");
     expect(copied.exitCode).toBe(0);
-    expect(copied.operations).toBeLessThanOrEqual(15);
+    expect(copied.operations).toBeLessThanOrEqual(16);
     expect(fs.stat("/repo/copy/f04999")?.type).toBe("file");
   });
 });

@@ -6,7 +6,7 @@
 
 import type { Filesystem } from "../fs/types.js";
 import { builtinCommands } from "./commands/index.js";
-import { decode } from "./exec/bytes.js";
+import { afterwards, decode } from "./exec/bytes.js";
 import { type Command, DEFAULT_LIMITS, type Limits } from "./exec/context.js";
 import { type ExecResult, execute } from "./exec/execute.js";
 import { ShellSyntaxError } from "./parse/ast.js";
@@ -65,7 +65,7 @@ export function createShell(options: ShellOptions): Shell {
   const commands = builtinCommands();
   const replaced = new Set(options.commands?.keys());
   if (options.commands !== undefined) {
-    for (const [name, command] of options.commands) commands.set(name, command);
+    for (const [name, command] of options.commands) commands.set(name, injected(command));
   }
 
   const exec = async (source: string, runOptions?: ShellRunOptions): Promise<ExecResult> => {
@@ -93,7 +93,7 @@ export function createShell(options: ShellOptions): Shell {
 
     const outcome = await execute(plan, {
       fs: options.fs,
-      cwd: before,
+      directory: session.directory(),
       commands,
       replaced,
       limits: options.limits ?? DEFAULT_LIMITS,
@@ -101,8 +101,8 @@ export function createShell(options: ShellOptions): Shell {
       env: runOptions?.env,
       now: options.now,
     });
-    if (outcome.cwd !== before) session.setCwd(outcome.cwd);
-    return outcome;
+    session.leave(outcome.directory.logical, outcome.identity);
+    return outcome.result;
   };
 
   return {
@@ -120,6 +120,25 @@ export function createShell(options: ShellOptions): Shell {
       };
     },
     cwd: () => session.cwd(),
+  };
+}
+
+/** A consumer's command changes files past the shell, so its directory is looked up again. */
+function injected(command: Command): Command {
+  return async (context) => {
+    const { fs } = context;
+    fs.settle();
+    try {
+      const outcome = await command(context);
+      return {
+        stdout: afterwards(outcome.stdout, () => fs.displaced()),
+        status: () => outcome.status(),
+        truncated: () => outcome.truncated?.() ?? false,
+        ...(outcome.control === undefined ? {} : { control: outcome.control }),
+      };
+    } finally {
+      fs.displaced();
+    }
   };
 }
 

@@ -125,7 +125,7 @@ async function operand(
       bytes,
     };
   }
-  const path = resolve(context.cwd, name);
+  const path = resolve(context, name);
   const stat = context.fs.statTarget(path);
   return stat === null ? null : present(name, path, stat);
 }
@@ -134,7 +134,7 @@ async function operand(
 function inside(context: CommandContext, directory: Side, file: Side): Side | string {
   if (file.bytes !== null) return "cannot compare '-' to a directory";
   const name = childName(directory.name, basename(file.path));
-  const path = resolve(context.cwd, name);
+  const path = resolve(context, name);
   const stat = context.fs.statTarget(path);
   return stat === null ? `${name}: No such file or directory` : present(name, path, stat);
 }

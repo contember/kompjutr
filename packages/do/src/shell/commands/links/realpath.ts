@@ -91,7 +91,7 @@ function run(context: CommandContext): CommandResult {
   const terminator = has(parsed, "zero") ? "\0" : "\n";
 
   const attempt = (operand: string, silent: boolean): Attempt => {
-    const path = unresolved(context.cwd, operand);
+    const path = unresolved(context, operand);
     try {
       return {
         ok: true,

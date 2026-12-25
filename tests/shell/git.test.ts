@@ -54,7 +54,8 @@ describe("injected git command", () => {
       stdout: "1\n",
       stderr: "",
       exitCode: 0,
-      operations: 0,
+      // The working directory, which the command may move.
+      operations: 1,
     });
     const log = await subject.shell.run("git log --oneline | head -3");
     expect(log.exitCode, log.stderr).toBe(0);
