@@ -423,6 +423,80 @@ describe("discovery", () => {
     ).rejects.toThrow("credential store unavailable");
   });
 
+  /** A remote that answers a request without credentials 429 and one with them 200. */
+  function rateLimitedRemote() {
+    const authorizations: (string | undefined)[] = [];
+    const http: GitHttpClient = (request) => {
+      const authorization = request.headers.Authorization;
+      authorizations.push(authorization);
+      return Promise.resolve(
+        authorization === undefined
+          ? {
+              status: 429,
+              statusText: "Too Many Requests",
+              headers: {},
+              body: once(utf8.encode("slow down")),
+            }
+          : respond(
+              advertisementBody([`${OID} refs/heads/main`]),
+              "application/x-git-upload-pack-advertisement",
+            ),
+      );
+    };
+    return { http, authorizations };
+  }
+
+  it("asks for credentials when a discovery without them is rate-limited", async () => {
+    const { http, authorizations } = rateLimitedRemote();
+    const asked: string[] = [];
+
+    const advertisement = await discover("http://host/repo", "git-upload-pack", {
+      http,
+      onAuth: (url) => {
+        asked.push(url);
+        return { username: "user", password: "secret" };
+      },
+    });
+
+    expect(advertisement.refs).toEqual([{ name: "refs/heads/main", oid: OID }]);
+    expect(asked).toEqual(["http://host/repo/info/refs?service=git-upload-pack"]);
+    expect(authorizations).toEqual([undefined, `Basic ${btoa("user:secret")}`]);
+  });
+
+  it("reports the rate limit when there are no credentials to add", async () => {
+    const { http, authorizations } = rateLimitedRemote();
+
+    await expect(
+      discover("http://host/repo", "git-upload-pack", { http, onAuth: () => undefined }),
+    ).rejects.toMatchObject({ code: "EHTTP", status: 429 });
+    expect(authorizations).toEqual([undefined]);
+  });
+
+  it("does not repeat a rate-limited discovery that carried credentials", async () => {
+    let requests = 0;
+    let asked = 0;
+
+    await expect(
+      discover("http://host/repo", "git-upload-pack", {
+        http: () => {
+          requests++;
+          return Promise.resolve({
+            status: 429,
+            statusText: "Too Many Requests",
+            headers: {},
+            body: once(utf8.encode("slow down")),
+          });
+        },
+        headers: { authorization: "Bearer token" },
+        onAuth: () => {
+          asked++;
+          return { username: "user" };
+        },
+      }),
+    ).rejects.toMatchObject({ code: "EHTTP", status: 429 });
+    expect({ requests, asked }).toEqual({ requests: 1, asked: 0 });
+  });
+
   it("cancels a confirmed 401 before opening the authenticated retry", async () => {
     const controller = new AbortController();
     const reason = new Error("credentials no longer needed");
