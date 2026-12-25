@@ -188,8 +188,9 @@ export async function openRedirectionFiles(
   redirections: ResolvedRedirections,
   fs: BoundedFs,
   mayRead: (path: string) => boolean,
+  onlyPrints: boolean,
 ): Promise<void> {
-  // The stdout file opened last among the outputs is created by the write itself,
+  // The stdout file opened last among the outputs keeps its content until the write,
   // unless the command may also read it: Bash truncates it before the read.
   let lastOutput: FileDestination | undefined;
   for (const file of redirections.files) if (file.kind === "file") lastOutput = file;
@@ -202,6 +203,9 @@ export async function openRedirectionFiles(
   let passed: FileDestination | undefined;
   for (const file of redirections.files) {
     if (file.kind === "file" && file === deferred) {
+      // A command that cannot open its output must not run. When all it does is
+      // print, the write finds that out as well.
+      if (!onlyPrints) await writeFile(fs, file, true, empty());
       passed = file;
       continue;
     }
@@ -284,13 +288,12 @@ export async function routeStageOutput(
   } else if (redirections.stdout.kind === "drop") {
     await drain(stdout);
   } else {
-    await writeFile(
-      fs,
-      redirections.stdout,
-      redirections.stdout.append || redirections.stdout.opened,
-      protectUpstream(stdout),
-    );
-    redirections.stdout.opened = true;
+    const file = redirections.stdout;
+    const written = protectUpstream(stdout);
+    // An opened file is complete when nothing more comes, and the command may have removed it.
+    const stream = file.opened ? await unlessEmpty(written) : written;
+    if (stream !== null) await writeFile(fs, file, file.append || file.opened, stream);
+    file.opened = true;
   }
 
   await flushSideFiles(activeSideFiles(redirections), diagnostics, fs);
@@ -339,6 +342,28 @@ async function flushSideFiles(
       stageOutput(empty(), chunks, () => {}, false),
     );
   }
+}
+
+/** The stream with its first bytes already pulled, or null when it has none. */
+async function unlessEmpty(stream: ByteStream): Promise<ByteStream | null> {
+  for (;;) {
+    const first = await stream.next();
+    if (first.done === true) return null;
+    if (first.value.length > 0) return startingWith(first.value, stream);
+  }
+}
+
+function startingWith(first: Uint8Array, rest: ByteStream): ByteStream {
+  if (!isAsyncByteStream(rest)) {
+    return (function* (): ByteStream {
+      yield first;
+      yield* rest;
+    })();
+  }
+  return (async function* (): ByteStream {
+    yield first;
+    yield* rest;
+  })();
 }
 
 async function drain(stream: ByteStream): Promise<void> {

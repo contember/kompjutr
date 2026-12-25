@@ -48,6 +48,11 @@ function streamSink(failAfterDrain = false): StreamSink {
         else if (chunk.length === 1) finalByte = chunk[0] ?? -1;
         else throw new Error("redirect yielded an unexpected chunk shape");
       }
+      // The shell opens the target before the command, which adds nothing to it.
+      if (size === 0 && options?.append === true) {
+        state.calls--;
+        return;
+      }
       if (failAfterDrain) {
         throw Object.assign(new Error("injected late filesystem failure"), { code: "EIO" });
       }
@@ -112,7 +117,7 @@ describe("streamed shell redirects", () => {
       }),
     );
     const run = await shell.run("produce > target");
-    expect(run).toMatchObject({ exitCode: 0, stdout: "", operations: 1 });
+    expect(run).toMatchObject({ exitCode: 0, stdout: "", operations: 2 });
     expect(sink.state.calls).toBe(1);
     expect(sink.state.published).toEqual({
       path: "/repo/target",
@@ -148,7 +153,7 @@ describe("streamed shell redirects", () => {
       }),
     );
     const run = await shell.run("produce > target");
-    expect(run).toMatchObject({ exitCode: 1, stdout: "", operations: 1 });
+    expect(run).toMatchObject({ exitCode: 1, stdout: "", operations: 2 });
     expect(run.stderr).toContain("injected late filesystem failure");
     expect(sink.state.calls).toBe(1);
     expect(sink.state.published.size).toBe(3);
@@ -173,7 +178,7 @@ describe("streamed shell redirects", () => {
       commands: new Map([["delayed", delayed]]),
     });
 
-    expect(await shell.run("delayed > target")).toMatchObject({ exitCode: 0, operations: 1 });
+    expect(await shell.run("delayed > target")).toMatchObject({ exitCode: 0, operations: 2 });
     expect(new TextDecoder().decode(base.readFile("/repo/target"))).toBe("firstsecond");
   });
 });

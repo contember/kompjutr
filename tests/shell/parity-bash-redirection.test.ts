@@ -162,6 +162,70 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
     await compare(source, { file: "content\nline2\n" });
   });
 
+  const REFUSED = ["> nodir/out", ">> nodir/out", "> dir", "> file/out", "> dangling", "> loop"];
+  it.each(
+    REFUSED.flatMap((target) => [
+      `rm file ${target}; echo $?`,
+      `mv file other ${target} || echo failed`,
+      `find dir -delete ${target}; echo $?`,
+      `cat nofile ${target}; echo $?`,
+    ]),
+  )("does not start a command whose output cannot be opened: %j", async (source) => {
+    const links = "ln -s nodir/deep dangling; ln -s loop loop";
+    await compare(`${links}; ${source}\nls . dir; cat file`, { file: "content\n", "dir/x": "" });
+  });
+
+  it.each([
+    "cp file new > nodir/out",
+    "mkdir made > nodir/out",
+    "touch made > nodir/out",
+    "ln -s file link > nodir/out",
+    "sed -i s/c/x/ file > nodir/out",
+    "sort file -o other > nodir/out",
+    "echo file | xargs rm > nodir/out",
+    "echo x | tee file > nodir/out",
+    "env rm file > nodir/out",
+    "command rm file > nodir/out",
+    "cd dir > nodir/out; ls",
+    'read name < file > nodir/out; echo "[$name]"',
+    'export name=1 > nodir/out; echo "[$name]"',
+    'name=1 > nodir/out; echo "[$name]"',
+    'name=$(rm file) > nodir/out; echo "[$name]"',
+    "echo() { rm file; }; echo > nodir/out",
+    "printf '%d\\n' x > nodir/out",
+    "echo -e 'a\\tb' > nodir/out",
+    "echo x > nodir/out",
+    "rm file > nodir/out | cat",
+    "rm file 2>/dev/null > nodir/out",
+    "rm file 2> err > nodir/out; cat err",
+    "rm file > nodir/out 2> err",
+    "rm file > first > nodir/out",
+    "rm file > nodir/out > second",
+    "rm file > nodir/out < file",
+    "rm file > out < nofile",
+    "for n in 1 2; do rm file > nodir/out; done",
+  ])("nor changes anything for it: %j", async (source) => {
+    const { ours, bash } = await compareWithBash(`${source}\necho $?; ls . dir; cat file`, {
+      tree: { file: "content\n", "dir/x": "" },
+      env: { name: "" },
+    });
+    agreeWithBash({ ours, bash });
+  });
+
+  it.each([
+    "ls > new; cat new",
+    "ls dir > dir/new; cat dir/new",
+    "ln -s fresh link; rm file > link; ls; cat fresh",
+    "rm file > other; cat other; ls",
+    "rm new > new; echo $?; ls",
+    "rm file > file; echo $?; ls",
+    "mv new dir > new; echo $?; ls . dir; cat dir/new",
+    "true > other; cat other; false > new; echo $?; ls",
+    "cat file >> other; cat other",
+  ])("leaves what the command made of an opened output: %j", async (source) => {
+    await compare(source, { file: "content\n", other: "old\n", "dir/x": "" });
+  });
+
   it("fails only the stage of an ambiguous target", async () => {
     agreeWithBash(await compareWithBash("echo x > $EMPTY | cat; echo $?", { env: { EMPTY: "" } }));
   });

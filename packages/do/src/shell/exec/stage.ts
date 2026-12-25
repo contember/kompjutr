@@ -136,7 +136,9 @@ export async function prepareStage(
       planned.kind !== "command" ||
       (name !== null && frame.shell.functions.has(name)) ||
       expanded.argv.some((word) => resolve(expansion.cwd, word) === path);
-    await openRedirectionFiles(redirections, runtime.fs, mayRead);
+    // With no command left, Bash reports the target and still makes the assignments.
+    const harmless = name === null || onlyPrints(name, expanded.argv);
+    await openRedirectionFiles(redirections, runtime.fs, mayRead, harmless);
   } catch (error) {
     expanded.release();
     if (error instanceof TargetExpansionFailure) return failed(error.failure, error.fatal);
@@ -191,6 +193,16 @@ export async function prepareStage(
     if (!(error instanceof ExpansionFailure)) throw error;
     return failed(error, true);
   }
+}
+
+/**
+ * Whether running the command shows in nothing but its output, not even a diagnostic:
+ * `echo` without escapes, `printf` with plain `%s`. Loops write most files with these.
+ */
+function onlyPrints(name: string, argv: readonly string[]): boolean {
+  const [first = ""] = argv;
+  if (name === "echo") return !first.startsWith("-");
+  return name === "printf" && /^(?!-)(?:[^%\\]|%[%s]|\\[nt])+$/.test(first);
 }
 
 /** `< file` or here-text replaces the previous stage's output, which is closed first. */

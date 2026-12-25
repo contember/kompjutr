@@ -59,6 +59,8 @@ describe("the no-parameter operations baseline", () => {
       ["cat /repo/src/mod00000.ts", 1],
       ["grep -rl NEEDLE /repo/src --include=*.ts | head -20", 4],
       ["echo hi > /repo/out.txt", 1],
+      ["printf '%s\\n' hi >> /repo/out.txt", 1],
+      ["ls /repo/docs > /repo/out.txt", 4],
     ];
 
     for (const [source, operations] of corpus) {
