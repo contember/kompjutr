@@ -251,7 +251,7 @@ async function drain(
 
 /**
  * Git's auth contract: static headers always and one retry through `onAuth`,
- * after a 401 or a 429 to a GET that carried no credentials.
+ * after a 401 or a 429 to a GET that carried no `Authorization` header.
  * An idempotent GET also retries one transport failure; a POST never does.
  */
 export async function requestWithAuth(
