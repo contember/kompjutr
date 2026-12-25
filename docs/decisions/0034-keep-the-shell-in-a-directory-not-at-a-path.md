@@ -30,6 +30,9 @@ directory as an inode beside the text of `$PWD`.
 - The inode is stored in `shell_directories`, valid only for the `rev` of its
   `shell_sessions` row. The schema version stays: an older release ignores the
   table, and its `cd` raises `rev`, which voids the row.
+- A session gets a row by its first `cd`, or by a run after which the path of its
+  directory leads elsewhere. The second only adds a row: one that is there was written
+  by a newer holder of the session.
 - A path that leads nowhere is a value every filesystem call refuses. It cannot be
   mistaken for a path that is only missing.
 
@@ -42,6 +45,10 @@ What a user sees is in
   do, because an operand is resolved after the ones before it have been done.
 - A run with a relative path costs one more operation. A rename costs none unless it
   touches a name in the path of the working directory.
+- A session without a row pays one lookup before a removal or a copy, and one after the
+  run when its path has a link or its directory may have moved.
+- Two shells of one session share what is stored, not what each has read. One that read
+  the session before it had a row follows the path in its next run.
 - `Filesystem` has one more method that every implementation must provide.
 - A command must not join an operand to `context.cwd`.
 

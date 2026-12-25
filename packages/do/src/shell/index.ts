@@ -101,7 +101,7 @@ export function createShell(options: ShellOptions): Shell {
       env: runOptions?.env,
       now: options.now,
     });
-    session.leave(outcome.directory.logical, outcome.identity, outcome.moved);
+    session.leave(outcome.directory.logical, outcome.identity, () => outcome.hasStrayed());
     return outcome.result;
   };
 

@@ -45,10 +45,14 @@ export class WorkingDirectory {
     return { inode, parent: this.#residence?.parent ?? parent };
   }
 
-  /** Whether this run moved or removed it, so that the text no longer says where it is. */
-  get moved(): boolean {
+  /** Whether the run left its text leading elsewhere. Asks the store only when that may be. */
+  hasStrayed(fs: BoundedFs): boolean {
     const residence = this.#residence;
-    return residence !== null && (residence.state !== "current" || residence.path !== this.#way);
+    if (residence === null) return false;
+    const isWhereItWas = residence.state === "current" && residence.path === this.#way;
+    // By a path without links it is reached as long as it stays where it was.
+    if (isWhereItWas && (this.#way === this.logical || !fs.hasReplaced)) return false;
+    return fs.leadsTo(this.logical) !== residence.inode;
   }
 
   /** Its real path now, or null when it was removed. One that never existed stays text. */

@@ -128,14 +128,14 @@ function linkInto(
   }
   let succeeded = true;
   for (const source of sources) {
-    let destination: string;
+    let destination = joinName(directory, source);
     if (settings.noDereference && settings.force) {
       // uutils replaces a symlinked target directory itself rather than linking inside it.
       const path = resolveName(context, directory);
-      if (context.fs.stat(path)?.type === "symlink") context.fs.removeFiles([path]);
-      destination = directory;
-    } else {
-      destination = joinName(directory, source);
+      if (context.fs.stat(path)?.type === "symlink") {
+        context.fs.removeFiles([path]);
+        destination = directory;
+      }
     }
     if (!linkOne(context, output, settings, source, destination)) succeeded = false;
   }

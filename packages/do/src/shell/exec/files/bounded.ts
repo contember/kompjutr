@@ -72,6 +72,8 @@ interface Ledger {
   start: WorkingDirectory | null;
   /** The last directory `climb` looked up, until a name on the way may have changed. */
   climbed: { readonly path: string; readonly real: RealPath } | null;
+  /** Whether a name was removed or given to something else, a link perhaps. */
+  replaced: boolean;
 }
 
 /**
@@ -103,6 +105,7 @@ export class BoundedFs {
       residences: new Residences(),
       start: null,
       climbed: null,
+      replaced: false,
     };
     this.#signal = shared?.signal ?? null;
   }
@@ -132,6 +135,7 @@ export class BoundedFs {
   /** Call after an injected command, which may have moved or removed anything. */
   displaced(): void {
     this.#ledger.climbed = null;
+    this.#ledger.replaced = true;
     this.residences.changedAnywhere();
   }
 
@@ -142,9 +146,18 @@ export class BoundedFs {
     start?.path(this);
   }
 
-  /** As `settle`, before an injected command. One known by its inode is found after it too. */
+  /** As `settle`, before a link may go. One known by its inode is found after that too. */
   settleUnknown(): void {
     if (this.#ledger.start?.identity() === null) this.settle();
+  }
+
+  get hasReplaced(): boolean {
+    return this.#ledger.replaced;
+  }
+
+  /** The directory a path leads to once the run is over, so it is not charged. */
+  leadsTo(path: string): number | null {
+    return this.fs.directory(path)?.inode ?? null;
   }
 
   get readBudget(): number {
@@ -301,8 +314,10 @@ export class BoundedFs {
     // Copying /dev/null reads it: the destination becomes an empty file.
     const fromNull = entries.filter((entry) => entry.source === DEV_NULL);
     if (fromNull.length === 0) {
+      this.settleUnknown();
       this.#enter(entries.flatMap((entry) => [entry.source, entry.destination]));
       this.#ledger.climbed = null;
+      this.#ledger.replaced = true;
       return this.fs.copyFiles(entries, options);
     }
     this.writeFiles(
@@ -338,8 +353,10 @@ export class BoundedFs {
     // Without `recursive: false` an empty directory goes as well.
     const mayDisplace = options?.recursive !== false;
     if (mayDisplace) this.settle();
+    else this.settleUnknown();
     this.#charge();
     this.#ledger.climbed = null;
+    this.#ledger.replaced = true;
     this.fs.removeFiles(paths, options);
     if (mayDisplace) this.residences.changed(paths);
   }
@@ -358,6 +375,7 @@ export class BoundedFs {
     this.settle();
     this.#charge();
     this.#ledger.climbed = null;
+    this.#ledger.replaced = true;
     this.fs.rename(oldPath, newPath);
     this.residences.renamed(oldPath, newPath, (inode, near) => this.directory(inode, near));
   }

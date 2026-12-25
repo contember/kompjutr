@@ -11,10 +11,11 @@
 // invalidates anyway; an exec that does not `cd` pays nothing.
 
 import type { SqlDatabase } from "../db/db.js";
-import { filesystemError } from "../fs/errors.js";
 import { type DirectoryIdentity, WorkingDirectory } from "./exec/files/directory.js";
 
 export const DEFAULT_CWD = "/";
+/** The `rev` of a session whose row belongs to another holder: no row has it. */
+const NO_ROW = 0;
 
 interface SessionRow {
   cwd: string;
@@ -50,20 +51,11 @@ export class ShellSession {
     return new WorkingDirectory(cwd, this.#stored?.identity ?? null);
   }
 
-  /** Persist where a run ended, if that is elsewhere, or if the run `moved` the directory. */
-  leave(cwd: string, identity: DirectoryIdentity | null, moved: boolean): void {
-    if (cwd !== this.#load() || (moved && this.#stored === null)) {
-      const rev = this.db.scalar<number>(
-        `INSERT INTO shell_sessions (session_id, cwd, rev) VALUES (?, ?, 1)
-           ON CONFLICT(session_id) DO UPDATE SET cwd = excluded.cwd, rev = rev + 1
-         RETURNING rev`,
-        this.sessionId,
-        cwd,
-      );
-      if (rev === undefined) throw filesystemError("EIO", "the shell session was not stored");
-      this.#cwd = cwd;
-      this.#stored = { cwd, rev, identity: null };
-    }
+  /** Persist where a run ended, if that is elsewhere, or if its path has come to lead elsewhere. */
+  leave(cwd: string, identity: DirectoryIdentity | null, hasStrayed: () => boolean): void {
+    if (cwd !== this.#load()) this.#store(cwd, "cwd = excluded.cwd, rev = rev + 1");
+    // Another holder may have made the row since. That one is newer, so it stays.
+    else if (this.#stored === null && hasStrayed()) this.#store(cwd, null);
     const stored = this.#stored;
     if (stored === null || identity === null) return;
     if (stored.identity?.inode === identity.inode && stored.identity.parent === identity.parent) {
@@ -78,6 +70,19 @@ export class ShellSession {
       stored.rev,
     );
     this.#stored = { cwd, rev: stored.rev, identity };
+  }
+
+  /** Writes the row. `update` is for one that exists; without it that one stays. */
+  #store(cwd: string, update: string | null): void {
+    const rev = this.db.scalar<number>(
+      `INSERT INTO shell_sessions (session_id, cwd, rev) VALUES (?, ?, 1)
+         ON CONFLICT(session_id) DO ${update === null ? "NOTHING" : `UPDATE SET ${update}`}
+       RETURNING rev`,
+      this.sessionId,
+      cwd,
+    );
+    this.#cwd = cwd;
+    this.#stored = { cwd, rev: rev ?? NO_ROW, identity: null };
   }
 
   /** One statement the first time, none after that. */

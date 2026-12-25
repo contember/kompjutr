@@ -296,8 +296,8 @@ one more after a command that renamed or removed a name in its path. A `..`
 behind a name costs one `realpath`, a trailing `/` or `/.` on an operand to read
 one `stat`. An injected command may have moved anything, so the directory is
 looked up again when it is next needed; `git` needs it, so each `git` command
-pays one operation. Any injected command pays one in a session that never left
-the directory it was created in, because only its name is known until then.
+pays one operation. In a session that never left the directory it was created in
+only its name is known, so there any injected command, `rm`, and `cp` pay one too.
 
 ## Supported commands
 

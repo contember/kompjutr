@@ -62,8 +62,8 @@ export interface Executed {
   readonly result: ExecResult;
   readonly directory: WorkingDirectory;
   readonly identity: DirectoryIdentity | null;
-  /** Whether the run moved or removed that directory. */
-  readonly moved: boolean;
+  /** Whether the path of that directory leads elsewhere now. */
+  hasStrayed(): boolean;
 }
 
 export async function execute(plan: Plan, options: ExecOptions): Promise<Executed> {
@@ -128,7 +128,12 @@ export async function execute(plan: Plan, options: ExecOptions): Promise<Execute
       operations: fs.operations,
       peakRetainedBytes: fs.retained.peak,
     };
-    return { result, directory, identity: directory.identity(), moved: directory.moved };
+    return {
+      result,
+      directory,
+      identity: directory.identity(),
+      hasStrayed: () => directory.hasStrayed(fs),
+    };
   } finally {
     try {
       shell?.release();

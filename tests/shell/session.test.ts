@@ -183,6 +183,52 @@ describe("the directory itself persists, not its name", () => {
     expect(["/repo/src", "/repo/two"].map((path) => fs.readdir(path).length)).toEqual([1, 0]);
   });
 
+  it.each([
+    "rm ../link; ln -s two ../link",
+    "rm /repo/link; ln -s two /repo/link",
+    "rm -f /repo/link && ln -s /repo/two /repo/link",
+    "ln -sfn two /repo/link",
+    "mv /repo/link /repo/gone; ln -s two /repo/link",
+    "mkdir /repo/n; ln -s two /repo/n/link; mv /repo/n/link /repo",
+    "mkdir /repo/n; ln -s two /repo/n/link; cp -r /repo/n/link /repo",
+    "cat alpha.ts; cd .; rm ../link; ln -s two ../link",
+    "relink",
+  ])("stays in a first directory whose link is replaced: %s", async (script) => {
+    const fs = workspace();
+    fs.writeFiles([
+      { path: "/repo/link", target: "src" },
+      { path: "/repo/two/alpha.ts", bytes: ENCODER.encode("two\n") },
+    ]);
+    const relink = async () => {
+      fs.removeFiles(["/repo/link"]);
+      fs.symlink("two", "/repo/link");
+      return result(empty());
+    };
+    const commands = new Map([["relink", relink]]);
+    const revive = (): Shell =>
+      createShell({ fs, sessionId: "agent-1", cwd: "/repo/link", commands });
+    expect((await revive().run(script)).exitCode).toBe(0);
+    expect(fs.readlink("/repo/link")).toMatch(/two$/);
+    expect((await revive().run("rm alpha.ts; pwd")).stdout).toBe("/repo/link\n");
+    expect(["/repo/src", "/repo/two"].map((path) => fs.readdir(path).length)).toEqual([0, 1]);
+  });
+
+  it.each([
+    "mkdir -p sub/src; rm -r sub/src",
+    "mkdir -p sub/repo; mv sub/repo sub/src",
+    "mv ../src ../moved; mkdir ../src",
+    "rm -r ../src",
+  ])("does not take a session back that went elsewhere since: %s", async (script) => {
+    const fs = workspace();
+    fs.writeFiles([{ path: "/repo/two/alpha.ts", bytes: ENCODER.encode("two\n") }]);
+    const revive = (): Shell => createShell({ fs, sessionId: "agent-1", cwd: "/repo/src" });
+    const stale = revive();
+    expect(stale.cwd()).toBe("/repo/src");
+    await revive().run("cd ../two");
+    await stale.run(script);
+    expect((await revive().run("pwd; cat alpha.ts")).stdout).toBe("/repo/two\ntwo\n");
+  });
+
   it("costs an injected command a lookup only while nobody knows the directory", async () => {
     const fs = workspace();
     let act = (): void => {};
@@ -207,7 +253,9 @@ describe("the directory itself persists, not its name", () => {
 
   it("costs a session nothing before its first `cd`", async () => {
     const fs = workspace();
-    await createShell({ fs, sessionId: "agent-1", cwd: "/repo/src" }).run("cat alpha.ts");
+    await createShell({ fs, sessionId: "agent-1", cwd: "/repo/src" }).run(
+      "cat alpha.ts; mkdir sub; rm -r sub; mv alpha.ts beta.ts",
+    );
     expect(fs.db.one("SELECT count(*) AS n FROM shell_directories")).toEqual({ n: 0 });
   });
 });
