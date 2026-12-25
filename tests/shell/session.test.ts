@@ -213,6 +213,18 @@ describe("the directory itself persists, not its name", () => {
     expect(["/repo/src", "/repo/two"].map((path) => fs.readdir(path).length)).toEqual([0, 1]);
   });
 
+  it("stays in a first directory whose link has the name of /dev/null", async () => {
+    const fs = workspace();
+    fs.writeFiles([
+      { path: "/links/null", target: "../repo/src" },
+      { path: "/repo/two/alpha.ts", bytes: ENCODER.encode("two\n") },
+    ]);
+    const revive = (): Shell => createShell({ fs, sessionId: "agent-1", cwd: "/links/null" });
+    await revive().run("cp /dev/null /links; rm /links/null; ln -s ../repo/two /links/null");
+    await revive().run("rm alpha.ts");
+    expect(["/repo/src", "/repo/two"].map((path) => fs.readdir(path).length)).toEqual([0, 1]);
+  });
+
   it.each([
     "mkdir -p sub/src; rm -r sub/src",
     "mkdir -p sub/repo; mv sub/repo sub/src",

@@ -212,6 +212,10 @@ describe.skipIf(!REAL_BASH)("cp goes on after a source it cannot copy", () => {
     // A link in the way of a file is written through, and stays.
     "ln -s f l; cp g l; readlink l",
     "ln -s nope l; cp g l; readlink l",
+    "ln -s f l; cp /dev/null l; readlink l; wc -c f",
+    "ln -s nope l; cp /dev/null l; readlink l",
+    "mkdir w; ln -s ../f w/null; cp /dev/null g w; readlink w/null; wc -c f",
+    "mkdir w; ln -s ../d w/null; cp /dev/null w; readlink w/null; ls d",
     "ln -s ../g w/f; cp f w; readlink w/f",
     "mkdir w/s; ln -s ../../g w/s/x; cp -r d/s w; readlink w/s/x",
     "mkdir w/s; ln -s nope w/s/x; cp -r d/s f w; readlink w/s/x",

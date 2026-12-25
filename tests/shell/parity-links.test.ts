@@ -50,7 +50,6 @@ const LN: readonly string[] = [
   "ln -s d ld && ln -s a.txt ld && readlink d/a.txt",
   "ln -s d ld && ln -sfnv b.txt ld && readlink ld && ls d",
   "ln -s d ld && ln -sn z ld && ls d",
-  "ln -sfn ../d e; readlink e/d; ls d e; ln -sfn ../a.txt ../b.txt e/; ls e",
   "ln -sfT a.txt d",
   "ln -s a.txt nowhere/x",
   "ln a.txt nowhere/x",

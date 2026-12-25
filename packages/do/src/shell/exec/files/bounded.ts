@@ -1,5 +1,6 @@
 // The filesystem as commands see it: counted, and without the paths that lead nowhere.
 
+import { filesystemError } from "../../../fs/errors.js";
 import type {
   ContentSearchOptions,
   ContentSearchPage,
@@ -311,14 +312,20 @@ export class BoundedFs {
   }
 
   copyFiles(entries: readonly CopyEntry[], options?: CopyOptions): CopyBatch {
+    this.settleUnknown();
+    this.#ledger.climbed = null;
+    this.#ledger.replaced = true;
     // Copying /dev/null reads it: the destination becomes an empty file.
     const fromNull = entries.filter((entry) => entry.source === DEV_NULL);
     if (fromNull.length === 0) {
-      this.settleUnknown();
       this.#enter(entries.flatMap((entry) => [entry.source, entry.destination]));
-      this.#ledger.climbed = null;
-      this.#ledger.replaced = true;
       return this.fs.copyFiles(entries, options);
+    }
+    if (options?.inPlace === true) {
+      for (const { destination } of fromNull) {
+        if (this.stat(destination)?.type !== "symlink") continue;
+        throw filesystemError("ELOOP", "the copy would replace a symbolic link", destination);
+      }
     }
     this.writeFiles(
       fromNull.map((entry) => ({ path: entry.destination, bytes: new Uint8Array() })),
