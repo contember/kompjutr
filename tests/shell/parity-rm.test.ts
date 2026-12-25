@@ -297,8 +297,9 @@ it.each([
 describe("two mounts of one directory", () => {
   it.each([
     "(cd /rw); rm f",
-    "cp f /rw; rm f",
-    "(cd /rw; rm nope); echo x > f",
+    "cd /ro; (cd /rw); rm f",
+    "cd /ro; cp f /rw; rm f",
+    "cd /ro; (cd /rw; rm nope); echo x > f",
     "cd /rw; cd /ro; rm f",
   ])("the shell stays in the read-only one: %s", async (source) => {
     const base = seeded();

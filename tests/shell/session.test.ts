@@ -6,7 +6,10 @@ import type { Filesystem } from "../../packages/do/src/fs/types.js";
 import { empty } from "../../packages/do/src/shell/exec/bytes.js";
 import { result } from "../../packages/do/src/shell/exec/context.js";
 import { createShell, type Shell } from "../../packages/do/src/shell/index.js";
-import { ShellSession as PublishedSession } from "../fixtures/shell-0.1.10/session.mjs";
+import {
+  initializeShellSchema,
+  ShellSession as PublishedSession,
+} from "../fixtures/shell-0.1.10/session.mjs";
 import { TestDatabase } from "../helpers/db.js";
 
 const ENCODER = new TextEncoder();
@@ -166,11 +169,15 @@ describe("the directory itself persists, not its name", () => {
   });
 
   it("does not give its directory to a session that went elsewhere since", async () => {
-    const { fs, revive } = await entered();
+    const fs = workspace();
+    const revive = (): Shell => createShell({ fs, sessionId: "agent-1", cwd: "/repo" });
+    initializeShellSchema(fs.db);
+    const published = new PublishedSession(fs.db, "agent-1");
+    published.setCwd("/repo/src");
     fs.writeFiles([{ path: "/repo/two/alpha.ts", bytes: ENCODER.encode("two\n") }]);
     const stale = revive();
     expect(stale.cwd()).toBe("/repo/src");
-    new PublishedSession(fs.db, "agent-1").setCwd("/repo/two");
+    published.setCwd("/repo/two");
     await stale.run("cat alpha.ts");
     expect((await revive().run("pwd; rm alpha.ts")).stdout).toBe("/repo/two\n");
     expect(["/repo/src", "/repo/two"].map((path) => fs.readdir(path).length)).toEqual([1, 0]);
