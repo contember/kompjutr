@@ -8,7 +8,7 @@ import { type ByteStream, owned } from "../exec/bytes.js";
 import { type Command, fail } from "../exec/context.js";
 import { displayUnder } from "../exec/display.js";
 import { resolve } from "../exec/execute.js";
-import { escapeGlob, sqlGlobFor } from "../exec/glob.js";
+import { sqlGlobFor } from "../exec/glob.js";
 import { Deleter } from "./find/delete.js";
 import { type Candidate, type Evaluation, evaluate } from "./find/evaluate.js";
 import { ExecRunner } from "./find/exec.js";
@@ -62,9 +62,9 @@ export const find: Command = (context) => {
   const stream = (async function* (): AsyncGenerator<Uint8Array, void, undefined> {
     for (const operand of command.startingPoints) {
       const start = resolve(context.cwd, operand);
-      // A trailing slash names a directory: GNU follows a symlink to one and
+      // A trailing slash or `.` names a directory: GNU follows a symlink to one and
       // refuses anything else before the walk.
-      const namesDirectory = /\/\.?$/.test(operand);
+      const namesDirectory = operand === "." || /\/\.?$/.test(operand);
       const root = namesDirectory ? context.fs.statTarget(start) : context.fs.stat(start);
       if (root === null) {
         lost(operand);
@@ -86,7 +86,7 @@ export const find: Command = (context) => {
         needsEmptiness,
         lost,
       };
-      const pattern = globNarrowing(command, start);
+      const pattern = globNarrowing(command);
       if (command.depthFirst) {
         yield* postOrder(walk, deleter);
       } else if (pattern === null || root.type !== "dir") {
@@ -127,7 +127,9 @@ async function* globbed(walk: Walk, pattern: string): ByteStream {
   yield* evaluate(command.expression, rootCandidate, evaluation, rootVisit);
 
   const real = realPrefix(context, start);
-  const pageSize = Math.min(GLOB_PAGE, Math.max(1, (context.limitHint ?? 500) * 2));
+  // A reader's limit sizes the first page only: the pattern may let through many
+  // names that the expression then refuses.
+  let pageSize = Math.min(GLOB_PAGE, Math.max(1, (context.limitHint ?? 500) * 2));
   let after: string | undefined;
   for (;;) {
     const page = context.fs.globPage(
@@ -147,6 +149,7 @@ async function* globbed(walk: Walk, pattern: string): ByteStream {
     }
     if (page.next === null) return;
     after = page.next;
+    pageSize = GLOB_PAGE;
   }
 }
 
@@ -187,9 +190,10 @@ function unreachable(): boolean {
  * narrowed by a case-sensitive `-name`. Types, sizes, times, depths, and
  * `-prune` need the scan's entry metadata; `-o` or `!` could admit paths a
  * GLOB excludes; and an `-exec` may change the tree, which only the scan walk
- * re-reads.
+ * re-reads. The page is bounded by the starting point already; naming it here
+ * would match nothing below a linked one, whose entries have their real path.
  */
-function globNarrowing(command: FindCommand, start: string): string | null {
+function globNarrowing(command: FindCommand): string | null {
   if (command.maxDepth !== null || command.minDepth > 0) return null;
   let tail: string | null = null;
   const conjuncts: Expression[] = [command.expression];
@@ -203,7 +207,7 @@ function globNarrowing(command: FindCommand, start: string): string | null {
     }
   }
   if (tail === null) return null;
-  return sqlGlobFor(`${start === "/" ? "" : escapeGlob(start)}/*${tail}`);
+  return sqlGlobFor(`*${tail}`);
 }
 
 /** The longest trailing run with no fnmatch metacharacter. */

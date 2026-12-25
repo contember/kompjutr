@@ -96,18 +96,23 @@ function copyEntries(context: CommandContext, entries: readonly CopyEntry[]): vo
 
 function copySubtree(context: CommandContext, source: string, target: string): void {
   let after: string | undefined;
+  let root: string | undefined;
   for (;;) {
     const page = context.fs.scan(
       source,
       after === undefined ? { limit: 1_000 } : { after, limit: 1_000 },
     );
-    if (page.length === 0) return;
+    const first = page[0];
+    if (first === undefined) return;
+    // The scan names entries by their real path, which differs below a linked directory.
+    root ??= first.path.startsWith(`${source}/`) ? source : context.fs.realpath(source);
+    const skipped = root === "/" ? 0 : root.length;
 
     copyEntries(
       context,
       page.map((entry) => ({
         source: entry.path,
-        destination: `${target}${entry.path.slice(source.length)}`,
+        destination: `${target}${entry.path.slice(skipped)}`,
       })),
     );
 

@@ -57,7 +57,7 @@ describe("the no-parameter operations baseline", () => {
       ["ls /repo/docs", 2],
       [`find /repo/src -name '*.ts'`, 2],
       ["cat /repo/src/mod00000.ts", 1],
-      ["grep -rl NEEDLE /repo/src --include=*.ts | head -20", 4],
+      ["grep -rl NEEDLE /repo/src --include=*.ts | head -20", 5],
       ["echo hi > /repo/out.txt", 1],
       ["printf '%s\\n' hi >> /repo/out.txt", 1],
       ["ls /repo/docs > /repo/out.txt", 4],

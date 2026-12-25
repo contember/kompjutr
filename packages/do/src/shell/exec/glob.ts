@@ -331,14 +331,22 @@ export function hasGlobMetacharacter(pattern: string): boolean {
   return false;
 }
 
-/** The unquoted text before the first unquoted metacharacter of `pattern`. */
-export function literalPrefix(pattern: string): string {
+/**
+ * `pattern` cut after the last `/` before its first unquoted metacharacter: the
+ * directory it names, unquoted and with its slashes, and the pattern below it.
+ */
+export function splitLiteralDirectory(pattern: string): { typed: string; rest: string } {
   let literal = "";
+  let typed = "";
+  let end = 0;
   for (let index = 0; index < pattern.length; index++) {
     const char = pattern.charAt(index);
-    if (char === "*" || char === "?" || char === "[") return literal;
+    if (char === "*" || char === "?" || char === "[") break;
     if (char === "\\" && index + 1 < pattern.length) index++;
     literal += pattern.charAt(index);
+    if (pattern.charAt(index) !== "/") continue;
+    typed = literal;
+    end = index + 1;
   }
-  return literal;
+  return { typed, rest: pattern.slice(end) };
 }
