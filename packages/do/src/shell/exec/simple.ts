@@ -64,8 +64,12 @@ export async function commandTarget(
         (assignment.append ? (variables.get(assignment.name) ?? "") : "") + value,
       );
     }
-    const status = expansion.status.last ?? 0;
-    return { runner: () => finished(status), env: undefined, release: () => {} };
+    // Read when it runs: a substitution in a redirection target comes after these.
+    return {
+      runner: () => finished(expansion.status.last ?? 0),
+      env: undefined,
+      release: () => {},
+    };
   }
 
   // Reached only through an expanded name; the planner refuses a literal one.

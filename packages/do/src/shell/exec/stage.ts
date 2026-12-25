@@ -32,7 +32,7 @@ import {
   TargetExpansionFailure,
 } from "./redirections.js";
 import type { HeldChunk, OutputDestination, ResolvedRedirections } from "./routing-types.js";
-import { commandTarget, expandCommandWords, type Runner } from "./simple.js";
+import { type CommandTarget, commandTarget, expandCommandWords, type Runner } from "./simple.js";
 import { diagnosticsFor, rethrowAfterCommandCleanup, stageOutput } from "./stage-output.js";
 
 type StageTarget =
@@ -88,7 +88,8 @@ const NO_ARGUMENTS: ExpandedArguments = { argv: [], release: () => {} };
 
 /**
  * Expands the stage's words, binds its redirections, and expands its
- * assignments, in that order. `stdin` is what a command substitution in the
+ * assignments, in that order; without a command the assignments come before the
+ * redirections. `stdin` is what a command substitution in the
  * stage reads: the shell's input for a first stage, else the pipe.
  */
 export async function prepareStage(
@@ -128,6 +129,18 @@ export async function prepareStage(
     location: located(frame, planned.line),
   };
 
+  let assigned: CommandTarget | null = null;
+  if (planned.kind === "command" && name === null) {
+    // With no command left, Bash makes the assignments before it touches any target.
+    try {
+      assigned = await commandTarget(planned, name, expansion, frame, runtime);
+    } catch (error) {
+      expanded.release();
+      if (!(error instanceof ExpansionFailure)) throw error;
+      return failed(error, true);
+    }
+  }
+
   let redirections: ResolvedRedirections;
   try {
     redirections = await resolveRedirections(planned, expansion);
@@ -136,22 +149,12 @@ export async function prepareStage(
       planned.kind !== "command" ||
       (name !== null && frame.shell.functions.has(name)) ||
       expanded.argv.some((word) => resolve(expansion.cwd, word) === path);
-    // With no command left, the write that follows the assignments is the check.
     const harmless =
       name === null || (!runtime.replaced.has(name) && onlyPrints(name, expanded.argv));
     await openRedirectionFiles(redirections, runtime.fs, mayRead, harmless);
   } catch (error) {
     expanded.release();
     if (error instanceof TargetExpansionFailure) return failed(error.failure, error.fatal);
-    if (planned.kind === "command" && name === null) {
-      // Bash makes the assignments before it opens the targets.
-      try {
-        await commandTarget(planned, name, expansion, frame, runtime);
-      } catch (inner) {
-        if (inner instanceof ExpansionFailure) return failed(inner, true);
-        throw inner;
-      }
-    }
     if (error instanceof AmbiguousRedirect) {
       if (!error.dropped) frame.io.stderr.writeBytes(line(`${label.location}: ${error.message}`));
       return { kind: "refused", output: null };
@@ -177,7 +180,7 @@ export async function prepareStage(
     };
   }
   try {
-    const target = await commandTarget(planned, name, expansion, frame, runtime);
+    const target = assigned ?? (await commandTarget(planned, name, expansion, frame, runtime));
     const words = expanded;
     const owned: ExpandedArguments = {
       argv: words.argv,
