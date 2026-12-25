@@ -1,3 +1,5 @@
+import { linkSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SqlDatabase } from "../packages/do/src/db/db.js";
 import type { ScanEntry } from "../packages/do/src/fs/types.js";
@@ -393,6 +395,19 @@ describe("add", () => {
 
     expect(indexLines(workspace.repo)).toEqual(gitIndexLines(fixture));
     expect(lsFiles(workspace.repo)).toEqual(["a.txt"]);
+  });
+
+  it("stages two hard links to one file the way git does", () => {
+    const fixture = newFixture();
+    const workspace = makeRepo("/");
+    writeBoth(workspace, fixture, "a.txt", "linked\n");
+    workspace.worktree.link("/a.txt", "/b.txt");
+    linkSync(join(fixture.dir, "a.txt"), join(fixture.dir, "b.txt"));
+
+    add(workspace.repo, workspace.worktree, { paths: ["a.txt", "b.txt"] });
+    fixture.git("add", "--", "a.txt", "b.txt");
+
+    expect(indexLines(workspace.repo)).toEqual(gitIndexLines(fixture));
   });
 
   it("stages a directory pathspec the way git does", () => {

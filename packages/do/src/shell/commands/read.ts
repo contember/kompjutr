@@ -113,7 +113,7 @@ function readBatch(context: CommandContext, paths: readonly string[], guard: Sam
       deferOversized: true,
     });
   } catch (error) {
-    // A batch holds neither an output being appended to nor two links to one file.
+    // A batch cannot hold an output that is being appended to.
     if (!guard.appends || !hasErrorCode(error, "EIO")) throw error;
     return null;
   }
