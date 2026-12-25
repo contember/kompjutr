@@ -7,11 +7,25 @@
 import { basename, dirname, join } from "../../fs/path.js";
 import type { CopyEntry } from "../../fs/types.js";
 import type { ByteStream } from "../exec/bytes.js";
-import { type Command, type CommandContext, fail, result } from "../exec/context.js";
+import {
+  type BoundedFs,
+  type Command,
+  type CommandContext,
+  fail,
+  result,
+} from "../exec/context.js";
 import { resolve } from "../exec/execute.js";
+import { isFilesystemError } from "../exec/redirections.js";
 import { parseFlags, UsageError } from "./flags.js";
 import { quote } from "./links/output.js";
-import { NOT_A_DIRECTORY, namesDirectory } from "./operand.js";
+import {
+  IS_A_DIRECTORY,
+  NO_SUCH_FILE,
+  NOT_A_DIRECTORY,
+  namesDirectory,
+  type Opened,
+  openForRead,
+} from "./operand.js";
 
 function* nothing(): ByteStream {
   // These commands are silent on success, like their originals.
@@ -146,6 +160,24 @@ export const mv: Command = (context) => {
   return result(nothing());
 };
 
+const NOTHING_THERE: Opened = { kind: "unreadable", reason: NO_SUCH_FILE };
+
+/** What `-f` passes over in silence: nothing there, or a file where a directory should be. */
+function isAbsent(opened: Opened): boolean {
+  return opened.kind === "file" || (opened.kind === "unreadable" && opened.reason === NO_SUCH_FILE);
+}
+
+/** False for a root, a mount and a read-only entry. A rename onto itself changes nothing. */
+function movable(fs: BoundedFs, path: string): boolean {
+  try {
+    fs.rename(path, path);
+    return true;
+  } catch (error) {
+    if (isFilesystemError(error)) return false;
+    throw error;
+  }
+}
+
 export const rm: Command = (context) => {
   try {
     const parsed = parseFlags(context.argv, {
@@ -160,32 +192,12 @@ export const rm: Command = (context) => {
       return force ? result(nothing()) : fail(context, "missing operand", 2);
     }
 
-    let paths: string[] = [];
-    // A range delete: one call, whatever the subtrees hold.
-    const removePending = (): void => {
-      if (paths.length > 0) context.fs.removeFiles(paths, { recursive, force });
-      paths = [];
-    };
+    const paths: string[] = [];
+    const refused: string[] = [];
     let status = 0;
     for (const operand of parsed.operands) {
-      // `x/.` and `x/..` name a directory, and exist, only when `x` is one.
-      const dots = /^((?:.*\/)?)\.\.?\/*$/s.exec(operand);
-      if (dots !== null) {
-        // An earlier operand may take away what stands before the dots. Without `-r` the
-        // command may still stop here, and then nothing is removed.
-        if (recursive && dots[1] !== "") removePending();
-        const type = context.fs.statTarget(resolve(context.cwd, dots[1] ?? ""))?.type;
-        if (force && type !== "dir") continue;
-        const shown = quote(operand.replace(/\/+$/, "/"));
-        if (type === undefined) context.warn(`cannot remove ${shown}: No such file or directory`);
-        else if (type !== "dir") context.warn(`cannot remove ${shown}: ${NOT_A_DIRECTORY}`);
-        else if (!recursive) return fail(context, `cannot remove ${shown}: Is a directory`);
-        else context.warn(`refusing to remove '.' or '..' directory: skipping ${shown}`);
-        status = 1;
-        continue;
-      }
       const path = resolve(context.cwd, operand);
-      const stat = operand === "" ? null : context.fs.stat(path);
+      const stat = context.fs.stat(path);
       if (stat === null) {
         if (force) continue;
         return fail(context, `cannot remove '${operand}': No such file or directory`);
@@ -193,9 +205,41 @@ export const rm: Command = (context) => {
       if (stat.type === "dir" && !recursive) {
         return fail(context, `cannot remove '${operand}': Is a directory`);
       }
-      paths.push(path);
+      const dots = /^((?:.*\/)?)\.\.?\/*$/s.exec(operand);
+      if (dots === null && operand !== "") {
+        paths.push(path);
+        continue;
+      }
+      refused.push(path);
+      // `x/.` and `x/..` name a directory, and exist, only when `x` is one.
+      const before =
+        dots === null
+          ? NOTHING_THERE
+          : openForRead(context.fs, resolve(context.cwd, dots[1] ?? ""));
+      if (force && isAbsent(before)) continue;
+      const shown = quote(operand.replace(/\/+$/, "/"));
+      if (before.kind === "directory" && recursive) {
+        context.warn(`refusing to remove '.' or '..' directory: skipping ${shown}`);
+      } else {
+        const reason =
+          before.kind === "directory"
+            ? IS_A_DIRECTORY
+            : before.kind === "file"
+              ? NOT_A_DIRECTORY
+              : before.reason;
+        context.warn(`cannot remove ${shown}: ${reason}`);
+      }
+      status = 1;
     }
-    removePending();
+
+    // One operand that cannot be removed stops the removal of all, a refused one included.
+    const held =
+      paths.length === 0 ? undefined : refused.find((path) => !movable(context.fs, path));
+    if (held !== undefined) {
+      return fail(context, `cannot remove ${quote(held)}: Device or resource busy`);
+    }
+    // A range delete: one call, whatever the subtree holds.
+    if (paths.length > 0) context.fs.removeFiles(paths, { recursive, force });
     return result(nothing(), status);
   } catch (error) {
     if (error instanceof UsageError) return fail(context, error.message, 2);
