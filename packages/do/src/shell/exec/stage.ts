@@ -136,13 +136,22 @@ export async function prepareStage(
       planned.kind !== "command" ||
       (name !== null && frame.shell.functions.has(name)) ||
       expanded.argv.some((word) => resolve(expansion.cwd, word) === path);
-    // With no command left, Bash reports the target and still makes the assignments.
+    // With no command left, the write that follows the assignments is the check.
     const harmless =
       name === null || (!runtime.replaced.has(name) && onlyPrints(name, expanded.argv));
     await openRedirectionFiles(redirections, runtime.fs, mayRead, harmless);
   } catch (error) {
     expanded.release();
     if (error instanceof TargetExpansionFailure) return failed(error.failure, error.fatal);
+    if (planned.kind === "command" && name === null) {
+      // Bash makes the assignments before it opens the targets.
+      try {
+        await commandTarget(planned, name, expansion, frame, runtime);
+      } catch (inner) {
+        if (inner instanceof ExpansionFailure) return failed(inner, true);
+        throw inner;
+      }
+    }
     if (error instanceof AmbiguousRedirect) {
       if (!error.dropped) frame.io.stderr.writeBytes(line(`${label.location}: ${error.message}`));
       return { kind: "refused", output: null };

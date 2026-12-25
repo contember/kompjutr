@@ -210,12 +210,22 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
     "rm file > file/out/",
     "rm file 2> dir/x/",
     "rm file > dir/x/ > out",
+    "rm file > dir/x/./",
+    "rm file > dir/x/.",
+    "rm file > dir/.",
+    "rm file > nodir/.",
+    'name=1 > dir/; echo "$? [$name]"',
+    'name=1 2> nodir/out; echo "$? [$name]"',
+    'name=1 > nodir/out > out; echo "$? [$name]"',
+    'name=1 > $EMPTY; echo "$? [$name]"',
+    'name=$(rm file; echo 1) 2> nodir/out; echo "$? [$name]"',
+    'name=1 name=2$name < nofile; echo "$? [$name]"',
     "echo x > dir/x/; cat dir/x",
     "for n in 1 2; do rm file > nodir/out; done",
   ])("nor changes anything for it: %j", async (source) => {
     const { ours, bash } = await compareWithBash(`${source}\necho $?; ls . dir; cat file`, {
       tree: { file: "content\n", "dir/x": "" },
-      env: { name: "" },
+      env: { name: "", EMPTY: "" },
     });
     agreeWithBash({ ours, bash });
   });

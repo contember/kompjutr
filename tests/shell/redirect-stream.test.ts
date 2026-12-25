@@ -219,7 +219,9 @@ describe("streamed shell redirects", () => {
       started = true;
       return result((function* (): ByteStream {})());
     };
-    const shell = createShell({ fs, cwd: "/repo", commands: new Map([[name, command]]) });
+    const commands = new Map([[name, command]]);
+    const shell = createShell({ fs, cwd: "/repo", commands });
+    commands.clear();
     expect(await shell.run(`${name} hi > missing/x`)).toMatchObject({ exitCode: 1 });
     expect(started).toBe(false);
   });

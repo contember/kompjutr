@@ -56,9 +56,9 @@ owns its redirections:
 - A command whose redirection cannot be opened never starts, as in Bash:
   `rm f > missing/x` keeps `f`. Opening an output is one operation before the
   command and creates a missing file. The shell's own `echo` without an option
-  and `printf` whose format holds only text, `%s`, `%%`, `\n`, and `\t` do
-  nothing besides printing, so for them the write is the check and the operation
-  is saved. A command that a consumer registers under these names is opened for.
+  and `printf` whose format is not empty, does not start with `-`, and holds only
+  text, `%s`, `%%`, `\n`, and `\t` do nothing besides printing, so for them the
+  write is the check and the operation is saved. A command that a consumer registers under these names is opened for.
 - The last stdout file keeps its content until the write replaces it, so a run
   aborted in the middle of the output, by a limit or a thrown error, leaves it as
   it was. A command that fails with a status replaces it. It is truncated before the command runs, as in

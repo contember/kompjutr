@@ -203,7 +203,7 @@ export async function openRedirectionFiles(
       : undefined;
   let passed: FileDestination | undefined;
   for (const file of redirections.files) {
-    if (file.kind === "file" && file.operand.endsWith("/")) refuseDirectory(fs, file);
+    if (file.kind === "file" && /\/\.?$/.test(file.operand)) refuseDirectory(fs, file);
     if (file.kind === "file" && file === deferred) {
       // A command that cannot open its output must not run. When all it does is
       // print, the write finds that out as well.
@@ -225,10 +225,11 @@ export async function openRedirectionFiles(
   }
 }
 
-/** The resolved path has lost the trailing slash, which no output file may have. */
+/** The resolved path has lost the trailing `/` or `/.`, which no output file may have. */
 function refuseDirectory(fs: BoundedFs, file: FileDestination): never {
   try {
-    const parent = fs.stat(fs.realpath(dirname(file.path)));
+    const within = /\/\.\/*$/.test(file.operand) ? file.path : dirname(file.path);
+    const parent = fs.stat(fs.realpath(within));
     if (parent === null) throw filesystemError("ENOENT", "no such file or directory", file.path);
     if (parent.type === "dir") throw filesystemError("EISDIR", "is a directory", file.path);
     throw filesystemError("ENOTDIR", "not a directory", file.path);
