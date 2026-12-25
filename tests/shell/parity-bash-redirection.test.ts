@@ -269,6 +269,56 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
     await compare(source, { file: "content\n", other: "old\n", "dir/x": "" });
   });
 
+  // The output belongs to the file that was opened, whatever has its name at the end.
+  it.each([
+    "{ mv t log; echo x; } > log; cat log; ls",
+    "{ mv t log; echo x; } >> log; cat log; ls",
+    "ln -vf t log > log; cat log; cat t",
+    "find t -exec mv {} log \\; -print > log; cat log; ls",
+    "find . -type f -empty -exec ln -f t {} \\; -print > report; cat report; cat t",
+    "{ mv log kept; echo x; } > log; cat kept; ls",
+    "{ mv log kept; echo x; } >> log; cat kept; ls",
+    "{ mv dir moved; echo x; } > dir/x; cat moved/x; ls",
+    "{ ln log hard; rm log; echo x; } > log; cat hard; ls",
+    "{ rm log; echo x; } > log; ls",
+    "{ rm log; echo new > log; echo x; } >> log; cat log",
+    "{ rm -r dir; mkdir dir; echo x; } > dir/x; ls dir",
+    "{ mv log kept; mv t log; echo x; } > log; cat kept log",
+    "{ mv t log; rm nofile; } 2> log; cat log",
+    "{ mv t log; rm nofile; echo x; } > log 2>&1; cat log",
+    "{ mv t log; rm nofile; echo x; } > out 2> log; cat out log",
+    "swap() { mv t log; echo x; }; swap > log; cat log",
+    "ln -s log link; { mv t log; echo x; } > link; cat log",
+    "{ cp t log; echo x; } >> log; cat log",
+    "{ cat t > log; echo x; } >> log; cat log",
+    "ln log alias; cp t log > alias; cat log; cat alias",
+    "ln log alias; echo t | xargs -I{} cp {} log > alias; cat log",
+    "ln log alias; find t -exec cp {} log \\; > alias; cat log",
+    "mkdir -p src out/src; echo A > src/a; echo B > src/b; ln log out/src/a; ln log out/src/b; { cp -r src out; echo ok; } >> out/src/b; cat out/src/b; cat log",
+  ])("writes to the file it opened: %j", async (source) => {
+    await compare(source, { t: "data\n", log: "old\n", "dir/x": "dir\n" });
+  });
+
+  it.each([
+    "ln log hard; cp t log; cat hard; cat log",
+    "ln dir/log hard; cp -r new/dir .; cat hard",
+    "chmod 755 t; cp t log; stat -c %a log",
+    "chmod 600 log; cp t log; stat -c %a log",
+    "chmod 755 t; cp t fresh; stat -c %a fresh",
+    "cp empty log; stat -c %s log; cp t empty; cat empty",
+    "ln t twin; cp t log; cat log; rm t; cat twin",
+    "mkdir -p src out/src; echo A > src/a; echo B > src/b; ln log out/src/a; ln log out/src/b; cp -r src out; cat out/src/a; cat out/src/b; cat log",
+    "mkdir -p src out/src; echo A > src/a; echo B > src/b; ln src/b out/src/a; cp -r src out; cat out/src/a; cat out/src/b; cat src/b",
+  ])("cp writes into the file that is there: %j", async (source) => {
+    await compare(source, {
+      t: "data\n",
+      log: "old log\n",
+      empty: "",
+      "dir/log": "old\n",
+      "new/dir/log": "new\n",
+    });
+  });
+
   it("fails only the stage of an ambiguous target", async () => {
     agreeWithBash(await compareWithBash("echo x > $EMPTY | cat; echo $?", { env: { EMPTY: "" } }));
   });

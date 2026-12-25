@@ -19,7 +19,7 @@ import {
   scan as scanPage,
 } from "./store/scan.js";
 import { discoverFilesContaining } from "./store/search.js";
-import { writeFileStream as writeStoredStream } from "./store/stream-write.js";
+import { writeOpenedFile, writeFileStream as writeStoredStream } from "./store/stream-write.js";
 import { subtreeRev } from "./store/subtree.js";
 import { TOUCH_PATH_LIMIT, touchFiles as touchStoredFiles } from "./store/touch.js";
 import {
@@ -48,6 +48,18 @@ import type {
   WriteEntry,
   WriteOptions,
 } from "./types.js";
+
+function writeStream(
+  db: SqlDatabase,
+  path: string,
+  chunks: Iterable<Uint8Array>,
+  { append = false, inode }: StreamWriteOptions,
+  mtime: number,
+): number {
+  return inode === undefined
+    ? writeStoredStream(db, realpath(db, path), chunks, append, mtime)
+    : writeOpenedFile(db, { inode }, chunks, append, mtime);
+}
 
 /** Open the standalone filesystem over one Durable Object SQLite database. */
 export function createFilesystem(db: SqlDatabase, options: FilesystemOptions = {}): Filesystem {
@@ -153,13 +165,10 @@ export function createFilesystem(db: SqlDatabase, options: FilesystemOptions = {
       touchStoredFiles(db, realpaths(db, paths), touchOptions.mtime ?? now(), touchOptions.create);
       if (paths.length > 0) mutated();
     },
-    writeFileStream(
-      path: string,
-      chunks: Iterable<Uint8Array>,
-      streamOptions: StreamWriteOptions = {},
-    ): void {
-      writeStoredStream(db, realpath(db, path), chunks, streamOptions.append === true, now());
+    writeFileStream(path, chunks, streamOptions = {}): number {
+      const inode = writeStream(db, path, chunks, streamOptions, now());
       mutated();
+      return inode;
     },
     makeDirectories(paths: readonly string[]): void {
       makeStoredDirectories(db, paths, now);

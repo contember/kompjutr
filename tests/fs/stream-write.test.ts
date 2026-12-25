@@ -22,10 +22,6 @@ class LateChunkFailureDatabase implements SqlDatabase {
   ) {}
 
   run(query: string, ...bindings: unknown[]): void {
-    if (query.includes("INSERT INTO fs_chunks")) {
-      this.chunkWrites++;
-      if (this.chunkWrites === this.failAt) throw new Error("injected late chunk failure");
-    }
     this.inner.run(query, ...bindings);
   }
 
@@ -38,6 +34,10 @@ class LateChunkFailureDatabase implements SqlDatabase {
   }
 
   scalar<T>(query: string, ...bindings: unknown[]): T | undefined {
+    if (query.includes("INSERT INTO fs_chunks")) {
+      this.chunkWrites++;
+      if (this.chunkWrites === this.failAt) throw new Error("injected late chunk failure");
+    }
     return this.inner.scalar<T>(query, ...bindings);
   }
 
@@ -137,6 +137,86 @@ describe("Filesystem.writeFileStream", () => {
 
     expect(seen).toEqual([0, null]);
     expect(DECODER.decode(fs.readFile("/file"))).toBe("new");
+  });
+
+  it("writes to a file by its inode, under whatever name it has", () => {
+    const { db, fs } = open();
+    const inode = fs.writeFileStream("/file", [ENCODER.encode("one")]);
+    expect(fs.stat("/file")?.ino).toBe(inode);
+    fs.rename("/file", "/moved");
+    fs.writeFile("/file", ENCODER.encode("another"));
+
+    expect(fs.writeFileStream("/file", [ENCODER.encode("two")], { append: true, inode })).toBe(
+      inode,
+    );
+    expect(DECODER.decode(fs.readFile("/moved"))).toBe("onetwo");
+    fs.writeFileStream("/file", [ENCODER.encode("three")], { inode });
+    expect(DECODER.decode(fs.readFile("/moved"))).toBe("three");
+
+    fs.unlink("/moved");
+    const before = fs.rev();
+    let pulled = 0;
+    const chunks = (function* (): Generator<Uint8Array, void, undefined> {
+      for (; pulled < 3; pulled++) yield ENCODER.encode("gone");
+    })();
+    fs.writeFileStream("/file", chunks, { append: true, inode });
+    expect(pulled).toBe(3);
+    expect(fs.rev()).toBe(before);
+    expect(DECODER.decode(fs.readFile("/file"))).toBe("another");
+    expect(db.scalar("SELECT count(*) FROM fs_chunks WHERE inode = ?", inode)).toBe(0);
+  });
+
+  it("goes on from the end when the source writes the file itself", () => {
+    const { db, fs } = open();
+    const second = createFilesystem(db);
+    fs.writeFiles([
+      { path: "/log", bytes: ENCODER.encode("old") },
+      { path: "/src", bytes: ENCODER.encode("longer") },
+    ]);
+    const inode = fs.stat("/log")?.ino;
+    const during = (change: () => void) =>
+      (function* (): Generator<Uint8Array, void, undefined> {
+        yield ENCODER.encode("1");
+        change();
+        yield ENCODER.encode("2");
+        change();
+      })();
+    const copy = (): void => {
+      second.copyFiles([{ source: "/src", destination: "/log" }], { inPlace: true });
+    };
+    fs.writeFileStream("/log", during(copy), { append: true, inode });
+    expect(DECODER.decode(fs.readFile("/log"))).toBe("longer");
+    fs.writeFileStream(
+      "/log",
+      during(() => second.touchFiles(["/src"])),
+      { append: true, inode },
+    );
+    expect(DECODER.decode(fs.readFile("/log"))).toBe("longer12");
+  });
+
+  it("leaves nothing behind when the source removes or renames the file", () => {
+    const { db, fs } = open();
+    fs.mkdir("/a");
+    const inode = fs.writeFileStream("/a/file", [ENCODER.encode("one")]);
+    const moving = (function* (): Generator<Uint8Array, void, undefined> {
+      yield ENCODER.encode("two");
+      fs.rename("/a", "/b");
+      yield ENCODER.encode("three");
+    })();
+    const before = fs.rev();
+    fs.writeFileStream("/a/file", moving, { append: true, inode });
+    expect(DECODER.decode(fs.readFile("/b/file"))).toBe("onetwothree");
+    // One revision for the rename, the later one for the write.
+    expect(fs.subtreeRev(fs.realpath("/b"))).toBe(before + 2);
+
+    const removing = (function* (): Generator<Uint8Array, void, undefined> {
+      yield new Uint8Array(CHUNK_SIZE);
+      createFilesystem(db).unlink("/b/file");
+      yield new Uint8Array(CHUNK_SIZE);
+    })();
+    fs.writeFileStream("/b/file", removing, { inode });
+    expect(fs.exists("/b/file")).toBe(false);
+    expect(db.scalar("SELECT count(*) FROM fs_chunks WHERE inode = ?", inode)).toBe(0);
   });
 
   it("rolls back an overwrite when the source throws after the former 96 MiB limit", () => {

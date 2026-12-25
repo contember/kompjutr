@@ -101,6 +101,59 @@ describe("Filesystem.copyFiles", () => {
     expect(fs.readFile("/destination")).toEqual(fs.readFile("/source"));
   });
 
+  it("writes into an existing file in place", () => {
+    const { fs } = open();
+    fs.writeFiles([
+      { path: "/new", bytes: new Uint8Array(CHUNK_SIZE + 3).fill(7), mode: 0o755 },
+      { path: "/a", bytes: new Uint8Array(CHUNK_SIZE * 2).fill(9), mode: 0o600 },
+    ]);
+    fs.link("/a", "/a-link");
+    const inode = fs.stat("/a")?.ino;
+
+    fs.copyFiles([{ source: "/new", destination: "/a" }], { inPlace: true });
+    expect(fs.readFile("/a-link")).toEqual(fs.readFile("/new"));
+    expect(fs.stat("/a")).toMatchObject({ ino: inode, mode: 0o100600, nlink: 2 });
+  });
+
+  it.each([1, 1_000])("copies in place as if one by one, with a budget of %i", (budget) => {
+    const { fs } = open();
+    const copy = (...entries: ReadonlyArray<readonly [string, string]>): void => {
+      let remaining = entries.map(([source, destination]) => ({ source, destination }));
+      while (remaining.length > 0) {
+        remaining = fs.copyFiles(remaining, { budget, inPlace: true }).remaining;
+      }
+    };
+    const read = (path: string): string => DECODER.decode(fs.readFile(path));
+    fs.writeFiles(
+      ["a", "b", "c", "d"].map((name) => ({ path: `/${name}`, bytes: ENCODER.encode(name) })),
+    );
+    fs.link("/c", "/c-link");
+    fs.link("/b", "/b-link");
+
+    // Both names of one file are written: the last copy stays.
+    copy(["/a", "/c"], ["/b", "/c-link"]);
+    expect([read("/c"), read("/c-link"), fs.stat("/c")?.nlink]).toEqual(["b", "b", 2]);
+    // The second copy reads what the first one wrote, the third writes what the second read.
+    copy(["/a", "/b"], ["/b", "/d"], ["/c", "/b-link"]);
+    expect([read("/b"), read("/d")]).toEqual(["b", "a"]);
+  });
+
+  it("creates the parents a shortened batch needs", () => {
+    const { fs } = open();
+    fs.writeFiles(["a", "c"].map((name) => ({ path: `/${name}`, bytes: ENCODER.encode(name) })));
+    fs.link("/c", "/c-link");
+    fs.mkdir("/dir");
+    const entries = [
+      { source: "/a", destination: "/new/child" },
+      { source: "/a", destination: "/c" },
+      { source: "/a", destination: "/c-link" },
+      { source: "/dir", destination: "/new" },
+    ];
+    expect(fs.copyFiles(entries, { inPlace: true }).remaining).toEqual(entries.slice(2));
+    expect(fs.stat("/new")?.type).toBe("dir");
+    expect(DECODER.decode(fs.readFile("/new/child"))).toBe("a");
+  });
+
   it("rejects copying a directory inside itself before mutation", () => {
     const { fs } = open();
     fs.writeFiles([{ path: "/source/file", bytes: ENCODER.encode("x") }]);

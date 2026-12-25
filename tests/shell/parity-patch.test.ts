@@ -1149,7 +1149,7 @@ describe("patch bounds and failure handling", () => {
     let heapAtWrite = 0;
     fs.writeFileStream = (path, chunks, options) => {
       if (path === "/repo/f") heapAtWrite = process.memoryUsage().heapUsed;
-      write(path, chunks, options);
+      return write(path, chunks, options);
     };
     gc();
     const before = process.memoryUsage().heapUsed;
@@ -1322,7 +1322,7 @@ describe("patch bounds and failure handling", () => {
         gc();
         heapAtWrite = process.memoryUsage().heapUsed;
       }
-      write(path, chunks, options);
+      return write(path, chunks, options);
     };
     gc();
     const before = process.memoryUsage().heapUsed;

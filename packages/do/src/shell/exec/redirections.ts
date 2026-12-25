@@ -167,6 +167,7 @@ export async function resolveRedirections(
                 append: redirection.append,
                 stderr,
                 opened: false,
+                inode: undefined,
               };
     if (destination.kind === "file") files.push(destination);
     if (redirection.fd === 1) stdout = destination;
@@ -275,8 +276,9 @@ export async function reportRedirectionFailure(
   if (destination.kind === "diagnostic") shellStderr.writeBytes(message);
   if (destination.kind !== "file") return null;
   try {
-    fs.writeFileStream(destination.path, [message], {
+    destination.inode = fs.writeFileStream(destination.path, [message], {
       append: destination.append || destination.opened,
+      inode: destination.inode,
     });
     destination.opened = true;
   } catch (error) {
@@ -306,7 +308,7 @@ export async function routeStageOutput(
   } else {
     const file = redirections.stdout;
     const written = protectUpstream(stdout);
-    // An opened file is complete when nothing more comes, and the command may have removed it.
+    // An opened file is complete when nothing more comes.
     const stream = file.opened ? await unlessEmpty(written) : written;
     if (stream !== null) await writeFile(fs, file, file.append || file.opened, stream);
     file.opened = true;
@@ -438,7 +440,7 @@ async function writeFile(
   stream: ByteStream,
 ): Promise<void> {
   try {
-    await writeStream(fs, file.path, append, stream);
+    await writeStream(fs, file, append, stream);
   } catch (error) {
     if (isFilesystemError(error)) throw new RedirectionFailure(file.operand, error, file.stderr);
     throw error;
@@ -447,18 +449,12 @@ async function writeFile(
 
 async function writeStream(
   fs: BoundedFs,
-  path: string,
+  file: FileDestination,
   append: boolean,
   stream: ByteStream,
 ): Promise<void> {
-  if (path === "/dev/null") {
-    for await (const _chunk of stream) {
-      // Drain so lazy status and diagnostics still settle.
-    }
-    return;
-  }
   if (!isAsyncByteStream(stream)) {
-    fs.writeFileStream(path, stream, { append });
+    file.inode = fs.writeFileStream(file.path, stream, { append, inode: file.inode });
     return;
   }
   const chunks: Uint8Array[] = [];
@@ -468,7 +464,7 @@ async function writeStream(
       releases.push(fs.retained.retain(chunk.length, "async redirect"));
       chunks.push(chunk.slice());
     }
-    fs.writeFileStream(path, chunks, { append });
+    file.inode = fs.writeFileStream(file.path, chunks, { append, inode: file.inode });
   } finally {
     for (const release of releases) release();
   }

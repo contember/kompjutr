@@ -67,6 +67,10 @@ owns its redirections:
   or a word of a simple command naming the same path, a compound command, or a
   function call. A read the words do not name (`xargs`, `find -exec`, a recursive
   search) still sees the old content.
+- The output goes to the file that was opened, as through a descriptor. When the
+  command renames it, the text follows (`{ mv log log.1; echo x; } > log` writes to
+  `log.1`); when it removes or replaces it, the text is dropped, and the file that
+  has the name by then stays as it is.
 - `&> file`, `&>> file`, `>& file`, and `1>& file` are `> file 2>&1` and
   `>> file 2>&1`.
 - `2>/dev/null` drops diagnostics without allocating an intermediate buffer.
@@ -290,7 +294,7 @@ jq 1.8.1. A row names the reference where it differs from that list.
 | `ls` | `-l`, `-a`, `-A`, `-1`, `-R`, `-d`, `-h`. Output is one entry per line. Missing operands are reported, then files, then directories, each group in name order. `-l` prints its own stable fields, not GNU's owner and date columns; `-h` prints its size as uutils does (powers of 1024, rounded up, one decimal below 10). `-R` groups follow path byte order. A symlink to a directory is listed as that directory, except under `-d` and `-l` without a trailing slash; with one, a symlink to anything else is an error. |
 | `find` | Several starting points (default `.`); `-name`, `-iname`, `-path`, `-ipath`, `-type f\|d\|l` with comma lists, `-maxdepth`, `-mindepth`, `-depth`/`-d`, `-prune`, `-size [+-]N[cwbkMG]`, `-empty`, `-newer FILE`, `-mmin [+-]N`, `-mtime [+-]N`, `-print`, `-print0`, `-delete`, `-exec CMD … \;`, `-exec CMD … {} +`, `-true`, `-false`; `!`/`-not`, `-a`/`-and`, `-o`/`-or`, and parentheses. Without an action the expression prints. See [find actions](#find-actions). Malformed expressions exit 1 with GNU's diagnostics; `-execdir`, `-ok`, `-okdir`, `-regex`, access- and change-time tests (`-atime`, `-amin`, `-ctime`, `-cmin`, `-anewer`, `-cnewer`, `-newerXY`, `-used`, `-daystart`), and other predicates are refused with status 2: the filesystem keeps only mtime. Results follow path byte order, where GNU follows readdir. |
 | `stat` | One or more paths; without a format, stable text fields for file, size, type, mode, and mtime. `-c`/`--format` (a newline after each file) and `--printf` (with uutils' `\NNN`, `\xHH`, `\a \b \f \n \r \t \\ \"` escapes) take `%n %N %s %F %a %A %h %i %Y %y %%`; `-L` follows symlinks. Times are UTC. A directory's size is the filesystem's 0 and its link count 1, where a Linux host reports a block and 2 plus its subdirectories. Other directives (other times, owners, blocks, devices) and widths are refused, because the filesystem keeps none of them. |
-| `cp` | Files and `-r`/`-R`/`--recursive` trees. Metadata and content identity are preserved. A source that cannot be copied (missing, or a directory without `-r`) is reported by its operand and skipped; the rest are copied and the status is 1. A destination whose directory does not exist fails the same way (uutils' message); `cp` never creates directories. |
+| `cp` | Files and `-r`/`-R`/`--recursive` trees. Metadata and content identity are preserved. An existing file is written into: it keeps its mode, its hard links, and an output opened on it. A source that cannot be copied (missing, or a directory without `-r`) is reported by its operand and skipped; the rest are copied and the status is 1. A destination whose directory does not exist fails the same way (uutils' message); `cp` never creates directories. |
 | `mv` | One or more sources and one destination; no options. |
 | `rm` | `-r`/`-R`/`--recursive`, `-f`/`--force`. |
 | `mkdir` | `-p`/`--parents`. |

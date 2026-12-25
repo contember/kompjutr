@@ -15,7 +15,7 @@ import { normalize } from "../path.js";
 import { COPY_ENTRY_LIMIT, copyFiles as storeCopyFiles } from "../store/copy.js";
 import { removeFiles as storeRemoveFiles } from "../store/remove.js";
 import { type ConfinementBreach, resolveManyWithin, resolveWithin } from "../store/resolve.js";
-import { writeFileStream as storeWriteStream } from "../store/stream-write.js";
+import { writeFileStream as storeWriteStream, writeOpenedFile } from "../store/stream-write.js";
 import { touchFiles as storeTouchFiles, TOUCH_PATH_LIMIT } from "../store/touch.js";
 import { writeFiles as storeWriteFiles } from "../store/write.js";
 import type {
@@ -31,7 +31,7 @@ import type {
 } from "../types.js";
 import { missing, readOnly, type ViewContext } from "./context.js";
 import type { Location } from "./locate.js";
-import type { Mount } from "./mounts.js";
+import { inSource, type Mount } from "./mounts.js";
 
 /** What an absent target means for this call. */
 type Absent =
@@ -238,11 +238,21 @@ export function writeFileStreamOf(
   path: string,
   chunks: Iterable<Uint8Array>,
   options: StreamWriteOptions,
-): void {
+): number {
+  const append = options.append === true;
+  if (options.inode !== undefined) {
+    const mounts = context.table.mounts.filter((mount) => mount.mode === "rw");
+    // A name outside the read-write mounts must not make the file writable here.
+    const shown = (real: string): boolean => mounts.some((mount) => inSource(mount, real));
+    const opened = { inode: options.inode, shown };
+    return context.translating(mounts, () =>
+      writeOpenedFile(context.db, opened, chunks, append, context.now()),
+    );
+  }
   const { mount, real } = writable(context, path, "parent");
-  context.translating([mount], () => {
+  return context.translating([mount], () => {
     const target = unwrap(resolveWithin(context.db, mount.source, real, true, mount.top), path);
-    storeWriteStream(context.db, target, chunks, options.append === true, context.now());
+    return storeWriteStream(context.db, target, chunks, append, context.now());
   });
 }
 
