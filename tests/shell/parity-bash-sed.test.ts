@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import { createFilesystem } from "../../packages/do/src/fs/filesystem.js";
+import { bytesAsText, textAsBytes } from "../../packages/do/src/shell/exec/utf8.js";
 import { createShell } from "../../packages/do/src/shell/index.js";
 import { TestDatabase } from "../helpers/db.js";
 import {
@@ -120,6 +121,58 @@ describe.skipIf(!REAL_BASH)("sed matches GNU sed", () => {
     "sed 's/a/b/0' f.txt",
   ])("reports GNU diagnostics: %j", async (source) => {
     await compare(source);
+  });
+});
+
+describe.skipIf(!REAL_BASH)("sed keeps bytes that are not UTF-8", () => {
+  it.each([
+    "sed s/xx/yy/ cp1250",
+    "sed -i s/kus/pes/ cp1250; cat cp1250",
+    "sed -i 1d cp1250; cat cp1250",
+    "sed -i s/nic/nic/ binary; cat binary",
+    "sed s/a/b/ binary",
+    "sed 's/k.n/X/' cp1250",
+    "sed 's/k[^u]/X/g' cp1250",
+    "sed 's/\\(k\\)\\(.*\\)/<\\2|\\1>/' cp1250",
+    "sed 's/[a-z]*$/[&]/' cp1250",
+    "sed -n '/k.n/p' cp1250",
+    "sed 's/$/!/;a after' cp1250",
+    "sed 's/x/y/' broken",
+    "ln -s cp1250 l; sed -i s/kus/pes/ l; cat l cp1250",
+    "sed s/kus/pes/ cp1250 > out; cat out",
+    "printf 'a\\360\\237\\230\\200\\350b\\357\\277\\275' | sed 's/b/c/'",
+  ])("%j", async (source) => {
+    agreeWithBash(
+      await compareWithBash(source, {
+        tree: {
+          // "kůň", "žlutý kus" in windows-1250.
+          cp1250: Uint8Array.of(
+            ...[0x6b, 0xf9, 0x6e, 0x0a, 0x9e, 0x6c, 0x75, 0x74, 0xfd, 0x20, 0x6b, 0x75, 0x73, 0x0a],
+          ),
+          binary: Uint8Array.from({ length: 512 }, (_, index) => index % 256),
+          // Cut short, too long, a surrogate, past the last code point, a lone continuation.
+          broken: Uint8Array.of(
+            ...[0xe2, 0x82, 0x78, 0xc0, 0xaf, 0xed, 0xa0, 0x80, 0xf4, 0x90, 0x80, 0x80, 0xbf, 0xf0],
+          ),
+        },
+      }),
+    );
+  });
+
+  it("brings back every byte sequence", () => {
+    let seed = 7;
+    const next = (): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed >>> 16;
+    };
+    // Mostly lead and continuation bytes, so that whole and cut sequences meet.
+    const likely = [0x41, 0x80, 0xbf, 0xc3, 0xe0, 0xa0, 0xed, 0xef, 0xbd, 0xf0, 0x90, 0xf4, 0x8f];
+    for (let round = 0; round < 5_000; round++) {
+      const bytes = Uint8Array.from({ length: next() % 12 }, () =>
+        next() % 4 === 0 ? next() % 256 : (likely[next() % likely.length] ?? 0),
+      );
+      expect(textAsBytes(bytesAsText(bytes))).toEqual(bytes);
+    }
   });
 });
 

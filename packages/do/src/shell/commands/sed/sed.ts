@@ -1,10 +1,11 @@
 // `sed` over stdin or files as one stream, or with `-i` over each file in
-// place. Lines are decoded one at a time; `$` needs one line of lookahead.
+// place. Lines are decoded one at a time, keeping the bytes that are not UTF-8;
+// `$` needs one line of lookahead.
 // `-i` holds a file's output against the retained budget and publishes it
 // once, so a failed script leaves the file unchanged.
 
 import type { Stat } from "../../../fs/types.js";
-import { type ByteStream, concat, decode, empty, encode, NEWLINE } from "../../exec/bytes.js";
+import { type ByteStream, concat, empty, NEWLINE } from "../../exec/bytes.js";
 import {
   type Command,
   type CommandContext,
@@ -13,6 +14,7 @@ import {
 } from "../../exec/context.js";
 import { resolve } from "../../exec/execute.js";
 import { isFilesystemError } from "../../exec/redirections.js";
+import { bytesAsText, textAsBytes } from "../../exec/utf8.js";
 import { parseFlags, UsageError } from "../flags.js";
 import { IS_A_DIRECTORY, NOT_A_DIRECTORY, openForRead } from "../operand.js";
 import { streamFile } from "../read.js";
@@ -250,7 +252,7 @@ class Run {
   }
 
   #write(text: string, terminated: boolean): Uint8Array {
-    const bytes = encode(`${this.#owed ? "\n" : ""}${text}${terminated ? "\n" : ""}`);
+    const bytes = textAsBytes(`${this.#owed ? "\n" : ""}${text}${terminated ? "\n" : ""}`);
     this.#owed = !terminated;
     return bytes;
   }
@@ -356,7 +358,7 @@ async function* records(
     for (const release of partialRelease) release();
     partial = [];
     partialRelease = [];
-    return { text: decode(bytes), terminated };
+    return { text: bytesAsText(bytes), terminated };
   };
   for (const source of sources) {
     for await (const chunk of source) {

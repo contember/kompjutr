@@ -1,4 +1,5 @@
 import type { RetainedBudget } from "../../exec/context.js";
+import { sequenceWidth } from "../../exec/utf8.js";
 
 const DECODER = new TextDecoder("utf-8", { ignoreBOM: true });
 const STRICT_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -69,26 +70,4 @@ export function searchText(bytes: Uint8Array, retained: RetainedBudget): SearchT
     releaseText();
     throw error;
   }
-}
-
-/** Consume the same maximal malformed prefix as the platform UTF-8 decoder. */
-function sequenceWidth(bytes: Uint8Array, offset: number): number {
-  const lead = bytes[offset] ?? 0;
-  const width =
-    lead >= 0xc2 && lead <= 0xdf
-      ? 2
-      : lead >= 0xe0 && lead <= 0xef
-        ? 3
-        : lead >= 0xf0 && lead <= 0xf4
-          ? 4
-          : 1;
-  for (let index = 1; index < width; index++) {
-    const byte = bytes[offset + index];
-    const minimum =
-      index === 1 && lead === 0xe0 ? 0xa0 : index === 1 && lead === 0xf0 ? 0x90 : 0x80;
-    const maximum =
-      index === 1 && lead === 0xed ? 0x9f : index === 1 && lead === 0xf4 ? 0x8f : 0xbf;
-    if (byte === undefined || byte < minimum || byte > maximum) return index;
-  }
-  return width;
 }
