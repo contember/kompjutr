@@ -159,6 +159,26 @@ describe.skipIf(!REAL_BASH)("sed keeps bytes that are not UTF-8", () => {
     );
   });
 
+  // An escape that JavaScript refuses in a Unicode pattern must not halve a character.
+  it.each([
+    "LC_ALL=C.UTF-8 sed 's/.\\-//' emoji",
+    "LC_ALL=C.UTF-8 sed '2s/\\-.//' emoji",
+    "LC_ALL=C.UTF-8 sed -n 's/.\\-//; /^../=' emoji",
+    "LC_ALL=C.UTF-8 sed -E 's/(.)(.)\\-/\\2\\1/' emoji",
+    "LC_ALL=C.UTF-8 sed -E '2s/[^\\-]\\ ?/<&>/g' emoji",
+  ])("%j on characters above U+FFFF", async (source) => {
+    agreeWithBash(
+      await compareWithBash(source, {
+        tree: {
+          // "💡-", a byte that is not UTF-8, and "-💡".
+          emoji: Uint8Array.of(
+            ...[0xf0, 0x9f, 0x92, 0xa1, 0x2d, 0xff, 0x0a, 0x2d, 0xf0, 0x9f, 0x92, 0xa1],
+          ),
+        },
+      }),
+    );
+  });
+
   it("brings back every byte sequence", () => {
     let seed = 7;
     const next = (): number => {

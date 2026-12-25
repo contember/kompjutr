@@ -85,8 +85,8 @@ export function bytesAsText(bytes: Uint8Array): string {
 
 /** The bytes of a text from `bytesAsText`, edited or not. */
 export function textAsBytes(text: string): Uint8Array {
-  const malformed = [...text.matchAll(/[\udc80-\udcff]/gu)];
-  if (malformed.length === 0) return encode(text);
+  const malformed = /[\udc80-\udcff]/gu;
+  if (!malformed.test(text)) return encode(text);
   const bytes = new Uint8Array(utf8Bytes(text));
   let length = 0;
   let copied = 0;
@@ -95,11 +95,13 @@ export function textAsBytes(text: string): Uint8Array {
     bytes.set(piece, length);
     length += piece.length;
   };
-  for (const { index } of malformed) {
-    copy(index);
+  malformed.lastIndex = 0;
+  while (malformed.test(text)) {
+    const index = malformed.lastIndex - 1;
+    if (index > copied) copy(index);
     bytes[length++] = text.charCodeAt(index) - MALFORMED;
     copied = index + 1;
   }
   copy(text.length);
-  return bytes.subarray(0, length);
+  return bytes.slice(0, length);
 }
