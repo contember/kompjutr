@@ -10,7 +10,7 @@ import {
   result,
 } from "../../exec/context.js";
 import { strerror } from "../../exec/errno.js";
-import { resolve } from "../../exec/operand-path.js";
+import { hasParentStep, type PathBase, physicalBase, resolve } from "../../exec/operand-path.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 import { finalComponent } from "../operand.js";
 import { ClapError, has, missingRequired, type OptionSpec, parseOptions } from "./options.js";
@@ -57,10 +57,13 @@ function run(context: CommandContext): CommandResult {
 
   const output = new HeldOutput(context);
   let status = 0;
+  // Each removal may take the link or the directory the next one starts from.
+  const later = settings.parents ? parsed.operands : parsed.operands.slice(1);
+  const from = physicalBase(context, later, hasParentStep);
   for (const operand of parsed.operands) {
     let current: string | null = operand;
     while (current !== null) {
-      const failure = removeOne(context, output, settings, current);
+      const failure = removeOne(context, from, output, settings, current);
       if (failure !== null) {
         if (!(settings.ignoreNonEmpty && failure === "Directory not empty")) {
           context.warn(`failed to remove ${quote(current)}: ${failure}`);
@@ -77,12 +80,13 @@ function run(context: CommandContext): CommandResult {
 /** Remove one directory; the failure text, or null on success. */
 function removeOne(
   context: CommandContext,
+  from: PathBase,
   output: HeldOutput,
   settings: Settings,
   operand: string,
 ): string | null {
   if (settings.verbose) output.write(`rmdir: removing directory, ${quote(operand)}\n`);
-  const path = resolve(context, operand);
+  const path = resolve(from, operand);
   try {
     // resolve() drops a final `.`, `..`, or slash, so the kernel's answers for
     // them are decided here.

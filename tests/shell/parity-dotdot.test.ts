@@ -303,6 +303,26 @@ describe.skipIf(!REAL_BASH)("a command that removes the way to its own directory
     `${MOVED}; cd ld/s; mv "$W/a/ld" ../f "$W" | cat; cat "$W/f"`,
     `${MOVED}; cd ld/s; rm ../../ld t/../x ../../e/f ../f`,
     `${MOVED}; cd ld/s; mv "$W/ld" t/../x ../s/../f "$W/a"`,
+    // The later operand leads through what the command has just taken away.
+    "cd sub; rm ../../sub ../../sub/../f",
+    "cd sub; rm ../../sub ../../d/../f",
+    'W=$(pwd); cd sub; rm "$W/sub" "$W/sub/../f"',
+    'W=$(pwd); cd sub; mv ../../sub ../../sub/../f "$W/e"',
+    "cd sub; find ../../sub ../../sub/../f -delete",
+    "mkdir d/s/t; cd sub; rm -r t ../../sub t/../x",
+    'W=$(pwd); mkdir d/s/t; cd sub; mv t "$W/sub" t/../x "$W/e"',
+    // The working directory itself goes, and the next `..` would leave through it.
+    "cd sub; rm -r ../s ../s/../f",
+    "cd sub; rm -r ../../d/s ../s/../only ../f",
+    'W=$(pwd); cd sub; mv ../s ../s/../f "$W/e"',
+    "cd sub; find ../s ../s/../f -delete",
+    'W=$(pwd); cd sub; find "$W/d/s" ../s/../f -maxdepth 0 -exec rm -r {} \\;',
+    "mkdir d/t d/n n; ln -s d/t lt; cd lt; rmdir ../t ../n",
+    "mkdir d/t d/n n; ln -s d/t lt; cd lt; rmdir ../t ../t/../n ../../n",
+    "mkdir -p d/n/t n d/t; ln -s d/n/t lt; cd lt; rmdir -p ../t/ ../../t",
+    // An operand that went with an earlier one does not stop the others.
+    "mkdir out src n; touch out/a n/b; rm -r out src/../n out/a",
+    "mkdir out src n; touch out/a n/b; rm -rf out src/../n out nope",
   ])("%s", async (source) => {
     await does(`(${source})`);
   });
@@ -325,6 +345,18 @@ describe("a `..` below a working directory whose link is gone", () => {
     expect(ours.exitCode).toBe(0);
     expect(new TextDecoder().decode(ours.stdout)).toBe("one\ntwo\n");
   });
+
+  it.each(["../sub/../f", "s/../f", "../d/nope/../f"])(
+    "only as far as it climbs: %s",
+    async (path) => {
+      const { ours } = await compareWithBash(`${LINKS}; cd sub; rm ../../sub; cat ${path}`, {
+        tree: TREE,
+        env: { name: "" },
+      });
+      expect(ours.exitCode).toBe(1);
+      expect(ours.stdout).toHaveLength(0);
+    },
+  );
 });
 
 describe.skipIf(!REAL_BASH)("cd is logical and falls back to the physical directory", () => {

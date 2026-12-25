@@ -8,7 +8,7 @@ import { basename, dirname, join } from "../../fs/path.js";
 import type { CopyEntry, Stat } from "../../fs/types.js";
 import type { ByteStream } from "../exec/bytes.js";
 import { type Command, type CommandContext, fail, result } from "../exec/context.js";
-import { hasParentStep, mayBeRerouted, resolve, resolveAgain } from "../exec/operand-path.js";
+import { hasParentStep, mayBeRerouted, physicalBase, resolve } from "../exec/operand-path.js";
 import { isFilesystemError } from "../exec/redirections.js";
 import { parseFlags, UsageError } from "./flags.js";
 import {
@@ -57,11 +57,11 @@ export const cp: Command = (context) => {
     // As GNU cp: a source that cannot be copied is reported and skipped, the
     // rest are copied, and the exit status is 1.
     let status = 0;
+    const from = physicalBase(context, operands.slice(1, -1));
     let rerouted = false;
     for (const [index, path] of paths.entries()) {
       const operand = operands[index] ?? "";
-      const source =
-        rerouted && mayBeRerouted(operand) ? resolveAgain(context, operand, path) : path;
+      const source = rerouted && mayBeRerouted(operand) ? resolve(from, operand) : path;
       const stat = entryAt(context.fs, source);
       if (typeof stat === "string") {
         context.warn(`cannot stat '${operand}': ${stat}`);
@@ -146,11 +146,11 @@ export const mv: Command = (context) => {
   if (paths.length > 1 && !intoDirectory) {
     return fail(context, `target '${operands[paths.length] ?? ""}' is not a directory`, 2);
   }
+  const from = physicalBase(context, operands.slice(1, -1));
   for (const [index, path] of paths.entries()) {
     const operand = operands[index] ?? "";
     // What moved before, or the link it replaced, may be on the way to a later `..`.
-    const source =
-      index > 0 && mayBeRerouted(operand) ? resolveAgain(context, operand, path) : path;
+    const source = index > 0 && mayBeRerouted(operand) ? resolve(from, operand) : path;
     const stat = entryAt(context.fs, source);
     if (typeof stat === "string") {
       return fail(context, `cannot stat '${operand}': ${stat}`);
@@ -194,12 +194,14 @@ export const rm: Command = (context) => {
       entries.push({ operand, path, type: found.type });
     }
 
+    const from = physicalBase(context, parsed.operands.slice(1));
     let status = 0;
     let paths: string[] = [];
     let rerouting = false;
     let removed = false;
     for (const { operand, path, type } of entries) {
       let target = path;
+      let removing = type;
       // Removing a link or a directory may change where a later `..` leads, so that
       // one waits for it; everything else is removed in one call.
       if (rerouting && mayBeRerouted(operand)) {
@@ -208,8 +210,9 @@ export const rm: Command = (context) => {
         rerouting = false;
         removed = true;
       }
-      if (removed && mayBeRerouted(operand)) {
-        target = resolveAgain(context, operand, path);
+      if (removed) {
+        // It may have gone with what was removed.
+        if (mayBeRerouted(operand)) target = resolve(from, operand);
         const found = removable(context, target, recursive);
         if (found === NO_SUCH_FILE && force) continue;
         if (typeof found === "string") {
@@ -217,9 +220,10 @@ export const rm: Command = (context) => {
           status = 1;
           continue;
         }
+        removing = found.type;
       }
       paths.push(target);
-      rerouting ||= type !== "file";
+      rerouting ||= removing !== "file";
     }
 
     // A range delete: one call, whatever the subtree holds.

@@ -9,6 +9,7 @@
 // When a call fails as a whole, its generation is retried one path at a time
 // so that each failure gets GNU's own diagnostic.
 
+import type { EntryType } from "../../../fs/types.js";
 import type { CommandContext } from "../../exec/context.js";
 import { isFilesystemError } from "../../exec/redirections.js";
 
@@ -34,6 +35,7 @@ export interface Removal {
   readonly path: string;
   /** What a diagnostic names. */
   readonly display: string;
+  readonly type: EntryType;
 }
 
 export class Deleter {
@@ -41,6 +43,8 @@ export class Deleter {
   #pending = 0;
   #epoch = 0;
   #failed = false;
+  #rerouted = false;
+  #rerouting = false;
   #releases: Array<() => void> = [];
 
   /**
@@ -62,6 +66,15 @@ export class Deleter {
     return this.#failed;
   }
 
+  /**
+   * Removes the links and directories still queued, which a later `..` may lead
+   * through. Whether there have been any since the start.
+   */
+  settleRoutes(): boolean {
+    if (this.#rerouting) this.flush();
+    return this.#rerouted;
+  }
+
   /** False only when an immediate removal failed. */
   queue(removal: Removal, generation: number): boolean {
     let batch = this.#generations[generation];
@@ -70,6 +83,10 @@ export class Deleter {
       this.#generations[generation] = batch;
     }
     batch.push(removal);
+    if (removal.type !== "file") {
+      this.#rerouting = true;
+      this.#rerouted = true;
+    }
     this.#releases.push(
       this.context.fs.retained.retain(
         (removal.path.length + removal.display.length) * 2,
@@ -103,6 +120,7 @@ export class Deleter {
     this.#generations = [];
     this.#releases = [];
     this.#pending = 0;
+    this.#rerouting = false;
     this.#epoch++;
     let succeeded = true;
     try {

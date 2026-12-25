@@ -7,7 +7,7 @@
 // which is safe because no resolved path has a `..` left in it.
 
 import { filesystemError, hasErrorCode } from "../../fs/errors.js";
-import { basename, join, normalize } from "../../fs/path.js";
+import { basename, dirname, join, normalize } from "../../fs/path.js";
 import type { Stat } from "../../fs/types.js";
 import type { BoundedFs } from "./context.js";
 import { isFilesystemError } from "./errno.js";
@@ -82,8 +82,10 @@ export function resolve(base: PathBase, operand: string): string {
   if (end === -1) return normalize(path);
   const parent = base.fs.parents.at(base.fs, path.slice(0, end));
   if (parent === null) {
-    // Without a working directory, never made or gone, only its text is left to go by.
-    return CLIMB.test(operand) && isGone(base) ? normalize(path) : path;
+    // The parent of a working directory never made or gone is known by its text alone.
+    if (!CLIMB.test(operand) || !isGone(base)) return path;
+    const beyond = operand.replace(CLIMB, "").replace(/^\/+/, "");
+    return resolve({ fs: base.fs, cwd: dirname(base.cwd) }, beyond);
   }
   const rest = normalize(path.slice(end));
   // Nothing follows the `..`, so the result must be the directory, never a link to it.
@@ -96,16 +98,21 @@ export function resolve(base: PathBase, operand: string): string {
 }
 
 /**
- * The operand once more, after the command changed something on the way there. When it
- * took away the way to its own working directory, `first`, the answer from before, stands.
+ * Where a command resolves the operands whose turn comes after it changed something.
+ * A process stays in its directory whatever happens to the link it came through, so the
+ * base is that directory itself. One lookup, and only when one of `later` needs it.
  */
-export function resolveAgain(base: PathBase, operand: string, first: string): string {
-  const path = resolve(base, operand);
-  return path === first || operand.startsWith("/") || !isGone(base) ? path : first;
+export function physicalBase(
+  base: PathBase,
+  later: readonly string[],
+  needsIt: (operand: string) => boolean = mayBeRerouted,
+): PathBase {
+  if (!later.some((operand) => !operand.startsWith("/") && needsIt(operand))) return base;
+  return { fs: base.fs, cwd: realpathOrNull(base.fs, base.cwd) ?? base.cwd };
 }
 
 function isGone({ fs, cwd }: PathBase): boolean {
-  return realpathOrNull(fs, `${cwd}/..`) === null;
+  return fs.parents.at(fs, `${cwd}/..`) === null;
 }
 
 /**

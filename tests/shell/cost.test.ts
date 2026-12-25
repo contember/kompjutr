@@ -123,6 +123,14 @@ describe("many operands above the working directory", () => {
     // Once for the glob and once for the command.
     expect(climbing.operations - absolute.operations).toBeLessThanOrEqual(2);
   });
+
+  it("are deleted by find in batches, though a name stands before the `..`", async () => {
+    const through = await above("file").run("find ../here/../many/* -delete");
+    const plain = await above("file").run("find /repo/many/* -delete");
+    expect(through.exitCode).toBe(0);
+    // The glob, the operands, and the working directory for the later ones.
+    expect(through.operations - plain.operations).toBeLessThanOrEqual(3);
+  });
 });
 describe("arguments that are not paths, or lead nowhere", () => {
   const run = async (source: string) => {
@@ -153,8 +161,10 @@ describe("arguments that are not paths, or lead nowhere", () => {
   it("cost one lookup when they share a refused parent", async () => {
     const shared = await run(`rm -f${" no/../f".repeat(500)}`);
     expect(shared.exitCode).toBe(0);
-    // One more for the working directory, which the later operands start from.
     expect(shared.operations).toBeLessThanOrEqual(502);
+    // `cat` looks at each missing operand itself, but at the working directory once.
+    const climbing = await run(`cat${" ../no/../f".repeat(500)}`);
+    expect(climbing.operations).toBeLessThanOrEqual(3 * 500 + 10);
   });
 
   it("name a directory by its own `.` at the cost of copying it", async () => {

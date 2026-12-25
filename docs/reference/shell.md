@@ -222,12 +222,26 @@ prints and takes are relative to that one.
 
 A `..` costs one lookup for each distinct directory it leads to, whatever the number
 of operands: `../dir/*` and `dir/../*` ask once for a command. A `..` behind a name, as
-in `dir/../f`, is asked again after a call that may have moved the way there. So `mv`,
-`rm -r` and `cp -r` pay for it with every directory or link: `rm -r x/../dir/*` takes
-several operations for each directory, not one, and reaches the operation limit above
-some 2,500 of them. An absolute path that leaves a linked directory by a `..` costs one
-lookup more. Redirections and globs are resolved before the command starts and ask
-separately. Paths without a `..` cost nothing more. `git` costs one lookup.
+in `dir/../f`, is asked again after a call that may have moved the way there, and the
+operands before it are settled first. So these reach the operation limit sooner than
+without the `..`:
+
+| Command | Operations for each entry | Without the `..` | Entries within the default limit |
+|---|---|---|---|
+| `rm -r x/../dirs/*` | 4 | 1 | about 2,500 |
+| `find x/../dirs/* -delete` | 4 | 2 | about 2,500 |
+| `cp -r x/../dirs/* to` | 4 | 3 | about 2,500 |
+| `mv x/../any/* to` | 3 | 2 | about 3,300 |
+| `rmdir x/../dirs/*`, `rmdir ../dirs/*` | 2 | 1 | about 5,000 |
+| `find x/../any/* -exec CMD {} \;` | 2 and what `CMD` takes | 1 and the same | up to 5,000 |
+
+Files given to `rm` and `find -delete` still go in batches. A command that changes
+something and has such a later operand looks up its working directory once. An absolute
+path that leaves a linked directory by a `..` costs one lookup more, `cp -r` of a
+directory reached through a link one, and a path whose `..` is refused up to two.
+Redirections and globs are resolved before the command starts and ask separately. Any
+other path without a `..` costs nothing more. `git` costs one lookup, and a `cd` that
+fails two.
 
 `rm`, `mv`, `cp`, and `mkdir` resolve a later operand when its turn comes, so
 `rm link link/../f` fails for the second one and `mkdir a a/../b` makes both.
@@ -251,7 +265,8 @@ The shell remembers its working directory only by its logical path, unlike a pro
 A command finds out where its own operands lead before it removes the link that
 directory was entered through. Once that link, or the directory itself, is gone, a
 path of the next command, or of one started by `find -exec` or `xargs`, that begins
-with `..` is read as text: `cd link; rm ../../link; cat ../f` reads beside the link.
+with `..` climbs from there by its text: `cd link; rm ../../link; cat ../f` reads beside
+the link. What follows is taken as the kernel does, so `../gone/../f` is an error.
 If another link has taken its place, the path follows that one. The same holds for a
 shell that starts in a directory that was never made.
 
@@ -324,9 +339,9 @@ jq 1.8.1. A row names the reference where it differs from that list.
 | `ls` | `-l`, `-a`, `-A`, `-1`, `-R`, `-d`, `-h`. Output is one entry per line. Missing operands are reported, then files, then directories, each group in name order. `-l` prints its own stable fields, not GNU's owner and date columns; `-h` prints its size as uutils does (powers of 1024, rounded up, one decimal below 10). `-R` groups follow path byte order. A symlink to a directory is listed as that directory, except under `-d` and `-l` without a trailing slash; with one, a symlink to anything else is an error. |
 | `find` | Several starting points (default `.`); `-name`, `-iname`, `-path`, `-ipath`, `-type f\|d\|l` with comma lists, `-maxdepth`, `-mindepth`, `-depth`/`-d`, `-prune`, `-size [+-]N[cwbkMG]`, `-empty`, `-newer FILE`, `-mmin [+-]N`, `-mtime [+-]N`, `-print`, `-print0`, `-delete`, `-exec CMD … \;`, `-exec CMD … {} +`, `-true`, `-false`; `!`/`-not`, `-a`/`-and`, `-o`/`-or`, and parentheses. Without an action the expression prints. See [find actions](#find-actions). Malformed expressions exit 1 with GNU's diagnostics; `-execdir`, `-ok`, `-okdir`, `-regex`, access- and change-time tests (`-atime`, `-amin`, `-ctime`, `-cmin`, `-anewer`, `-cnewer`, `-newerXY`, `-used`, `-daystart`), and other predicates are refused with status 2: the filesystem keeps only mtime. Results follow path byte order, where GNU follows readdir. |
 | `stat` | One or more paths; without a format, stable text fields for file, size, type, mode, and mtime. `-c`/`--format` (a newline after each file) and `--printf` (with uutils' `\NNN`, `\xHH`, `\a \b \f \n \r \t \\ \"` escapes) take `%n %N %s %F %a %A %h %i %Y %y %%`; `-L` follows symlinks. Times are UTC. A directory's size is the filesystem's 0 and its link count 1, where a Linux host reports a block and 2 plus its subdirectories. Other directives (other times, owners, blocks, devices) and widths are refused, because the filesystem keeps none of them. |
-| `cp` | Files and `-r`/`-R`/`--recursive` trees. Metadata and content identity are preserved. A source that cannot be copied (missing, or a directory without `-r`) is reported by its operand and skipped; the rest are copied and the status is 1. A destination whose directory does not exist fails the same way (uutils' message); `cp` never creates directories. `cp -r DIR/. TO` copies what `DIR` holds into an existing `TO`. |
+| `cp` | Files and `-r`/`-R`/`--recursive` trees. Metadata and content identity are preserved. A source that cannot be copied (missing, or a directory without `-r`) is reported by its operand and skipped; the rest are copied and the status is 1. A destination whose directory does not exist fails the same way (uutils' message); `cp` never creates directories. `cp -r DIR/. TO` copies `DIR` itself into an existing `TO`, as `TO/DIR`, where a host copies what it holds. |
 | `mv` | One or more sources and one destination; no options. A source ending in `.` or `..` is refused. |
-| `rm` | `-r`/`-R`/`--recursive`, `-f`/`--force`. An operand ending in `.` or `..` is refused and skipped, with status 1. |
+| `rm` | `-r`/`-R`/`--recursive`, `-f`/`--force`. An operand ending in `.` or `..` is refused with status 1, and nothing is removed. |
 | `mkdir` | `-p`/`--parents`. |
 | `touch` | Files, directories, and final symlinks; creates missing files. No options. |
 | `echo` | Bash's leading `-n`, `-e`, and `-E` option words. `-e` interprets `\a`, `\b`, `\c`, `\e`, `\f`, `\n`, `\r`, `\t`, `\v`, `\\`, `\0nnn`, and `\xHH`; `\u` and `\U` are rejected. |

@@ -251,7 +251,7 @@ function remove(deleter: Deleter, entry: Frame): RemovalOutcome {
     return { succeeded: false, generation: null };
   }
   const generation = entry.childEpoch === deleter.epoch ? entry.childGeneration + 1 : 0;
-  return deleter.queue({ path: entry.path, display: entry.display }, generation)
+  return deleter.queue({ path: entry.path, display: entry.display, type: entry.type }, generation)
     ? { succeeded: true, generation }
     : { succeeded: false, generation: null };
 }
