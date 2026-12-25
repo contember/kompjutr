@@ -4,6 +4,7 @@
 // and file commands are refused by name. Diagnostics follow GNU's `-e expression #N, char M:`.
 
 import { compilePattern, PatternError } from "../search/regex.js";
+import { unicodeSource } from "./unicode-source.js";
 
 /** The escapes GNU sed converts in `a`, `i`, and `c` text. */
 const TEXT_ESCAPES = new Map([
@@ -335,17 +336,24 @@ class ScriptParser {
 
   #regex(body: string, ignoreCase: boolean): RegExp {
     if (body === "") this.#fail("no previous regular expression");
+    let compiled: RegExp;
     try {
-      const compiled = compilePattern(body, {
+      compiled = compilePattern(body, {
         dialect: this.extended ? "ere" : "bre",
         ignoreCase,
         wholeWord: false,
         wholeLine: false,
       });
-      return new RegExp(compiled.source, compiled.flags.replace("g", ""));
     } catch (error) {
       if (error instanceof PatternError) this.#fail(error.message);
       throw error;
+    }
+    const flags = compiled.flags.replace("g", "");
+    if (compiled.unicode) return new RegExp(compiled.source, flags);
+    try {
+      return new RegExp(unicodeSource(compiled.source), `${flags}u`);
+    } catch (error) {
+      return this.#fail(`invalid pattern: ${String(error)}`);
     }
   }
 

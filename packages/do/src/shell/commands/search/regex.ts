@@ -6,8 +6,6 @@
 // else is the failure mode this exists to prevent — a `grep '\(a\)'` that
 // matched a literal paren would return plausible, wrong output.
 
-import { unicodeSource } from "./unicode-source.js";
-
 export class PatternError extends Error {
   readonly construct: string;
 
@@ -62,14 +60,14 @@ export function compilePattern(pattern: string, options: PatternOptions): RegExp
   if (options.wholeLine) source = `^(?:${source})$`;
   else if (options.wholeWord) source = `(?<![A-Za-z0-9_])(?:${source})(?![A-Za-z0-9_])`;
 
-  const flags = options.ignoreCase ? "giu" : "gu";
   try {
-    return new RegExp(source, flags);
+    return new RegExp(source, options.ignoreCase ? "giu" : "gu");
   } catch {
-    // The `u` flag rejects some spellings GNU accepts, such as `\-`.
+    // The `u` flag rejects some escapes GNU accepts; retry without it before
+    // giving up, so a pattern like `\d` in a byte-oriented search still runs.
     if (options.dialect === "rust") rejectAstralEscape(source);
     try {
-      return new RegExp(unicodeSource(source), flags);
+      return new RegExp(source, options.ignoreCase ? "gi" : "g");
     } catch (error) {
       throw new PatternError("pattern", `invalid pattern: ${String(error)}`);
     }
@@ -82,6 +80,9 @@ export function compilePatternSet(patterns: readonly string[], options: PatternO
   const first = compiled[0];
   if (first === undefined) throw new PatternError("pattern", "at least one pattern is required");
   if (compiled.length === 1) return first;
+  if (options.dialect === "rust" && !first.unicode) {
+    for (const { source } of compiled) rejectAstralEscape(source);
+  }
   return new RegExp(compiled.map((pattern) => `(?:${pattern.source})`).join("|"), first.flags);
 }
 
@@ -244,7 +245,7 @@ function replaceHexEscapes(
   return out + pattern.slice(copied);
 }
 
-/** `unicodeSource` reads `\u{1f600}` as a repeated `u`: refuse, never match nothing. */
+/** Without the `u` flag JS reads `\u{1f600}` as a repeated `u`: refuse, never match nothing. */
 function rejectAstralEscape(source: string): void {
   if (/(?<!\\)(?:\\\\)*\\u\{/.test(source)) {
     throw new PatternError(

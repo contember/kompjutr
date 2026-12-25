@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { unicodeSource } from "../../packages/do/src/shell/commands/search/unicode-source.js";
+import { unicodeSource } from "../../packages/do/src/shell/commands/sed/unicode-source.js";
 
-const PARTS = String.raw`\- \_ \w \d \b \c \cA \x4 \x41 \u \u0041 \y \p \/ \\ \. \0 \01 { } {2} {,2} [ ] [^ - a u 1 ^ $ . * + ? ( ) | é \é`;
+const PARTS = String.raw`\- \_ \w \d \b \c \c_ \c9 \cA \x4 \x41 \u \u0041 \y \p \/ \\ \. \0 \01 \1 { } {2} {,2} [ ] [^ - a u 1 ^ $ . * + ? ( ) | é \é`;
 const LETTERS = [..."au1-_{}[]\\écypA4,/.\u0000\u0001\b "];
 
 describe("unicodeSource", () => {
@@ -27,8 +27,13 @@ describe("unicodeSource", () => {
     for (let round = 0; round < 10_000; round++) {
       const source = draw(parts, 7);
       const loose = compiled(source, "g");
-      if (loose === null || compiled(source, "gu") !== null) continue;
-      const strict = new RegExp(unicodeSource(source), "gu");
+      if (compiled(source, "gu") !== null) continue;
+      const strict = compiled(unicodeSource(source), "gu");
+      if (loose === null || strict === null) {
+        // Only a backreference to no group is refused on top.
+        expect(strict === null && (loose === null || source.includes("\\1")), source).toBe(true);
+        continue;
+      }
       const results = (pattern: RegExp): unknown[] =>
         texts.map((text) => [...text.matchAll(pattern)].map((match) => [match.index, ...match]));
       expect(results(strict), source).toEqual(results(loose));

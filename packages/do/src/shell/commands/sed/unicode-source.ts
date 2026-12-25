@@ -16,6 +16,8 @@ export function unicodeSource(source: string): string {
       index += text.length;
     } else if (char === "[") {
       const end = classEnd(source, index);
+      // Without its `]` it is an error in both grammars.
+      if (end === null) return out + source.slice(index);
       out += respellClass(source.slice(index, end));
       index = end;
     } else if (char === "{") {
@@ -37,11 +39,21 @@ function escapeAt(source: string, index: number): string {
   return long?.[0] ?? source.slice(index, index + 2);
 }
 
+/** In a class `\c` also takes a digit or `_`. */
+function classEscapeAt(source: string, index: number): string {
+  const control = /^\\c[0-9_]/.exec(source.slice(index, index + 3));
+  return control?.[0] ?? escapeAt(source, index);
+}
+
 function respell(token: string, inClass: boolean): string {
   if (token.startsWith("\\0")) {
     return `\\x${Number.parseInt(token.slice(1), 8).toString(16).padStart(2, "0")}`;
   }
-  if (token.length !== 2) return token;
+  if (/^\\c[0-9_]$/.test(token)) {
+    return `\\x${(token.charCodeAt(2) % 32).toString(16).padStart(2, "0")}`;
+  }
+  // `\1` stays, and is refused: sed has no backreferences here.
+  if (token.length !== 2 || /[1-9]/.test(token.charAt(1))) return token;
   const char = token.charAt(1);
   // A `\c` without its letter is the two characters.
   if (char === "c") return "\\\\c";
@@ -49,12 +61,12 @@ function respell(token: string, inClass: boolean): string {
   return known.test(char) ? token : char;
 }
 
-function classEnd(source: string, open: number): number {
+function classEnd(source: string, open: number): number | null {
   let index = open + 1;
   while (index < source.length && source.charAt(index) !== "]") {
     index += source.charAt(index) === "\\" ? 2 : 1;
   }
-  return index + 1;
+  return index < source.length ? index + 1 : null;
 }
 
 function respellClass(text: string): string {
@@ -63,7 +75,8 @@ function respellClass(text: string): string {
   const last = text.length - 1;
   const atom = (): string => {
     const point = text.codePointAt(index) ?? 0;
-    const raw = text.charAt(index) === "\\" ? escapeAt(text, index) : String.fromCodePoint(point);
+    const raw =
+      text.charAt(index) === "\\" ? classEscapeAt(text, index) : String.fromCodePoint(point);
     index += raw.length;
     return raw.startsWith("\\") ? respell(raw, true) : raw;
   };
