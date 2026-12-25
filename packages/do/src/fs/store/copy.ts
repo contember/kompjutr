@@ -61,6 +61,7 @@ interface Planned {
   source: Source;
   destination: RealPath;
   previousInode: number | null;
+  inPlace: boolean;
 }
 
 interface PathRow {
@@ -124,6 +125,17 @@ const COPY_CHUNKS = `INSERT INTO fs_chunks (inode, idx, bytes)
 SELECT json_extract(j.value, '$.d'), chunks.idx, chunks.bytes
   FROM json_each(?) j
   JOIN fs_chunks chunks ON chunks.inode = json_extract(j.value, '$.s')`;
+
+const DROP_CHUNKS = "DELETE FROM fs_chunks WHERE inode IN (SELECT value FROM json_each(?))";
+
+const OVERWRITE_NODES = `UPDATE fs_nodes
+   SET mtime = source.mtime,
+       size = source.size,
+       rev = ?,
+       content_id = source.content_id
+  FROM json_each(?) j
+  JOIN fs_nodes source ON source.inode = json_extract(j.value, '$.s')
+ WHERE fs_nodes.inode = json_extract(j.value, '$.d')`;
 
 const UPSERT_PATHS = `INSERT INTO fs_paths (path, parent, inode)
 SELECT json_extract(j.value, '$.p'),
@@ -364,6 +376,8 @@ export function copyFiles(
     }
   }
 
+  // Content that this batch still reads, or writes twice, is not overwritten in place.
+  const busy = new Set(selected.map((entry) => entry.source.inode));
   const planned: Planned[] = [];
   for (const entry of selected) {
     const found = existing.get(entry.destination);
@@ -377,21 +391,30 @@ export function copyFiles(
     if (found !== undefined && entry.source.type === "dir") {
       throw fsError("EEXIST", "cannot replace a file with a directory", entry.destination);
     }
+    const inPlace =
+      options.inPlace === true &&
+      found?.type === "file" &&
+      entry.source.type === "file" &&
+      !busy.has(found.inode);
+    if (inPlace) busy.add(found.inode);
     planned.push({
       source: entry.source,
       destination: entry.destination,
       previousInode: found?.inode ?? null,
+      inPlace,
     });
   }
   if (planned.length === 0 && implicit.length === 0) return selected.length;
 
-  const orderedPaths = [...implicit, ...planned.map((entry) => entry.destination)].sort(
+  const replaced = planned.filter((entry) => !entry.inPlace);
+  const overwritten = planned.filter((entry) => entry.inPlace);
+  const orderedPaths = [...implicit, ...replaced.map((entry) => entry.destination)].sort(
     comparePaths,
   );
   const timestamp = now();
   db.transactionSync(() => {
     const rev = bumpRev(db);
-    const firstInode = allocateInodes(db, orderedPaths.length);
+    const firstInode = orderedPaths.length === 0 ? 0 : allocateInodes(db, orderedPaths.length);
     const inodes = new Map<string, number>();
     for (let index = 0; index < orderedPaths.length; index++) {
       const path = orderedPaths[index];
@@ -401,11 +424,20 @@ export function copyFiles(
     const implicitItems = implicit.map((path) => `{"i":${allocatedInode(inodes, path)}}`);
     writeJsonBatches(db, INSERT_IMPLICIT_DIRS, implicitItems, DEFAULT_DIR_MODE, timestamp, rev);
 
-    const copiedItems = planned.map(
+    const copiedItems = replaced.map(
       (entry) => `{"s":${entry.source.inode},"d":${allocatedInode(inodes, entry.destination)}}`,
     );
     writeJsonBatches(db, INSERT_COPIED_NODES, copiedItems, rev);
-    writeJsonBatches(db, COPY_CHUNKS, copiedItems);
+    const overwrittenItems = overwritten.map(
+      (entry) => `{"s":${entry.source.inode},"d":${entry.previousInode}}`,
+    );
+    writeJsonBatches(
+      db,
+      DROP_CHUNKS,
+      overwritten.map((entry) => String(entry.previousInode)),
+    );
+    writeJsonBatches(db, OVERWRITE_NODES, overwrittenItems, rev);
+    writeJsonBatches(db, COPY_CHUNKS, [...copiedItems, ...overwrittenItems]);
 
     const pathRows: PathRow[] = [
       ...implicit.map((path) => ({
@@ -413,7 +445,7 @@ export function copyFiles(
         parent: dirname(path),
         inode: allocatedInode(inodes, path),
       })),
-      ...planned.map((entry) => ({
+      ...replaced.map((entry) => ({
         path: entry.destination,
         parent: dirname(entry.destination),
         inode: allocatedInode(inodes, entry.destination),
@@ -424,11 +456,14 @@ export function copyFiles(
         `{"p":${JSON.stringify(row.path)},"pa":${JSON.stringify(row.parent)},"i":${row.inode}}`,
     );
     writeJsonBatches(db, UPSERT_PATHS, pathItems);
-    recordSubtreeChanges(db, { created: orderedPaths });
+    recordSubtreeChanges(db, {
+      created: orderedPaths,
+      changedInPlace: overwritten.map((entry) => entry.destination),
+    });
 
     const oldInodes = [
       ...new Set(
-        planned
+        replaced
           .map((entry) => entry.previousInode)
           .filter((inode): inode is number => inode !== null),
       ),

@@ -88,7 +88,10 @@ export const cp: Command = (context) => {
 function copyEntries(context: CommandContext, entries: readonly CopyEntry[]): void {
   let remaining = entries;
   while (remaining.length > 0) {
-    const batch = context.fs.copyFiles(remaining, { budget: context.fs.readBudget });
+    const batch = context.fs.copyFiles(remaining, {
+      budget: context.fs.readBudget,
+      inPlace: true,
+    });
     if (batch.copied === 0) throw new Error("copyFiles made no progress");
     remaining = batch.remaining;
   }

@@ -101,6 +101,43 @@ describe("Filesystem.copyFiles", () => {
     expect(fs.readFile("/destination")).toEqual(fs.readFile("/source"));
   });
 
+  it("writes into an existing file in place, unless the batch still reads it", () => {
+    const { fs } = open();
+    fs.writeFiles([
+      { path: "/new", bytes: new Uint8Array(CHUNK_SIZE + 3).fill(7), mode: 0o755 },
+      { path: "/a", bytes: new Uint8Array(CHUNK_SIZE * 2).fill(9), mode: 0o600 },
+      { path: "/b", bytes: ENCODER.encode("b") },
+    ]);
+    fs.link("/a", "/a-link");
+    fs.link("/b", "/b-link");
+    const inode = fs.stat("/a")?.ino;
+
+    fs.copyFiles([{ source: "/new", destination: "/a" }], { inPlace: true });
+    expect(fs.readFile("/a-link")).toEqual(fs.readFile("/new"));
+    expect(fs.stat("/a")).toMatchObject({ ino: inode, mode: 0o100600, nlink: 2 });
+
+    // The second entry reads `/b`; the last two write both names of `/a`.
+    fs.copyFiles(
+      [
+        { source: "/new", destination: "/b" },
+        { source: "/b", destination: "/c" },
+      ],
+      { inPlace: true },
+    );
+    expect(DECODER.decode(fs.readFile("/c"))).toBe("b");
+    expect(DECODER.decode(fs.readFile("/b-link"))).toBe("b");
+    expect(fs.readFile("/b")).toEqual(fs.readFile("/new"));
+    fs.copyFiles(
+      [
+        { source: "/c", destination: "/a" },
+        { source: "/b", destination: "/a-link" },
+      ],
+      { inPlace: true },
+    );
+    expect(DECODER.decode(fs.readFile("/a"))).toBe("b");
+    expect(fs.readFile("/a-link")).toEqual(fs.readFile("/new"));
+  });
+
   it("rejects copying a directory inside itself before mutation", () => {
     const { fs } = open();
     fs.writeFiles([{ path: "/source/file", bytes: ENCODER.encode("x") }]);

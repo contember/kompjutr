@@ -132,6 +132,11 @@ export interface CopyEntry {
 export interface CopyOptions {
   parents?: boolean;
   budget?: number;
+  /**
+   * Write a file over an existing one into it, as `cp` does: it keeps its inode, mode
+   * and hard links. Without it the copy replaces the existing file.
+   */
+  inPlace?: boolean;
 }
 
 export interface CopyBatch {
