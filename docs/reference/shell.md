@@ -137,6 +137,13 @@ substitution, field splitting, and pathname expansion.
   value is neither split nor globbed. Redirection targets expand a tilde; a
   here-string expands one at its start and after each unquoted `:`;
   here-documents do not.
+- **Globs.** Matches keep the directory as typed, below a symlink to a directory
+  too: with `ln -s d ld`, `ld/*` gives `ld/f`. The store holds real paths, so a
+  pattern that matches nothing as typed costs one lookup, and one page more when
+  a link was the reason. Three patterns still differ from Bash and match nothing
+  below a link, so that no command acts on names Bash would not give it: a `..`
+  is read as text (`ld/../*`), a trailing slash does not leave files out
+  (`ld/*/`), and a link that the pattern itself matches is not entered (`*/f`).
 - **Parameters.** The caller's env is a frozen snapshot of its own enumerable
   properties; the run layers shell variables over it and never mutates it.
   `$NAME`, `${NAME}`, `$?`, the positional parameters `$1`…`$9`, `${N}`,
@@ -418,8 +425,8 @@ multiline mode refuses inverted matches, only-matching and context options.
 - When the expression has `-delete` or `-exec`, closing find's stdout (for
   example `| head`) finishes the walk with output discarded, bounded by the
   operation ceiling. Pure expressions stop early.
-- A starting point ending in `/` follows a symlink to a directory; one that is
-  not a directory prints `'X': Not a directory` and find exits 1.
+- A starting point ending in `/`, or `.`, follows a symlink to a directory; one
+  that is not a directory prints `'X': Not a directory` and find exits 1.
 - `-size` rounds up to whole units (default 512-byte blocks); a directory
   counts as 4,096 bytes. `-empty` reads directory emptiness from the scan page
   already read. `-newer FILE` compares against FILE's mtime, stat'ed once.
@@ -514,7 +521,7 @@ All filesystem access passes through `BoundedFs`. Bare `ls` uses a direct
 directory read. Long and recursive listings use metadata-bearing keyset pages.
 `find` scans keyset pages and resumes past a pruned or too-deep subtree rather
 than reading it; an expression of only `-name`, `-path`, and actions uses
-keyset-paged indexed globs narrowed by the `-name` pattern. Literal recursive
+keyset-paged indexed globs of the subtree, narrowed by the `-name` pattern. Literal recursive
 search pushes the content predicate into SQLite when its semantics permit it.
 
 `find`, `ls`, `grep -r`, and `rg` print a result under an operand as the

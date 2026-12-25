@@ -3,6 +3,7 @@
 // substitutions (async, `expansion/segments.ts`), then field splitting and
 // pathname expansion.
 
+import { hasErrorCode } from "../../fs/errors.js";
 import { join, normalize } from "../../fs/path.js";
 import { expandTildes } from "../plan/tilde.js";
 import type { Argument, FlatPart } from "../plan/types.js";
@@ -18,7 +19,7 @@ import {
   resolveParts,
   type Segment,
 } from "./expansion/segments.js";
-import { compileGlob, escapeGlob, literalPrefix, sqlGlobFor } from "./glob.js";
+import { compileGlob, escapeGlob, splitLiteralDirectory, sqlGlobFor } from "./glob.js";
 import { utf8Bytes } from "./utf8.js";
 
 export const ARGUMENT_COUNT_MAX = 10_000;
@@ -179,22 +180,61 @@ function* words(
 }
 
 /**
- * Paths matching `pattern`, relative to `cwd` when the pattern is relative.
+ * The names `pattern` matches, below the directory as typed.
  *
- * The SQL GLOB narrows and JS decides, because SQLite's `*` crosses `/` and
- * a shell's does not. Over the ceiling the narrowing is dropped and the
- * subtree is scanned instead — correct either way, only slower.
+ * The store names entries by their real path, so below a linked directory nothing
+ * matches the path as typed. Only a pattern without a match pays for finding that out.
  */
 function* expandGlob(pattern: string, fs: BoundedFs, cwd: string): Generator<string> {
   const isAbsolute = pattern.startsWith("/");
   // The working directory is a literal; only the pattern may hold metacharacters.
   const absolute = isAbsolute ? normalize(pattern) : join(escapeGlob(cwd), pattern);
-  const literal = literalPrefix(pattern);
-  const directory = literal.includes("/") ? literal.slice(0, literal.lastIndexOf("/")) : "";
-  const root = isAbsolute ? normalize(directory || "/") : join(cwd, directory);
-  const matcher = compileGlob(absolute);
-  const displayRoot = isAbsolute ? null : directory;
+  const { typed, rest } = splitLiteralDirectory(pattern);
+  const root = isAbsolute ? normalize(typed) : join(cwd, typed);
+  let matched = false;
+  try {
+    for (const path of matchesBelow(root, absolute, fs)) {
+      matched = true;
+      yield isAbsolute ? path : `${typed}${below(root, path)}`;
+    }
+  } catch (error) {
+    // Below a loop of links there is nothing to match.
+    if (hasErrorCode(error, "ELOOP")) return;
+    throw error;
+  }
+  // A `..` is read as text, and a trailing slash does not leave files out. Neither may
+  // reach through a link, where a command would act on names Bash does not give it.
+  if (matched || /(?:^|\/)\.\.(?:\/|$)|\/$/.test(pattern)) return;
+  const real = realDirectory(fs, root);
+  if (real === null || real === root) return;
+  for (const path of matchesBelow(real, join(escapeGlob(real), rest), fs)) {
+    yield `${typed}${below(real, path)}`;
+  }
+}
 
+function below(root: string, path: string): string {
+  return path.slice(root === "/" ? 1 : root.length + 1);
+}
+
+function realDirectory(fs: BoundedFs, path: string): string | null {
+  try {
+    return fs.realpath(path);
+  } catch (error) {
+    if (hasErrorCode(error, "ENOENT") || hasErrorCode(error, "ENOTDIR")) return null;
+    if (hasErrorCode(error, "ELOOP")) return null;
+    throw error;
+  }
+}
+
+/**
+ * Paths under `root` matching the absolute pattern.
+ *
+ * The SQL GLOB narrows and JS decides, because SQLite's `*` crosses `/` and
+ * a shell's does not. Over the ceiling the narrowing is dropped and the
+ * subtree is scanned instead — correct either way, only slower.
+ */
+function* matchesBelow(root: string, absolute: string, fs: BoundedFs): Generator<string> {
+  const matcher = compileGlob(absolute);
   const sql = sqlGlobFor(absolute);
   if (sql !== null) {
     let after: string | undefined;
@@ -205,7 +245,7 @@ function* expandGlob(pattern: string, fs: BoundedFs, cwd: string): Generator<str
         after === undefined ? { limit: PATH_PAGE_MAX } : { after, limit: PATH_PAGE_MAX },
       );
       for (const path of page.paths) {
-        if (matcher.test(path)) yield projectGlobMatch(path, root, displayRoot);
+        if (matcher.test(path)) yield path;
       }
       if (page.next === null) return;
       after = page.next;
@@ -219,19 +259,12 @@ function* expandGlob(pattern: string, fs: BoundedFs, cwd: string): Generator<str
       after === undefined ? { limit: PATH_PAGE_MAX } : { after, limit: PATH_PAGE_MAX },
     );
     for (const entry of page) {
-      if (matcher.test(entry.path)) yield projectGlobMatch(entry.path, root, displayRoot);
+      if (matcher.test(entry.path)) yield entry.path;
     }
     if (page.length < PATH_PAGE_MAX) return;
     after = page[page.length - 1]?.path;
     if (after === undefined) return;
   }
-}
-
-function projectGlobMatch(path: string, root: string, displayRoot: string | null): string {
-  if (displayRoot === null) return path;
-  const suffix = root === "/" ? path.slice(1) : path.slice(root.length + 1);
-  if (displayRoot === "") return suffix;
-  return `${displayRoot}/${suffix}`;
 }
 
 export function resolve(cwd: string, path: string): string {

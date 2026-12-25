@@ -84,6 +84,15 @@ describe("reads from session A", () => {
 });
 
 describe("writes from session A", () => {
+  it("glob and find through a link only inside the mounts", async () => {
+    await shell.run("ln -s src code");
+    const run = await shell.run("echo code/*; find code/ -name main.ts");
+    expect(run.stdout).toBe("code/main.ts code/util.ts\ncode/main.ts\n");
+    const out = await shell.run("echo dir-b/* dir-b/m*; find dir-b/ -name main.ts");
+    expect(out.stdout).toBe("dir-b/* dir-b/m*\n");
+    expect(out.stderr).not.toMatch(LEAKS);
+  });
+
   it("cannot touch B or anything outside the mounts", async () => {
     const before = outsideState(base);
     const attempts = [
