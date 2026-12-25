@@ -244,6 +244,8 @@ function readTargets(
   const inodes: number[] = [];
   let outstanding = 0;
   for (const target of targets) {
+    // Hard links name one inode, which is read once for all of them.
+    if (buffers.has(target.inode)) continue;
     buffers.set(target.inode, new Uint8Array(target.size));
     filled.set(target.inode, 0);
     nextIndex.set(target.inode, 0);

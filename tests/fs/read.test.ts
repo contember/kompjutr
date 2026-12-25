@@ -154,6 +154,20 @@ class Fixture {
     }
   }
 
+  link(path: string, name: string): void {
+    this.mkdir(parentOf(name));
+    this.db.run(
+      "INSERT INTO fs_paths (path, parent, inode) SELECT ?, ?, inode FROM fs_paths WHERE path = ?",
+      name,
+      parentOf(name),
+      path,
+    );
+    this.db.run(
+      "UPDATE fs_nodes SET nlink = nlink + 1 WHERE inode = (SELECT inode FROM fs_paths WHERE path = ?)",
+      path,
+    );
+  }
+
   symlink(path: string, target: string): void {
     const real = normalize(path);
     const parent = parentOf(real);
@@ -336,6 +350,40 @@ describe("readFiles", () => {
     expectBytes(batch.files.get("/repo/a.bin"), a);
     expectBytes(batch.files.get("/repo//a.bin"), a);
     expect(batch.remaining).toEqual([]);
+  });
+
+  const linked = {
+    "/f": pseudoRandom(100, 5),
+    "/empty": new Uint8Array(0),
+    "/big": pseudoRandom(CHUNK_SIZE * 2 + 3, 6),
+    "/plain": pseudoRandom(50, 7),
+  };
+  it.each<[string, readonly string[]]>([
+    ["two links", ["/f", "/f.2"]],
+    ["three links", ["/f.3", "/f", "/f.2"]],
+    ["a repeated path and a link", ["/f", "/f", "/f.2"]],
+    ["two links to an empty file", ["/empty", "/empty.2"]],
+    ["two links to a file of several chunks", ["/big", "/big.2"]],
+    ["links among separate files", ["/f", "/plain", "/big.2", "/f.2", "/empty", "/big"]],
+  ])("delivers the content of %s under each name", (_name, paths) => {
+    const fixture = new Fixture();
+    fixture.transaction(() => {
+      for (const [path, bytes] of Object.entries(linked)) {
+        fixture.file(path, bytes);
+        fixture.link(path, `${path}.2`);
+        fixture.link(path, `${path}.3`);
+      }
+    });
+
+    for (const budget of [CHUNK_SIZE * 8, DEFAULT_READ_BUDGET, CHUNK_SIZE]) {
+      const { files } = readAll(fixture.db, paths, budget);
+      expect(new Set(files.keys())).toEqual(new Set(paths));
+      for (const [path, bytes] of Object.entries(linked)) {
+        for (const name of paths.filter((name) => name === path || name.startsWith(`${path}.`))) {
+          expectBytes(files.get(name), bytes);
+        }
+      }
+    }
   });
 
   it("costs one lookup plus one statement per byte budget, and never overruns it", () => {
@@ -742,6 +790,10 @@ describe("corrupt chunk detection", () => {
 
     expect(() => readFile(db, "/f")).toThrowError(expect.objectContaining({ code: "EIO" }));
     expect(() => readFiles(db, ["/f"])).toThrowError(expect.objectContaining({ code: "EIO" }));
+    db.run("INSERT INTO fs_paths (path, parent, inode) VALUES ('/g', '/', 2)");
+    expect(() => readFiles(db, ["/f", "/g"])).toThrowError(
+      expect.objectContaining({ code: "EIO" }),
+    );
     expect(() => readRange(db, "/f", 0, size)).toThrowError(
       expect.objectContaining({ code: "EIO" }),
     );

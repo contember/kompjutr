@@ -11,6 +11,7 @@
 
 import { describe, expect, it } from "vitest";
 import { readBlob, type SqlDatabase } from "../../packages/do/src/db/db.js";
+import { createFilesystem } from "../../packages/do/src/fs/filesystem.js";
 import { comparePaths } from "../../packages/do/src/fs/path.js";
 import { CHUNK_SIZE, initializeFsSchema } from "../../packages/do/src/fs/schema.js";
 import { currentRev } from "../../packages/do/src/fs/store/meta.js";
@@ -556,6 +557,31 @@ describe("writeFiles — overwrite", () => {
     ]);
     expect(bytesAt(db, "/dup.txt")).toEqual(encoder.encode("second"));
     expect(db.scalar<number>("SELECT count(*) FROM fs_paths WHERE path = '/dup.txt'")).toBe(1);
+  });
+});
+
+describe("writeFiles — hard links to one file", () => {
+  const long = new Uint8Array(CHUNK_SIZE * 2 + 3).fill(1);
+  const short = encoder.encode("short");
+  it.each<[string, Uint8Array, Uint8Array]>([
+    ["a shorter one last", long, short],
+    ["a longer one last", short, long],
+    ["an empty one last", long, new Uint8Array(0)],
+  ])("keeps the last of two contents whole: %s", (_name, first, last) => {
+    const db = setup();
+    writeFiles(db, [{ path: "/a", bytes: encoder.encode("old") }]);
+    const fs = createFilesystem(db);
+    fs.makeDirectories(["/dir"]);
+    fs.link("/a", "/b");
+    fs.link("/a", "/dir/unnamed");
+    writeFiles(db, [
+      { path: "/b", bytes: last },
+      { path: "/a", bytes: first },
+      { path: "/c", bytes: first },
+    ]);
+    const contents = fs.readFiles(["/a", "/b", "/c", "/dir/unnamed"]).files;
+    for (const path of ["/a", "/b", "/dir/unnamed"]) expect(contents.get(path)).toEqual(last);
+    expect(contents.get("/c")).toEqual(first);
   });
 });
 

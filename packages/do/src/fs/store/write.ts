@@ -153,7 +153,8 @@ function nodeRowOf(entry: Planned, inode: number): WriteNodeRow {
  *
  * Directories, files and symlinks may be mixed. Entries are applied in path
  * order, so a parent directory always lands before its children, and a
- * duplicate path is resolved last-one-wins.
+ * duplicate path is resolved last-one-wins. So are hard links to one file,
+ * in path order.
  *
  * An existing directory is left exactly as it is — not re-created, not
  * re-timestamped — whether it was named explicitly or implied by
@@ -247,6 +248,8 @@ export function writeFiles(
     const rev = bumpRev(db);
     const firstInode = creating.length > 0 ? allocateInodes(db, creating.length) : 0;
 
+    // One node takes one entry: the chunks of two would mix.
+    const lastOnto = new Map(replaced.map((inode, i) => [inode, overwriting[i]]));
     const inodes = new Map<string, number>();
     const nodes: WriteNodeRow[] = [];
     const paths: WritePathRow[] = [];
@@ -264,7 +267,7 @@ export function writeFiles(
     for (let i = 0; i < overwriting.length; i++) {
       const entry = overwriting[i];
       const inode = replaced[i];
-      if (entry === undefined || inode === undefined) continue;
+      if (entry === undefined || inode === undefined || lastOnto.get(inode) !== entry) continue;
       inodes.set(entry.path, inode);
       nodes.push(nodeRowOf(entry, inode));
     }

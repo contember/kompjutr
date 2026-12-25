@@ -151,6 +151,26 @@ describe.skipIf(!REAL_BASH)("cat exits with the number of failed inputs", () => 
   });
 });
 
+describe.skipIf(!REAL_BASH)("cat reads several names of one file", () => {
+  it.each([
+    "cat f.txt hf",
+    "cat hf f.txt h2",
+    "cat g.txt hf f.txt crlf.txt h2 g.txt",
+    "cat ./f.txt hf f.txt",
+    "cat *",
+    "cat e e2; echo $?",
+    "cat e hf e2 f.txt",
+    "cat big big2 g.txt | wc -c",
+    "cat big big2 f.txt big hf | md5sum",
+    "cat hf f.txt missing.txt h2; echo $?",
+    "ls *f* | xargs cat",
+  ])("%j", async (source) => {
+    const names = "ln f.txt hf; ln f.txt h2; : > e; ln e e2";
+    const big = source.includes("big") ? "; seq 1 200000 > big; ln big big2" : "";
+    agreeWithBash(await compareWithBash(`${names}${big}; ${source}`, { tree: TREE }));
+  });
+});
+
 describe.skipIf(!REAL_BASH)("cat recognises its output through a link", () => {
   it.each([
     "ln -s g.txt link; cat g.txt >> link; echo $?; cat g.txt",
