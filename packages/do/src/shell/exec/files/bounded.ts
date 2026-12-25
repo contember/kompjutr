@@ -321,15 +321,15 @@ export class BoundedFs {
       this.#enter(entries.flatMap((entry) => [entry.source, entry.destination]));
       return this.fs.copyFiles(entries, options);
     }
-    if (options?.inPlace === true) {
-      for (const { destination } of fromNull) {
-        if (this.stat(destination)?.type !== "symlink") continue;
+    const emptied = fromNull.map(({ destination }): WriteEntry => {
+      const entry = { path: destination, bytes: new Uint8Array() };
+      const found = options?.inPlace === true ? this.stat(destination) : null;
+      if (found?.type === "symlink") {
         throw filesystemError("ELOOP", "the copy would replace a symbolic link", destination);
       }
-    }
-    this.writeFiles(
-      fromNull.map((entry) => ({ path: entry.destination, bytes: new Uint8Array() })),
-    );
+      return found === null ? entry : { ...entry, mode: found.mode };
+    });
+    this.writeFiles(emptied);
     return {
       copied: fromNull.length,
       remaining: entries.filter((entry) => entry.source !== DEV_NULL),
