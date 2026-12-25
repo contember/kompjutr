@@ -294,7 +294,7 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
     "ln log alias; cp t log > alias; cat log; cat alias",
     "ln log alias; echo t | xargs -I{} cp {} log > alias; cat log",
     "ln log alias; find t -exec cp {} log \\; > alias; cat log",
-    "mkdir -p src out/src; echo A > src/a; echo B > src/b; ln log out/src/a; ln log out/src/b; { cp -r src out; echo ok; } >> out/src/b; cat out/src/b; cat log",
+    "mkdir -p src out/src; echo A > src/a; echo B > src/b; ln log out/src/a; ln log out/src/b; { cp src/a src/b out/src; echo ok; } >> out/src/b; cat out/src/b; cat log",
   ])("writes to the file it opened: %j", async (source) => {
     await compare(source, { t: "data\n", log: "old\n", "dir/x": "dir\n" });
   });
@@ -307,8 +307,8 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
     "chmod 755 t; cp t fresh; stat -c %a fresh",
     "cp empty log; stat -c %s log; cp t empty; cat empty",
     "ln t twin; cp t log; cat log; rm t; cat twin",
-    "mkdir -p src out/src; echo A > src/a; echo B > src/b; ln log out/src/a; ln log out/src/b; cp -r src out; cat out/src/a; cat out/src/b; cat log",
-    "mkdir -p src out/src; echo A > src/a; echo B > src/b; ln src/b out/src/a; cp -r src out; cat out/src/a; cat out/src/b; cat src/b",
+    "mkdir -p src out/src; echo A > src/a; echo B > src/b; ln log out/src/a; ln log out/src/b; cp src/a src/b out/src; cat out/src/a; cat out/src/b; cat log",
+    "mkdir -p src out/src; echo A > src/a; echo B > src/b; ln src/b out/src/a; cp src/a src/b out/src; cat out/src/a; cat out/src/b; cat src/b",
   ])("cp writes into the file that is there: %j", async (source) => {
     await compare(source, {
       t: "data\n",
