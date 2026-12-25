@@ -233,6 +233,13 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
     "name=$(false) << end; echo $?\ntext\nend",
     "name=$(false) < file > out; echo $?",
     "name=$(false); echo $?",
+    `name= < \${name:=file}; echo "[$name]"`,
+    `unset made; name=1 < \${made:=file}; echo "[$made]"`,
+    `unset made; name=file; name= < \${name:-\${made:=file}}; echo new > "\${made:-other}"; cat other`,
+    `unset made; name=1 > \${made:=out}; echo "[$made]"`,
+    `unset made; name=1 < file > \${made?}; echo "after $?"`,
+    `unset made; name=1 < \${made?}; echo "after $?"`,
+    `unset made; name=1 > \${made?}; echo "after $?"`,
     "$name > nodir/out; echo $?",
     "set -u; unset name; made=$name > out; echo no",
     'name=1 $EMPTY > nodir/out; echo "$? [$name]"',
@@ -243,7 +250,7 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
   ])("nor changes anything for it: %j", async (source) => {
     const { ours, bash } = await compareWithBash(`${source}\necho $?; ls . dir; cat file`, {
       tree: { file: "content\n", "dir/x": "" },
-      env: { name: "", EMPTY: "" },
+      env: { name: "", made: "", EMPTY: "" },
     });
     agreeWithBash({ ours, bash });
   });

@@ -18,6 +18,7 @@ import {
   type StdinCursor,
 } from "./compound/frame.js";
 import { runRoutedCompound } from "./compound/routed.js";
+import type { ShellState } from "./compound/state.js";
 import { StreamCursor } from "./compound/stdin.js";
 import type { BoundedFs, CommandResult } from "./context.js";
 import { ShellExpansion } from "./expansion/shell-expansion.js";
@@ -32,7 +33,13 @@ import {
   TargetExpansionFailure,
 } from "./redirections.js";
 import type { HeldChunk, OutputDestination, ResolvedRedirections } from "./routing-types.js";
-import { type CommandTarget, commandTarget, expandCommandWords, type Runner } from "./simple.js";
+import {
+  type CommandTarget,
+  commandTarget,
+  expandCommandWords,
+  opensInChild,
+  type Runner,
+} from "./simple.js";
 import { diagnosticsFor, rethrowAfterCommandCleanup, stageOutput } from "./stage-output.js";
 
 type StageTarget =
@@ -130,10 +137,12 @@ export async function prepareStage(
   };
 
   let assigned: CommandTarget | null = null;
+  let child: ShellState | null = null;
   if (planned.kind === "command" && name === null) {
     // With no command left, Bash makes the assignments before it touches any target.
     try {
       assigned = await commandTarget(planned, name, expansion, frame, runtime);
+      if (opensInChild(planned)) child = frame.shell.clone(true);
     } catch (error) {
       expanded.release();
       if (!(error instanceof ExpansionFailure)) throw error;
@@ -143,7 +152,10 @@ export async function prepareStage(
 
   let redirections: ResolvedRedirections;
   try {
-    redirections = await resolveRedirections(planned, expansion);
+    redirections = await resolveRedirections(
+      planned,
+      child === null ? expansion : expansion.within(child),
+    );
     // A compound body or a function may read anything; a simple command reads what its words name.
     const mayRead = (path: string): boolean =>
       planned.kind !== "command" ||
@@ -154,7 +166,9 @@ export async function prepareStage(
     await openRedirectionFiles(redirections, runtime.fs, mayRead, harmless);
   } catch (error) {
     expanded.release();
-    if (error instanceof TargetExpansionFailure) return failed(error.failure, error.fatal);
+    if (error instanceof TargetExpansionFailure) {
+      return failed(error.failure, error.fatal && child === null);
+    }
     if (error instanceof AmbiguousRedirect) {
       if (!error.dropped) frame.io.stderr.writeBytes(line(`${label.location}: ${error.message}`));
       return { kind: "refused", output: null };
@@ -164,6 +178,8 @@ export async function prepareStage(
       return { kind: "refused", output };
     }
     throw error;
+  } finally {
+    child?.release();
   }
 
   if (planned.kind !== "command") {

@@ -47,6 +47,14 @@ export async function expandCommandWords(
   return { name: name ?? null, argv, release: expanded.release };
 }
 
+/**
+ * Whether Bash, with no command left, expands and opens the redirections in a child:
+ * it does for `< file`. What they assign is lost and their status hides any before.
+ */
+export function opensInChild(planned: PlannedCommand): boolean {
+  return planned.redirections.some(({ kind }) => kind === "read");
+}
+
 /** Expands the assignments and picks what runs. */
 export async function commandTarget(
   planned: PlannedCommand,
@@ -64,8 +72,7 @@ export async function commandTarget(
         (assignment.append ? (variables.get(assignment.name) ?? "") : "") + value,
       );
     }
-    // Bash opens `< file` in a child, whose status hides that of any substitution.
-    const inChild = planned.redirections.some(({ kind }) => kind === "read");
+    const inChild = opensInChild(planned);
     return {
       // Read when it runs: a substitution in an output target comes after the assignments.
       runner: () => finished(inChild ? 0 : (expansion.status.last ?? 0)),
