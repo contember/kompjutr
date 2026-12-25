@@ -119,13 +119,14 @@ real path, so the view does not confine it.
 | Path | Behaviour |
 | --- | --- |
 | under a mount | translated by prefix to the source; results and error messages are translated back |
-| ancestor of a mount | synthetic directory, mode `0555`, distinct negative inode, lists only its children |
+| ancestor of a mount | synthetic directory, mode `0555`, distinct negative inode, which holds for one view only, lists only its children |
 | anything else | absent, without a statement: `stat` is `null`, reads are `ENOENT` |
 
 Resolution is confined to the mount it starts in. A symlink whose target is
 absolute, climbs above the source, or reaches another mount reads as absent: a
 dangling link to `lstat`, `ENOENT` to reads, writes, and traversal, and
-`realpath` throws `ENOENT`. A kernel bind mount would follow it. A mount at `/`
+`realpath` throws `ENOENT`, also when a `..` follows the link. A kernel bind mount
+would follow it. A mount at `/`
 is the top of its namespace, as a chroot is: `..` at its root stays there and an
 absolute target resolves from the source. A caller's own `..` after a mount
 prefix leaves the mount as it would leave a bind mount; that path, and a

@@ -6,12 +6,20 @@
 // outside the mounts.
 
 import { filesystemError, hasErrorCode } from "../errors.js";
-import { normalize } from "../path.js";
+import { dirname, normalize } from "../path.js";
+import { directoryAt, leadsTo } from "../store/directory.js";
 import { readResolvedFiles } from "../store/read/read-resolved.js";
 import { readFileHandles as storeReadFileHandles } from "../store/read.js";
-import { resolveManyWithin, resolveWithin, unstoredRealPath } from "../store/resolve.js";
+import {
+  confinedResolver,
+  resolveManyWithin,
+  resolveWithin,
+  storeResolver,
+  unstoredRealPath,
+} from "../store/resolve.js";
 import { subtreeRev } from "../store/subtree.js";
 import type {
+  DirectoryLocation,
   Dirent,
   HandleReadBatch,
   ReadBatch,
@@ -22,18 +30,76 @@ import type {
 } from "../types.js";
 import { missing, resolvedRoot, type ViewContext } from "./context.js";
 import { realRealPath, virtualRealPath } from "./items.js";
-import type { Mount } from "./mounts.js";
+import { inSource, type Mount } from "./mounts.js";
 
 export function realpathOf(context: ViewContext, path: string): RealPath {
   const location = context.locate(path);
   if (location.kind === "synthetic") return unstoredRealPath(location.path);
-  if (location.kind === "absent") return unstoredRealPath(normalize(path));
+  if (location.kind === "absent") {
+    if (location.refused === true) throw missing(path);
+    return unstoredRealPath(normalize(path));
+  }
   const { mount } = location;
   const real = context.translating([mount], () =>
     resolveWithin(context.db, mount.source, location.real, true, mount.top),
   );
   if (typeof real !== "string") throw missing(path);
   return virtualRealPath(mount, real);
+}
+
+/** `directory`: a mount shows only what lies in its source, and above it lie the synthetic ones. */
+export function directoryOf(
+  context: ViewContext,
+  at: string | number,
+  near?: string,
+): DirectoryLocation | null {
+  const { table, db } = context;
+  if (typeof at === "number") {
+    if (at < 0) {
+      // A view with changed mounts numbers its own directories anew, so the path decides.
+      const seen = near === undefined ? null : leadsTo(() => context.locate(near));
+      const path = seen?.kind === "synthetic" ? seen.path : undefined;
+      return syntheticDirectory(context, near === undefined ? table.syntheticAt(at) : path);
+    }
+    const found = directoryAt(db, storeResolver(db), at);
+    if (found === null) return null;
+    const mounts = table.mounts.filter((mount) => inSource(mount, found.path));
+    const last = near === undefined ? undefined : table.place(near);
+    const mount =
+      mounts.find((mount) => last?.kind === "mount" && last.mount === mount) ?? mounts[0];
+    return mount === undefined ? null : shownDirectory(context, mount, found);
+  }
+  const location = leadsTo(() => context.locate(at));
+  if (location === null || location.kind === "absent") return null;
+  if (location.kind === "synthetic") return syntheticDirectory(context, location.path);
+  const { mount, real } = location;
+  const found = directoryAt(db, confinedResolver(db, mount.source, mount.top), real);
+  return found === null ? null : shownDirectory(context, mount, found);
+}
+
+function syntheticDirectory(
+  { table }: ViewContext,
+  path: string | undefined,
+): DirectoryLocation | null {
+  if (path === undefined) return null;
+  return {
+    path: unstoredRealPath(path),
+    inode: table.syntheticStat(path).ino,
+    parent: table.syntheticStat(dirname(path)).ino,
+  };
+}
+
+function shownDirectory(
+  { table }: ViewContext,
+  mount: Mount,
+  { path, inode, parent }: DirectoryLocation,
+): DirectoryLocation {
+  const above = path !== mount.source ? parent : table.syntheticStat(dirname(mount.path)).ino;
+  return {
+    path: virtualRealPath(mount, path),
+    inode,
+    parent: path === mount.source && mount.top ? inode : above,
+  };
 }
 
 /**

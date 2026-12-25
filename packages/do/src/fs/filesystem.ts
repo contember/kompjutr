@@ -5,11 +5,12 @@ import { ResolvedRoots, registerFilesystem } from "./internals.js";
 import { createFilesystemOps } from "./ops.js";
 import { initializeFsSchema } from "./schema.js";
 import { COPY_ENTRY_LIMIT, copyFiles as copyStoredFiles } from "./store/copy.js";
+import { directoryAt } from "./store/directory.js";
 import { currentRev } from "./store/meta.js";
 import { readResolvedFiles } from "./store/read/read-resolved.js";
 import { readFileHandles } from "./store/read.js";
 import { removeFiles as removeStoredFiles } from "./store/remove.js";
-import { realpath, realpaths, realpathsNoFollow } from "./store/resolve.js";
+import { realpath, realpaths, realpathsNoFollow, storeResolver } from "./store/resolve.js";
 import { scanStream } from "./store/scan/scan-stream.js";
 import {
   discoverFiles,
@@ -67,7 +68,8 @@ export function createFilesystem(db: SqlDatabase, options: FilesystemOptions = {
   initializeFsSchema(db, now);
   assertComputerImportCurrent(db);
 
-  const ops = createFilesystemOps(db, { now });
+  const resolver = storeResolver(db);
+  const ops = createFilesystemOps(db, { now, resolver });
   let epoch = 0;
   const currentEpoch = (): number => epoch;
   const mutated = (): void => {
@@ -86,6 +88,7 @@ export function createFilesystem(db: SqlDatabase, options: FilesystemOptions = {
     rev: () => currentRev(db),
     subtreeRev: (root) => subtreeRev(db, root),
     realpath: (path) => realpath(db, path),
+    directory: (at) => directoryAt(db, resolver, at),
     stat: ops.stat,
     statTarget: ops.statTarget,
     exists: ops.exists,

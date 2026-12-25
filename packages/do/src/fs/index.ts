@@ -20,6 +20,7 @@ export { createMountedFilesystem, type MountMode, type MountSpec } from "./mount
 export { subtreeSuccessor } from "./path.js";
 export { FS_SCHEMA_VERSION, initializeFsSchema } from "./schema.js";
 export type {
+  DirectoryLocation,
   Dirent,
   DiscoverFilesOptions,
   DiscoverFilesPage,
