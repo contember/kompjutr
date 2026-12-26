@@ -3,7 +3,7 @@
 // one-line `a`, `i`, `c`, and `{ }` blocks. The hold space, labels, branches,
 // and file commands are refused by name. Diagnostics follow GNU's `-e expression #N, char M:`.
 
-import { compilePattern, PatternError } from "../search/regex.js";
+import { compilePatternSet, PatternError } from "../search/regex.js";
 
 /** The escapes GNU sed converts in `a`, `i`, and `c` text. */
 const TEXT_ESCAPES = new Map([
@@ -336,7 +336,7 @@ class ScriptParser {
   #regex(body: string, ignoreCase: boolean): RegExp {
     if (body === "") this.#fail("no previous regular expression");
     try {
-      const compiled = compilePattern(body, {
+      const compiled = compilePatternSet([body], {
         dialect: this.extended ? "ere" : "bre",
         ignoreCase,
         wholeWord: false,

@@ -12,7 +12,7 @@ import { withoutBom } from "./search-text.js";
 
 /** rg looks for a byte order mark in a read of its own. */
 const MARK_BYTES = 3;
-/** The first read of standard input, and every read of UTF-16. */
+/** The first read of standard input, and every later read of UTF-16. */
 const SMALL_READ = 8 * 1024;
 /** Later reads fill the line buffer, which still holds the unfinished line. */
 const LARGE_READ = 64 * 1024;
@@ -54,24 +54,24 @@ interface Piece {
 }
 
 /** The input as UTF-8 without its byte order mark. */
-async function* decodedPieces(stream: ByteStream, firstRead: number): AsyncGenerator<Piece> {
+async function* decodedPieces(stream: ByteStream, reads: FirstReads): AsyncGenerator<Piece> {
   let decoder: InstanceType<typeof TextDecoder> | null = null;
   let first = true;
   for await (const chunk of withWholeMark(stream)) {
     let start = 0;
-    let end = SMALL_READ;
+    let end = reads.plain;
     if (first) {
       first = false;
       const encoding = utf16Encoding(chunk);
       if (encoding === null) {
         const bytes = withoutBom(chunk);
         const marked = chunk.length - bytes.length;
-        yield { bytes, readEnds: marked > 0 ? [end - marked] : [MARK_BYTES, end] };
+        yield { bytes, readEnds: marked > 0 ? [reads.marked] : [MARK_BYTES, end] };
         continue;
       }
       decoder = new TextDecoder(encoding, { ignoreBOM: true });
       start = 2;
-      end = firstRead;
+      end = reads.utf16;
     }
     if (decoder === null) {
       yield { bytes: chunk, readEnds: [] };
@@ -108,17 +108,39 @@ function readAround({ bytes, readEnds }: Piece, offset: number): [number, number
 /** How much of a text searched as one rg checks for a NUL before it looks for matches. */
 export const WHOLE_TEXT_PROBE = LARGE_READ;
 
-/** The first read of a UTF-16 file by its path: the mark's own read, then a full one. */
-export const FILE_FIRST_READ = MARK_BYTES + SMALL_READ;
+/** Where the first read behind the mark's own ends, which decides what a NUL still lets through. */
+export interface FirstReads {
+  readonly plain: number;
+  readonly utf16: number;
+  /** For text behind a UTF-8 mark, counted without the mark. */
+  readonly marked: number;
+}
+
+const STDIN_READS: FirstReads = {
+  plain: SMALL_READ,
+  utf16: SMALL_READ,
+  marked: SMALL_READ - MARK_BYTES,
+};
+/** A file by its path: plain text goes straight to the line buffer. */
+export const FILE_READS: FirstReads = {
+  plain: LARGE_READ,
+  utf16: MARK_BYTES + SMALL_READ,
+  marked: LARGE_READ,
+};
+
+/** Whether rg meets a NUL in the first read of a file, before it has searched a line. */
+export function hasNulAtOnce(stored: Uint8Array): boolean {
+  return firstNul(withoutBom(stored).subarray(0, LARGE_READ)) >= 0;
+}
 
 export class DecodedInput {
   readonly #stream: ByteStream;
-  readonly #firstRead: number;
+  readonly #reads: FirstReads;
   #nulOffset: number | null = null;
 
-  constructor(stream: ByteStream, firstRead = SMALL_READ) {
+  constructor(stream: ByteStream, reads = STDIN_READS) {
     this.#stream = stream;
-    this.#firstRead = firstRead;
+    this.#reads = reads;
   }
 
   /** Where the first NUL read so far stands in the decoded text. */
@@ -128,13 +150,13 @@ export class DecodedInput {
 
   /** The decoded text as it stands, for a search that looks for NUL bytes itself. */
   async *raw(): ByteStream {
-    for await (const { bytes } of decodedPieces(this.#stream, this.#firstRead)) yield bytes;
+    for await (const { bytes } of decodedPieces(this.#stream, this.#reads)) yield bytes;
   }
 
   /** `quit` ends the stream before the read with a NUL; `convert` makes each one a line end. */
   async *read(policy: BinaryPolicy): ByteStream {
     let offset = 0;
-    for await (const piece of decodedPieces(this.#stream, this.#firstRead)) {
+    for await (const piece of decodedPieces(this.#stream, this.#reads)) {
       const { bytes } = piece;
       const nul = firstNul(bytes);
       if (nul < 0) {

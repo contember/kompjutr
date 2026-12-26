@@ -396,33 +396,49 @@ them, for example after fuzz.
 pattern is a pattern of its own, so a trailing newline adds the empty pattern.
 `-` reads stdin in its place among the files, named `(standard input)`. BRE
 `^` and `$` anchor at the edge of a `\(…\)` group or `\|` branch, as in GNU.
-`-m` is rejected with an explicit instruction to use `head`.
+`-m` is rejected with an explicit instruction to use `head`. `-r` follows a link
+only when it is an operand; `-R` follows every link it meets, warns about one that
+leads back to a directory it came through, and lists what is behind links after a
+directory's own files.
 
 Both searches exit 2 when a path fails, even if another path matched; `-q`
 exits 0 on a match despite such a failure. `-q` stops at the first selected
 line and runs as `-l`, so a literal pattern is still answered by the database.
-`-o` prints each non-empty match on its own line. The two binaries differ
-around it, and each surface follows its own: GNU grep drops context lines but
+`-o` prints each non-empty match on its own line; ripgrep prints the empty ones too.
+The two binaries differ around it, and each surface follows its own: GNU grep drops context lines but
 keeps their `--` separators and prints nothing under `-v`; rg keeps context
 lines and prints whole selected lines under `-v`.
 
-`rg` is recursive by default, skips hidden paths by default, and uses ERE. It
+`rg` is recursive by default and skips hidden paths by default. It
 supports `-i`, `-S`, `-s`, `-n`, `-N`, `-l`, `-v`, `-F`, `-c`, `-w`, `-x`, `-o`, `-q`,
 `--hidden`, filename controls, `--no-heading`, `--no-ignore`, `-A`, `-B`, `-C`,
 repeated `-e`/`--regexp`, `-g`/`--glob`, and `-t`/`--type`. Known types are
 `ts`, `js`, `md`, `json`, `css`, `html`, `py`, `go`, `rust`, `sh`, `yaml`,
 `toml`, and `sql`. Ignore files are deliberately not read.
 
-A pattern may name a character as `\xHH`, `\uHHHH`, `\UHHHHHHHH`, or `\x{H…}`,
-`\u{H…}`, `\U{H…}`, also inside a class. An escape ripgrep refuses exits 2, and so
-does one above `FFFF` beside an escape JavaScript's Unicode mode rejects (`\-`).
+A pattern of `rg` is a Rust regular expression: `rust-regex.ts` parses it and writes
+the JavaScript one that matches the same, or exits 2 where ripgrep refuses it. That
+covers nested classes and set operations, `[:^name:]`, `\A`, `\z`, inline flags, and
+Unicode `\w`, `\b`, and `-w`. `-S` looks at the letters a pattern stands for, not at
+those of `\S` or `\p{L}`. A few patterns ripgrep refuses are accepted, such as a `{`
+that starts no repetition or a group name that repeats. A long chain of `~~` in a class
+is refused.
+
+`-g` follows the rules of a `.gitignore` line, turned round: a glob without a `/`
+names a file or directory at any depth, one with a `/` a path from the working
+directory, and the last glob that matches decides. A directory a glob leaves out is
+not entered. `**` crosses directories only as a whole component, so `pages/**.astro`
+stays in `pages`. `{a,b}` is a choice. `?` and a class take one byte, as in ripgrep, so
+`é` is `??`, and a class matches a `/` too.
 
 `rg` decodes a file or stdin that starts with a UTF-16 byte order mark, one read
 at a time; `--json`, and `--multiline` with a pattern that spans lines, hold the
 decoded text under `maxRetainedBytes`. A NUL on stdin gives ripgrep's `binary file
 matches` notice in place of the matching lines. As in ripgrep, lines matched in an
-earlier read are printed before it, and a walked UTF-16 file stops there with a
-warning. A chunk from the stage before `rg` ends a read, so `rg` never waits for more.
+earlier read are printed before it, and a walked file stops there with a warning;
+one with a NUL in its first 64 KiB is skipped, unless it is UTF-16. A file named on the
+command line gives only the notice, also where ripgrep prints the matches before a
+late NUL. A chunk from the stage before `rg` ends a read, so `rg` never waits for more.
 
 File searches also support `-m`/`--max-count`, `-U`/`--multiline`, and `--json`.
 JSON records carry UTF-8 byte offsets and grouped submatches; multiline searches

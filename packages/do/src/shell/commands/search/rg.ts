@@ -4,7 +4,7 @@
 //
 // Differences from `grep`, per docs/archive/plans/shell.md §5.1:
 //   recursive by default · `-g` instead of `--include` · `-t <type>` ·
-//   `-S` smart-case · dotfiles skipped unless `--hidden` · always ERE
+//   `-S` smart-case · dotfiles skipped unless `--hidden` · Rust regular expressions
 //
 // One deliberate divergence from real rg: no ignore-file handling. A
 // kompjutr workspace is a checkout, not a build tree, so there is no
@@ -15,20 +15,21 @@
 
 import { type Command, fail } from "../../exec/context.js";
 import { here, resolve } from "../../exec/files/directory.js";
-import { compileIncludeGlob, GlobError } from "../../exec/glob.js";
 import { count, parseFlags, UsageError } from "../flags.js";
+import { rgSelection } from "./file-selection.js";
 import {
   compilePatternSet,
   type Dialect,
-  hasUppercase,
   literalNeedle,
   PatternError,
+  smartCaseIgnores,
 } from "./regex.js";
+import { GlobError, OverrideGlobs } from "./rg-globs.js";
 import { type SearchRequest, search } from "./search.js";
 import { binaryNotice, onlyMatchingFor, quietly } from "./search-output.js";
 import { searchStream } from "./search-stream.js";
 
-/** `-t ts` and friends. Lowered to the same glob `-g` produces. */
+/** `-t ts` and friends, matched against the name. */
 const TYPES: ReadonlyMap<string, readonly string[]> = new Map([
   ["ts", ["*.ts", "*.tsx", "*.mts", "*.cts"]],
   ["js", ["*.js", "*.jsx", "*.mjs", "*.cjs"]],
@@ -117,8 +118,8 @@ export const rg: Command = (context) => {
     let json = false;
     let multiline = false;
     let maxCount: number | undefined;
-    const include: string[] = [];
-    const exclude: string[] = [];
+    const globs = new OverrideGlobs();
+    const types: string[] = [];
     const patterns: string[] = [];
 
     for (const flag of parsed.flags) {
@@ -215,20 +216,14 @@ export const rg: Command = (context) => {
           if (flag.value !== null) patterns.push(flag.value);
           break;
         case "-g":
-        case "--glob": {
-          const value = flag.value ?? "";
-          // rg's `!` prefix is an exclusion.
-          const glob = value.startsWith("!") ? value.slice(1) : value;
-          // Compiled here only so that a glob rg refuses fails before any search.
-          compileIncludeGlob(glob, "rg");
-          (glob === value ? include : exclude).push(glob);
+        case "--glob":
+          globs.add(flag.value ?? "");
           break;
-        }
         case "-t":
         case "--type": {
-          const globs = TYPES.get(flag.value ?? "");
-          if (globs === undefined) throw new UsageError(`unrecognized file type: ${flag.value}`);
-          include.push(...globs);
+          const type = TYPES.get(flag.value ?? "");
+          if (type === undefined) throw new UsageError(`unrecognized file type: ${flag.value}`);
+          types.push(...type);
           break;
         }
         default:
@@ -245,17 +240,19 @@ export const rg: Command = (context) => {
     }
 
     const dialect: Dialect = fixed ? "fixed" : "rust";
-    // Smart case: insensitive unless the pattern carries an uppercase letter.
     const ignoreCase =
-      caseMode === "insensitive" ||
-      (caseMode === "smart" && !patterns.some((pattern) => hasUppercase(pattern, dialect)));
+      caseMode === "insensitive" || (caseMode === "smart" && smartCaseIgnores(patterns, dialect));
 
+    if (fixed && !multiline && patterns.some((pattern) => pattern.includes("\n"))) {
+      throw new UsageError('the literal "\\n" is not allowed without --multiline');
+    }
     const compiled = compilePatternSet(patterns, {
       dialect,
       ignoreCase,
       wholeWord,
       wholeLine,
       multiline,
+      unicodeWords: true,
     });
     if (
       json &&
@@ -335,10 +332,10 @@ export const rg: Command = (context) => {
       literal,
       roots,
       recursive: true,
-      include,
-      exclude,
-      globs: "rg",
-      skipHidden,
+      followLinks: false,
+      files: rgSelection({ globs, types, skipHidden, workingDirectory: () => here(context) }),
+      literalDecides: !wholeWord && !wholeLine,
+      reportsNothingSearched: operands.length === 0,
       withFilename,
       // rg drops a binary file a walk turned up; a named one it searches.
       walkedBinaries: "skip",

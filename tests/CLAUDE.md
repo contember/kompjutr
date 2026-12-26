@@ -47,6 +47,11 @@ implementation can be asked instead.
 - **Filesystem behaviour** is checked by the ported conformance suite against
   POSIX/Node semantics.
 
+A generated search (a fuzz script, a reviewer's probe) runs the real binary on the
+real disk. Always give it an explicit path inside the test tree, and check that the
+path still resolves inside it: a random `..`, `cd`, link or absolute operand
+otherwise searches the machine.
+
 If a parity test fails, the shell is wrong until proven otherwise. Never relax
 an assertion to make it pass, and never weaken the controlled dimensions.
 

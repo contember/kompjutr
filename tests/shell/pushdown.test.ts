@@ -66,6 +66,14 @@ describe("the fast path answers what the slow one would", () => {
     expect(fast.exitCode).toBe(1);
   });
 });
+describe("rg asks for no more than the search", () => {
+  it("does not look up the working directory without a glob that needs it", async () => {
+    const files = await shell.run("grep -rl NEEDLE /repo/sub");
+    const run = await shell.run("rg -l NEEDLE /repo/sub");
+    expect(run.stdout).toBe("/repo/sub/c.ts\n");
+    expect(run.operations).toBe(files.operations);
+  });
+});
 describe("the predicate is not used where it would be wrong", () => {
   it("falls back for -i, since instr does not fold case", async () => {
     const run = await shell.run("grep -rli NEEDLE /repo");

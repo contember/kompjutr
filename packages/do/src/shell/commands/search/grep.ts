@@ -6,6 +6,7 @@ import { decode, drainBounded, empty } from "../../exec/bytes.js";
 import { type Command, type CommandContext, type CommandResult, fail } from "../../exec/context.js";
 import { here, resolve } from "../../exec/files/directory.js";
 import { count, parseFlags, UsageError } from "../flags.js";
+import { grepSelection } from "./file-selection.js";
 import { compilePatternSet, type Dialect, literalNeedle, PatternError } from "./regex.js";
 import { type SearchRequest, type SearchRoot, search } from "./search.js";
 import { onlyMatchingFor, quietly } from "./search-output.js";
@@ -71,6 +72,7 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
     const parsed = parseFlags(context.argv, SPEC);
 
     let recursive = false;
+    let followLinks = false;
     let ignoreCase = false;
     let lineNumbers = false;
     let invert = false;
@@ -93,8 +95,11 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
 
     for (const flag of parsed.flags) {
       switch (flag.name) {
-        case "-r":
         case "-R":
+          followLinks = true;
+          recursive = true;
+          break;
+        case "-r":
         case "--recursive":
           recursive = true;
           break;
@@ -271,10 +276,10 @@ async function grepAs(context: CommandContext, initial: Dialect): Promise<Comman
       literal,
       roots: searched,
       recursive,
-      include,
-      exclude,
-      globs: "fnmatch",
-      skipHidden: false,
+      followLinks,
+      files: grepSelection(include, exclude),
+      literalDecides: !wholeWord && !wholeLine,
+      reportsNothingSearched: false,
       withFilename: named,
       walkedBinaries: "report",
       // GNU grep keeps a byte order mark as content.
