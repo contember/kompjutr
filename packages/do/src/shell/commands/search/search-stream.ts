@@ -9,7 +9,7 @@
 import { type ByteStream, decode, encode, lines } from "../../exec/bytes.js";
 import type { CommandResult, RetainedBudget } from "../../exec/context.js";
 import type { SearchMode } from "./search.js";
-import { DecodedInput } from "./search-input.js";
+import { DecodedInput, type FirstReads } from "./search-input.js";
 import {
   type BinaryPolicy,
   binaryNotice,
@@ -31,8 +31,10 @@ export interface StreamSearch {
   readonly onlyMatching: OnlyMatching | null;
   /** Decode by byte order mark and watch for NUL bytes, as rg does; null searches the raw bytes. */
   readonly decoding: BinaryPolicy | null;
-  /** The size of the first read of UTF-16, when it is not standard input's. */
-  readonly firstRead?: number;
+  /** The sizes of the first read, when it is not standard input's. */
+  readonly reads?: FirstReads;
+  /** Whether another file printed before this one, which `--` then follows. */
+  readonly followsOutput?: boolean;
   readonly maxCount?: number | undefined;
   /** Whether `-c` prints a zero count. GNU grep does; rg prints nothing. */
   readonly zeroCounts: boolean;
@@ -61,7 +63,8 @@ export function searchStream(
 
     function* put(at: number, text: Uint8Array, isMatch: boolean): ByteStream {
       // A gap between context groups is marked, as both greps do.
-      if (context && emitted > 0 && at > emitted + 1) yield encode("--\n");
+      const isApart = emitted > 0 ? at > emitted + 1 : options.followsOutput === true;
+      if (context && isApart) yield encode("--\n");
       emitted = at;
       const line = {
         name: label,
@@ -73,7 +76,7 @@ export function searchStream(
     }
 
     const { decoding } = options;
-    const decoded = decoding === null ? null : new DecodedInput(stdin, options.firstRead);
+    const decoded = decoding === null ? null : new DecodedInput(stdin, options.reads);
     const input = decoded === null || decoding === null ? stdin : decoded.read(decoding);
     // Under `-v` alone, rg reads on past the line that decides `-l`, up to a NUL.
     const readsOn = decoding === "quit" && options.invert && options.maxCount === undefined;

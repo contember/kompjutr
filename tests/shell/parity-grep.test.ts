@@ -7,6 +7,7 @@
 // context line. Each of those was written the other way first.
 import { afterAll, describe, expect, it } from "vitest";
 import { agree, lines, ParityFixture, REAL_GREP } from "../helpers/parity.js";
+import { agreeWithBash, compareWithBash, REAL_BASH } from "../helpers/shell-parity.js";
 
 const CORPUS = {
   "a.ts": "one\nNEEDLE here\ntwo\n",
@@ -244,5 +245,30 @@ describe.skipIf(!REAL_GREP)("grep matches GNU grep", () => {
       const ours = lines((await fixture.shell.run("grep -rl NEEDLE /repo")).stdout);
       expect(ours).toEqual([...ours].sort());
     });
+  });
+});
+
+describe.skipIf(!REAL_GREP || !REAL_BASH)("grep -R follows the links it meets", () => {
+  const TREE = {
+    "in/a.txt": "needle a\n",
+    "out/b.txt": "needle b\n",
+    "out/deep/c.txt": "needle c\n",
+  };
+  it.each([
+    ["ln -s ../out in/dir", "-Rl"],
+    ["ln -s ../out in/dir", "-rl"],
+    ["ln -s ../out/b.txt in/file", "-Rl"],
+    ["ln -s ../out/b.txt in/file", "-Rh"],
+    ["ln -s /dev/null in/null", "-Rl"],
+    ["ln -s nowhere in/dangling", "-Rl"],
+    ["ln -s .. in/loop", "-Rls"],
+  ])("%s; grep %s", async (link, flags) => {
+    // Sorted, because GNU grep lists a directory in the order it is stored.
+    const source = `${link}; grep ${flags} needle in > found; echo $?; sort found`;
+    agreeWithBash(await compareWithBash(source, { tree: TREE }));
+  });
+  it.each(["-lw", "-lx"])("%s lists only a file that matches so", async (flag) => {
+    const source = `grep ${flag} needl in/a.txt; echo $?; grep ${flag} 'needle a' in/a.txt`;
+    agreeWithBash(await compareWithBash(source, { tree: TREE }));
   });
 });

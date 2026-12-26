@@ -16,7 +16,8 @@
 // `undecided` rather than being dropped: a false negative here would be a
 // search that silently misses a file, which is worse than a slow one. A file
 // with a UTF-16 byte order mark is undecided under `excludeBinary` as well: its
-// text holds NUL bytes and does not hold the needle as the caller spells it.
+// text holds NUL bytes and does not hold the needle as the caller spells it. So
+// is one with a NUL past `BINARY_PROBE`: the text before it may count.
 
 import type { SqlDatabase } from "../../db/db.js";
 import { comparePaths } from "../path.js";
@@ -32,6 +33,9 @@ import type {
 /** straddle risk grows with length. */
 export const NEEDLE_MAX_BYTES = 1024;
 
+/** ripgrep's first read: a file with a NUL there is binary before any line is searched. */
+const BINARY_PROBE = 64 * 1024;
+
 /**
  * One page of files under `root` whose path matches `pattern`, split by what
  * `instr` could prove.
@@ -43,12 +47,9 @@ export const NEEDLE_MAX_BYTES = 1024;
 function searchSql(excludeBinary: boolean): string {
   // `X'00'` is a one-byte blob, and `instr` over two blobs is a byte search,
   // so this is the same NUL test the isolate would run — one row earlier.
-  const binary = excludeBinary
-    ? `,
-       max(CASE WHEN instr(fs_chunks.bytes, X'00') > 0 THEN 1 ELSE 0 END) AS nul`
-    : "";
+  const nul = excludeBinary ? "max(coalesce(instr(fs_chunks.bytes, X'00'), 0))" : "0";
   const having = excludeBinary
-    ? "(hit = 1 AND nul = 0) OR decidable = 0"
+    ? `(hit = 1 AND nul NOT BETWEEN 1 AND ${BINARY_PROBE}) OR decidable = 0`
     : "hit = 1 OR decidable = 0";
   // Only a single chunk is asked about, so its first bytes are the file's.
   const utf16 = excludeBinary
@@ -59,7 +60,8 @@ function searchSql(excludeBinary: boolean): string {
        fs_nodes.size AS size,
        fs_nodes.rev AS rev,
        CASE WHEN fs_nodes.size <= ?${utf16} THEN 1 ELSE 0 END AS decidable,
-       max(CASE WHEN instr(fs_chunks.bytes, ?) > 0 THEN 1 ELSE 0 END) AS hit${binary}
+       max(CASE WHEN instr(fs_chunks.bytes, ?) > 0 THEN 1 ELSE 0 END) AS hit,
+       ${nul} AS nul
   FROM fs_paths
   JOIN fs_nodes ON fs_nodes.inode = fs_paths.inode
   LEFT JOIN fs_chunks ON fs_chunks.inode = fs_paths.inode
@@ -84,6 +86,8 @@ interface SearchRow {
   rev: number;
   decidable: number;
   hit: number;
+  /** The 1-based place of the first NUL of a single chunk, 0 without one. */
+  nul: number;
 }
 
 export function discoverFilesContaining(
@@ -129,7 +133,7 @@ export function discoverFilesContaining(
       rev: row.rev,
     };
     // A single-chunk hit is proven. Everything else the caller verifies.
-    if (row.decidable === 1 && row.hit === 1) matched.push(handle);
+    if (row.decidable === 1 && row.hit === 1 && row.nul === 0) matched.push(handle);
     else undecided.push(handle);
   }
 

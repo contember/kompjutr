@@ -25,17 +25,22 @@ import {
   one,
 } from "../../exec/bytes.js";
 import type { BoundedFs } from "../../exec/context.js";
-import { displayUnder } from "../../exec/display.js";
-import { compileIncludeGlob, type GlobDialect } from "../../exec/glob.js";
 import { IS_A_DIRECTORY, openForRead } from "../operand.js";
+import type { FileSelection } from "./file-selection.js";
 import { compileRecordPattern } from "./regex.js";
-import { DecodedInput, FILE_FIRST_READ, utf16Encoding, WHOLE_TEXT_PROBE } from "./search-input.js";
+import {
+  DecodedInput,
+  FILE_READS,
+  isSkippedAtOnce,
+  utf16Encoding,
+  WHOLE_TEXT_PROBE,
+} from "./search-input.js";
 import { matchesAnywhere, testLine } from "./search-matches.js";
 import { type LineLabel, type OnlyMatching, renderSelected } from "./search-output.js";
 import { emitRecords, type JsonStats, jsonSummary, newJsonStats } from "./search-records.js";
 import { searchStream } from "./search-stream.js";
 import { withoutBom } from "./search-text.js";
-import { walk } from "./search-walk.js";
+import { hasFiles, walk } from "./search-walk.js";
 
 export interface SearchRequest {
   readonly json?: boolean;
@@ -45,12 +50,12 @@ export interface SearchRequest {
   /** A file is searched directly; a directory is walked. */
   readonly roots: readonly SearchRoot[];
   readonly recursive: boolean;
-  readonly include: readonly string[];
-  readonly exclude: readonly string[];
-  /** grep's `--include` follows fnmatch; rg's `-g` has rules of its own. */
-  readonly globs: GlobDialect;
-  /** Skip dotfiles and dot-directories. rg's default, grep's never. */
-  readonly skipHidden: boolean;
+  /** `grep -R`: links met on a walk are followed. */
+  readonly followLinks: boolean;
+  /** Which files of a walked directory are searched. A named one always is. */
+  readonly files: FileSelection;
+  /** rg without a path says so, and fails, when no file was left to search. */
+  readonly reportsNothingSearched: boolean;
   readonly invert: boolean;
   readonly mode: SearchMode;
   readonly lineNumbers: boolean;
@@ -66,6 +71,8 @@ export interface SearchRequest {
    * since `instr` is case-sensitive and cannot answer an inverted search.
    */
   readonly literal: Uint8Array | null;
+  /** Whether a file with `literal` in it matches; under `-w` and `-x` it only may. */
+  readonly literalDecides: boolean;
   /**
    * Whether `-c` names files with no matches. GNU grep prints `path:0` for
    * every file it searched; rg lists only files that matched. The flag is
@@ -91,6 +98,16 @@ export interface SearchRequest {
   readonly walkedBinaries: "report" | "skip";
   /** rg decodes a file by its byte order mark and drops the mark; GNU grep keeps the bytes. */
   readonly decodesBom: boolean;
+}
+
+/** What one run of the engine shares between its files. */
+interface SearchRun {
+  readonly request: SearchRequest;
+  readonly retained: BoundedFs["retained"];
+  readonly stats: JsonStats;
+  noteMatch(): void;
+  /** Whether a file has printed something; the next one with context starts with `--`. */
+  hasOutput: boolean;
 }
 
 export interface SearchRoot {
@@ -121,8 +138,7 @@ export function search(fs: BoundedFs, request: SearchRequest): SearchOutcome {
     const stats = newJsonStats();
     const started = performance.now();
     if (request.maxCount === 0) return;
-    const includeMatchers = request.include.map((glob) => compileIncludeGlob(glob, request.globs));
-    const excludeMatchers = request.exclude.map((glob) => compileIncludeGlob(glob, request.globs));
+    const run: SearchRun = { request, retained: fs.retained, stats, noteMatch, hasOutput: false };
     // Whether a name is printed follows what is *searched*, not what was
     // asked for: one explicit file gets no prefix even from rg, which is
     // recursive by default and would otherwise label every single-file run.
@@ -141,18 +157,7 @@ export function search(fs: BoundedFs, request: SearchRequest): SearchOutcome {
         try {
           const bytes = fs.readFile(root);
           // Named on the command line: searched whatever it holds.
-          for await (const chunk of emit(
-            operand,
-            bytes,
-            request,
-            request.withFilename ?? several,
-            noteMatch,
-            "report",
-            fs.retained,
-            stats,
-          )) {
-            yield chunk;
-          }
+          yield* emitted(run, operand, bytes, request.withFilename ?? several, "report");
         } finally {
           release();
         }
@@ -166,30 +171,24 @@ export function search(fs: BoundedFs, request: SearchRequest): SearchOutcome {
       }
 
       // A walked directory always labels: the reader cannot tell otherwise.
-      // `-l` over a literal pattern needs no content at all: the database
-      // already decided, and reading the file would only confirm it.
-      const needsBytes = request.mode !== "files" || request.literal === null;
       const realRoot = fs.realpath(root);
-      const walked = walk(fs, realRoot, request, includeMatchers, excludeMatchers, needsBytes);
-      for (const file of walked) {
-        const shown = displayUnder(operand, realRoot, file.path);
+      const fail = (message: string): void => {
+        failed = true;
+        request.warn(message);
+      };
+      for (const file of walk(fs, { real: realRoot, shown: operand }, request, fail)) {
         if (file.bytes === null) {
           noteMatch();
-          yield encode(`${shown}\n`);
+          yield encode(`${file.shown}\n`);
           continue;
         }
-        for await (const chunk of emit(
-          shown,
-          file.bytes,
-          request,
-          request.withFilename ?? true,
-          noteMatch,
-          request.walkedBinaries,
-          fs.retained,
-          stats,
-        )) {
-          yield chunk;
-        }
+        const named = request.withFilename ?? true;
+        yield* emitted(run, file.shown, file.bytes, named, request.walkedBinaries);
+      }
+      if (request.reportsNothingSearched && !matched && !hasFiles(fs, realRoot, request)) {
+        fail(
+          "No files were searched, which means ripgrep probably applied a filter you didn't expect.",
+        );
       }
     }
     if (request.json) yield jsonSummary(stats, performance.now() - started);
@@ -198,20 +197,31 @@ export function search(fs: BoundedFs, request: SearchRequest): SearchOutcome {
   return { stream, status: () => (failed ? 2 : matched ? 0 : 1), matched: () => matched };
 }
 
-/** One file's contribution to the output. */
-async function* emit(
+async function* emitted(
+  run: SearchRun,
   path: string,
   stored: Uint8Array,
-  request: SearchRequest,
   withFilename: boolean,
-  noteMatch: () => void,
   binary: "report" | "skip",
-  retained: BoundedFs["retained"],
-  stats: JsonStats,
 ): AsyncGenerator<Uint8Array, void, undefined> {
+  for await (const chunk of emit(run, path, stored, withFilename, binary)) {
+    yield chunk;
+    run.hasOutput = true;
+  }
+}
+
+/** One file's contribution to the output. */
+async function* emit(
+  run: SearchRun,
+  path: string,
+  stored: Uint8Array,
+  withFilename: boolean,
+  binary: "report" | "skip",
+): AsyncGenerator<Uint8Array, void, undefined> {
+  const { request, retained, stats, noteMatch } = run;
   if (request.maxCount === 0) return;
   if (request.decodesBom && utf16Encoding(stored) !== null) {
-    yield* emitUtf16(path, stored, request, withFilename, noteMatch, binary, retained, stats);
+    yield* emitDecoded(run, path, stored, withFilename, binary);
     return;
   }
   const bytes = request.decodesBom ? withoutBom(stored) : stored;
@@ -223,7 +233,8 @@ async function* emit(
     const nul = firstNul(bytes);
     if (nul >= 0) {
       if (binary === "skip") {
-        if (request.json) stats.searches++;
+        if (!isSkippedAtOnce(stored)) yield* emitDecoded(run, path, stored, withFilename, binary);
+        else if (request.json) stats.searches++;
         return;
       }
       if (request.json || request.multiline) {
@@ -271,8 +282,11 @@ async function* emit(
     return;
   }
 
-  const emitted = new Set<number>();
+  const printed = new Set<number>();
+  const hasContext = request.before > 0 || request.after > 0;
   let previous = -1;
+  // Both greps set the files' groups apart as they do the groups of one file.
+  if (hasContext && hits.size > 0 && run.hasOutput) yield encode("--\n");
   const label = (number: number): LineLabel => ({
     name: path,
     number,
@@ -282,12 +296,12 @@ async function* emit(
   for (const index of hits) {
     const from = Math.max(0, index - request.before);
     const to = Math.min(all.length - 1, index + request.after);
-    if (previous >= 0 && from > previous + 1 && (request.before > 0 || request.after > 0)) {
+    if (previous >= 0 && from > previous + 1 && hasContext) {
       yield encode("--\n");
     }
     for (let at = from; at <= to; at++) {
-      if (emitted.has(at)) continue;
-      emitted.add(at);
+      if (printed.has(at)) continue;
+      printed.add(at);
       const text = all[at];
       if (text === undefined) continue;
       previous = at;
@@ -308,20 +322,18 @@ async function* emit(
 }
 
 /**
- * A UTF-16 file is decoded one read at a time, so it costs no second copy in
- * memory. `--json`, and `-U` with a pattern that spans lines, need the whole
- * text; there the copy is held on the budget.
+ * A UTF-16 file, or a walked one with a late NUL, is searched one read at a time as
+ * rg does, so it costs no second copy in memory. `--json`, and `-U` with a pattern
+ * that spans lines, need the whole text; there the copy is held on the budget.
  */
-async function* emitUtf16(
+async function* emitDecoded(
+  run: SearchRun,
   path: string,
   stored: Uint8Array,
-  request: SearchRequest,
   withFilename: boolean,
-  noteMatch: () => void,
   binary: "report" | "skip",
-  retained: BoundedFs["retained"],
-  stats: JsonStats,
 ): AsyncGenerator<Uint8Array, void, undefined> {
+  const { request, retained, stats, noteMatch } = run;
   const policy = binary === "skip" ? "quit" : "convert";
   const record = request.multiline ? compileRecordPattern(request.pattern, true) : null;
   const spansLines = record !== null && (record.multiline || record.anchored);
@@ -334,7 +346,8 @@ async function* emitUtf16(
         name: path,
         withFilename,
         decoding: policy,
-        firstRead: FILE_FIRST_READ,
+        reads: FILE_READS,
+        followsOutput: run.hasOutput,
       },
       retained,
     );
@@ -346,7 +359,7 @@ async function* emitUtf16(
     return;
   }
 
-  const input = new DecodedInput(one(stored), FILE_FIRST_READ);
+  const input = new DecodedInput(one(stored), FILE_READS);
   const text = spansLines ? input.raw() : input.read(policy);
   const held = await drainBounded(text, retained, "search decoded file");
   try {

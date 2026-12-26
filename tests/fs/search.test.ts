@@ -90,6 +90,25 @@ describe("excluding binary files", () => {
     expect(paths(text.matched)).toEqual(["/repo/text.ts"]);
   });
 
+  it("leaves a NUL past the first 64 KiB to the caller", () => {
+    const { fs } = open();
+    const body = (nul: number): Uint8Array => {
+      const bytes = new Uint8Array(70_000).fill(120);
+      bytes.set(ENCODER.encode("NEEDLE\n"));
+      bytes[nul] = 0;
+      return bytes;
+    };
+    fs.writeFiles([
+      { path: "/repo/early.ts", bytes: body(65_535) },
+      { path: "/repo/late.ts", bytes: body(65_536) },
+    ]);
+    const root = fs.realpath("/repo");
+    const needle = ENCODER.encode("NEEDLE");
+    const page = fs.discoverFilesContaining(root, "*.ts", needle, { excludeBinary: true });
+    expect(paths(page.matched)).toEqual([]);
+    expect(paths(page.undecided)).toEqual(["/repo/late.ts"]);
+  });
+
   it("leaves a UTF-16 file undecided instead of taking it for binary", () => {
     const { fs } = open();
     fs.writeFiles([

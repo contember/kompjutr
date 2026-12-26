@@ -13,26 +13,18 @@ interface Matcher {
   test(path: string): boolean;
 }
 
-/** fnmatch's rules (grep `--include`, the shell, find) or rg's `-g` globs. */
-export type GlobDialect = "fnmatch" | "rg";
-
-/** A glob rg refuses: fnmatch reads the same text quietly. */
-export class GlobError extends Error {
-  readonly code = "EGLOB";
-}
-
 /** Compile a pathname glob with Bash's default `globstar` and `dotglob` disabled. */
 export function compileGlob(pattern: string): Matcher {
-  return { test: buildRegExp(pattern, false, true, "fnmatch") };
+  return { test: buildRegExp(pattern, false, true) };
 }
 
 /**
- * A matcher for `--include`/`-g`: matched against the basename when the
- * pattern has no `/`, and against the whole path when it does. That is what
- * both grep and rg do, and it is why `--include='*.ts'` finds nested files.
+ * A matcher for grep's `--include` and rg's `-t`: matched against the basename
+ * when the pattern has no `/`, and against the whole path when it does. That is
+ * why `--include='*.ts'` finds nested files.
  */
-export function compileIncludeGlob(pattern: string, dialect: GlobDialect): Matcher {
-  const test = buildRegExp(pattern, true, false, dialect);
+export function compileIncludeGlob(pattern: string): Matcher {
+  const test = buildRegExp(pattern, true, false);
   if (!pattern.includes("/")) {
     return {
       test: (path: string) => test(path.slice(path.lastIndexOf("/") + 1)),
@@ -77,7 +69,7 @@ export function fnmatchSource(pattern: string, lazy: boolean): string {
       continue;
     }
     if (char === "[") {
-      const bracket = translateBracket(pattern, index, "", "fnmatch");
+      const bracket = translateBracket(pattern, index, "");
       if (bracket !== null) {
         source += bracket.source;
         index = bracket.end;
@@ -94,7 +86,6 @@ function buildRegExp(
   pattern: string,
   recursiveStars: boolean,
   protectLeadingDots: boolean,
-  dialect: GlobDialect,
 ): (value: string) => boolean {
   let source = "";
   let index = 0;
@@ -136,16 +127,11 @@ function buildRegExp(
     }
     if (char === "[") {
       // A bracket never matches the separator, negated or not.
-      const bracket = translateBracket(pattern, index, "/", dialect);
+      const bracket = translateBracket(pattern, index, "/");
       if (bracket !== null) {
         source += bracket.source;
         index = bracket.end;
         continue;
-      }
-      if (dialect === "rg") {
-        throw new GlobError(
-          `error parsing glob '${pattern}': unclosed character class; missing ']'`,
-        );
       }
     }
     if (char === "\\" && index + 1 < pattern.length) {
@@ -191,14 +177,12 @@ const CHARACTER_CLASSES: ReadonlyMap<string, string> = new Map([
  * when it has no closing `]` and the `[` is literal. Follows fnmatch in the C
  * locale: `!` or `^` negates, a leading `]` is literal, a backslash quotes the
  * next character, `[:name:]` names a class, and a range whose end precedes its
- * start matches nothing rather than being an error. rg has no class names and
- * refuses such a range.
+ * start matches nothing rather than being an error.
  */
 function translateBracket(
   pattern: string,
   open: number,
   excluded: string,
-  dialect: GlobDialect,
 ): { source: string; end: number } | null {
   const chars = Array.from(pattern.slice(open + 1));
   let index = 0;
@@ -220,7 +204,7 @@ function translateBracket(
       break;
     }
     first = false;
-    if (dialect === "fnmatch" && char === "[" && chars[index + 1] === ":") {
+    if (char === "[" && chars[index + 1] === ":") {
       const rest = chars.slice(index + 2).join("");
       const close = rest.indexOf(":]");
       if (close !== -1) {
@@ -231,7 +215,7 @@ function translateBracket(
       }
     }
     const marker = chars[index + 1];
-    if (dialect === "fnmatch" && char === "[" && (marker === "=" || marker === ".")) {
+    if (char === "[" && (marker === "=" || marker === ".")) {
       // An equivalence class or collating symbol of one character is that character.
       const member = chars[index + 2];
       if (member !== undefined && chars[index + 3] === marker && chars[index + 4] === "]") {
@@ -240,23 +224,17 @@ function translateBracket(
         continue;
       }
     }
-    // rg's globs take a backslash in a class as itself.
-    const quotes = dialect === "fnmatch";
     let low = take();
-    if (quotes && low === "\\" && chars[index] !== undefined) low = take();
+    if (low === "\\" && chars[index] !== undefined) low = take();
     if (low === undefined) return null;
     if (chars[index] === "-" && chars[index + 1] !== undefined && chars[index + 1] !== "]") {
       take();
       let high = take();
-      if (quotes && high === "\\" && chars[index] !== undefined) high = take();
+      if (high === "\\" && chars[index] !== undefined) high = take();
       if (high === undefined) return null;
       const from = low.codePointAt(0) ?? 0;
       const to = high.codePointAt(0) ?? 0;
-      if (from <= to) {
-        members += `${classMember(low)}-${classMember(high)}`;
-      } else if (dialect === "rg") {
-        throw new GlobError(`error parsing glob '${pattern}': invalid range; '${low}' > '${high}'`);
-      }
+      if (from <= to) members += `${classMember(low)}-${classMember(high)}`;
       continue;
     }
     members += classMember(low);
@@ -292,7 +270,7 @@ export function sqlGlobFor(absolutePattern: string): string | null {
     const char = absolutePattern.charAt(index);
     if (char === "[") {
       narrowed += "?";
-      index = translateBracket(absolutePattern, index, "/", "fnmatch")?.end ?? index + 1;
+      index = translateBracket(absolutePattern, index, "/")?.end ?? index + 1;
       continue;
     }
     if (char === "\\" && index + 1 < absolutePattern.length) {
