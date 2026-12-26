@@ -42,7 +42,7 @@ interface Flags {
   readonly verbose: boolean;
 }
 
-/** ripgrep's own limit; the parser and V8 recurse as deep as a pattern nests. */
+/** ripgrep's own limit, one level of which it takes for itself; the parser and V8 recurse as deep as a pattern nests. */
 const NESTING_MAX = 250;
 /** Rust counts repetitions in 32 bits. */
 const REPETITION_MAX = 0xffff_ffff;
@@ -132,7 +132,7 @@ class Parser implements RustScanner {
   }
 
   nested(read: () => string): string {
-    if (++this.#depth > NESTING_MAX) {
+    if (++this.#depth >= NESTING_MAX) {
       throw invalid(`exceeds the maximum number of nested parentheses/brackets (${NESTING_MAX})`);
     }
     const source = read();

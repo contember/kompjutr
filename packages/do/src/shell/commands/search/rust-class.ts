@@ -193,7 +193,8 @@ function readClass(scanner: RustScanner): string {
     const first = readMember(scanner);
     if (scanner.verbose) scanner.skipSpace();
     // A `-` before the end, or before another, is no range.
-    if (!/^-[^\]-]/.test(scanner.pattern.slice(scanner.at))) {
+    const range = scanner.verbose ? /^-\s*[^\s\]-]/ : /^-[^\]-]/;
+    if (!range.test(scanner.pattern.slice(scanner.at))) {
       if (typeof first === "string") addClass(first);
       else addCharacter(first);
       continue;

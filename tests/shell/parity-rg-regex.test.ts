@@ -35,6 +35,9 @@ describe.skipIf(!REAL_RG)("rg reads a pattern as ripgrep does", () => {
     "[a~~b~~c]",
     "(?x)[ ^a ]",
     "(?x)[ ] a ]",
+    "(?x)[A- ]b]",
+    "(?x)[a- ]",
+    "(?x)[a - c]",
     "^[[:^digit:]]+$",
     "[a-c&&[b-z]]",
     "[a-c--b]",
@@ -104,7 +107,7 @@ describe.skipIf(!REAL_RG)("rg reads a pattern as ripgrep does", () => {
 
   it.each(["(", "["])("refuses %s nested too deep, as ripgrep does", async (open) => {
     const close = open === "(" ? ")" : "]";
-    for (const depth of [100, 3_000]) {
+    for (const depth of [100, 249, 250, 3_000]) {
       agree(await compare(`${open.repeat(depth)}a${close.repeat(depth)}`, "{root}/t.txt"));
     }
   });

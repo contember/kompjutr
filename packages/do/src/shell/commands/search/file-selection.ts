@@ -43,15 +43,17 @@ export function rgSelection(options: {
   const under = (root: string, operand: string): ((path: string) => boolean) => {
     const start = root === "/" ? 1 : root.length + 1;
     const typed = operand === "" || operand.endsWith("/") ? operand : `${operand}/`;
-    // As rg names a path to its globs: as typed, but from the working directory.
-    const named = typed.replace(/^(?:\.\/){1,2}/, "");
-    let prefix = named;
+    const prefix = typed.replace(/^(?:\.\/){1,2}/, "");
     // Asked only when it matters: it may cost a lookup.
-    if (!globs.isEmpty && named.startsWith("/")) {
-      const directory = options.workingDirectory();
-      const above = directory === "/" ? "/" : `${directory}/`;
-      if (named.startsWith(above)) prefix = named.slice(above.length);
-    }
+    const from = !globs.isEmpty && prefix.startsWith("/") ? options.workingDirectory() : null;
+    /** As rg names a path to its globs: as typed, but from the working directory if below it. */
+    const named = (path: string): string => {
+      const full = prefix + path;
+      if (from === null || !full.startsWith(from)) return full;
+      if (from === "/") return full.slice(1);
+      if (full.length === from.length) return "";
+      return full.charAt(from.length) === "/" ? full.slice(from.length + 1) : full;
+    };
     const entered = new Map<string, boolean>();
 
     const enters = (directory: string): boolean => {
@@ -61,7 +63,7 @@ export function rgSelection(options: {
       const slash = directory.lastIndexOf("/");
       let isEntered = enters(directory.slice(0, Math.max(slash, 0)));
       if (isEntered) {
-        const verdict = globs.verdict(prefix + directory, true);
+        const verdict = globs.verdict(named(directory), true);
         isEntered =
           verdict === null ? !isHidden(directory.slice(slash + 1)) : verdict === "include";
       }
@@ -74,7 +76,7 @@ export function rgSelection(options: {
       const below = path.slice(start);
       const slash = below.lastIndexOf("/");
       if (!enters(below.slice(0, Math.max(slash, 0)))) return false;
-      const verdict = globs.verdict(prefix + below, false);
+      const verdict = globs.verdict(named(below), false);
       if (verdict !== null) return verdict === "include";
       if (types.length > 0) return types.some((type) => type.test(path));
       return !isHidden(below.slice(slash + 1));

@@ -60,7 +60,11 @@ export class ParityFixture {
   readonly dir: string;
   readonly fs: Filesystem;
   readonly shell: Shell;
-  constructor(corpus: Corpus) {
+  /** Both sides start in `below`, a directory of the corpus. */
+  constructor(
+    corpus: Corpus,
+    private readonly below = ".",
+  ) {
     this.dir = mkdtempSync(join(tmpdir(), "kompjutr-parity-"));
     this.fs = createFilesystem(new TestDatabase(), { now: () => 1700000000000 });
     const entries: Array<{
@@ -75,7 +79,7 @@ export class ParityFixture {
       entries.push({ path: `${ROOT}/${relative}`, bytes });
     }
     this.fs.writeFiles(entries);
-    this.shell = createShell({ fs: this.fs, cwd: ROOT });
+    this.shell = createShell({ fs: this.fs, cwd: below === "." ? ROOT : `${ROOT}/${below}` });
   }
   /**
    * The same argv through both implementations. `{root}` stands for the
@@ -89,7 +93,7 @@ export class ParityFixture {
     const args = argv.map((argument) => argument.replaceAll("{root}", this.dir));
     const controlled = binary === "rg" ? ["--no-ignore", "--sort", "path"] : [];
     const run = spawnSync(binary, [...controlled, ...args], {
-      cwd: this.dir,
+      cwd: join(this.dir, this.below),
       encoding: "utf8",
       env: { ...process.env, LC_ALL: "C", RIPGREP_CONFIG_PATH: "" },
       maxBuffer: 1 << 26,
