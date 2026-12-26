@@ -33,7 +33,8 @@ export function parseSimpleCommand(cursor: TokenCursor): SimpleCommand {
     redirections.push(...redirection);
   }
 
-  if (words[0] === undefined) {
+  // `> file` alone is a command: it creates or empties the file.
+  if (words[0] === undefined && redirections.length === 0) {
     // Bash names the token that stands where the command should be.
     const unexpected = cursor.unexpected();
     throw new ShellSyntaxError("command", unexpected.message, unexpected.offset);

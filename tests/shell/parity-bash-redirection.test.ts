@@ -319,6 +319,70 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
     });
   });
 
+  // What a later target's expansion does, or that it fails, shows what was opened before it.
+  it.each([
+    "rm file > nodir/out > $(mkdir nodir; echo out)",
+    "rm file > nodir/out > $(echo ran >> log; echo out); cat log",
+    "rm file > out > $(rm nofile; echo second)",
+    "echo x > first > $EMPTY",
+    'echo x > first > "$EMPTY"',
+    "echo x > first 2> $EMPTY",
+    "echo x > first < $EMPTY",
+    `echo x > first > \${made?}`,
+    "echo x > file < $(cat file; echo file)",
+    "echo x >> file < $(cat file; echo dir/x)",
+    "echo x > log < $(mv log moved; echo file); cat moved",
+    "{ echo x; } > log 2> $(mv log moved; echo err); cat moved err",
+    "cat < nofile > $(echo ran > log; echo out); cat log",
+    "echo x > out > $(cat out; echo second); cat out second",
+    'echo x > "$name" > "$other"; cat one two',
+    "cat < file > $(echo more >> file; echo out); cat out",
+    "wc -l < file > $(echo more >> file; echo out); cat out",
+    "cat < file 2> $(echo more >> file; echo err)",
+    'set -u; unset made; rm file > nodir/a > "$made"; echo "after $?"',
+    'set -u; unset made; echo x > a > "$made"',
+    'f() { echo x > a > "$@"; }; f p q',
+  ])("opens a target before it expands the next: %j", async (source) => {
+    const { ours, bash } = await compareWithBash(`${source}\necho $?; ls . dir; cat file`, {
+      tree: { file: "content\n", "dir/x": "" },
+      env: { made: "", EMPTY: "", name: "one", other: "two" },
+    });
+    agreeWithBash({ ours, bash });
+  });
+
+  it.each([
+    "> out",
+    "> file",
+    ">> file",
+    "2> out",
+    "> out 2> err",
+    "< file",
+    "< nofile",
+    "> nodir/out",
+    "> dir",
+    "> out; echo x >> out; cat out",
+    "false; > out; echo $?",
+    "< nofile || echo failed",
+    "> out && echo made",
+    "> $(echo out)",
+    "> $EMPTY",
+    "if > out; then echo made; fi",
+    "for name in a b; do > $name; done",
+    "f() { > out; }; f",
+    "(> out)",
+    "echo x | > out",
+    "> out | cat",
+    "<<< text",
+    "cat < file/",
+  ])("a line that is only a redirection: %j", async (source) => {
+    agreeWithBash(
+      await compareWithBash(`${source}\necho $?; ls; cat file`, {
+        tree: { file: "content\n", "dir/x": "" },
+        env: { EMPTY: "", name: "" },
+      }),
+    );
+  });
+
   it("fails only the stage of an ambiguous target", async () => {
     agreeWithBash(await compareWithBash("echo x > $EMPTY | cat; echo $?", { env: { EMPTY: "" } }));
   });

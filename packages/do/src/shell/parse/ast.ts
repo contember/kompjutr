@@ -141,7 +141,7 @@ export type Redirection =
 
 export interface SimpleCommand {
   readonly kind: "SimpleCommand";
-  /** Never empty: a command with no words is a syntax error. */
+  /** Empty for a command that is only redirections. */
   readonly words: readonly Word[];
   readonly redirections: readonly Redirection[];
   /** The one-based source line the command starts on. */

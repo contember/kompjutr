@@ -27,8 +27,6 @@ import {
   AmbiguousRedirect,
   isFilesystemError,
   openRedirectionFiles,
-  readText,
-  readWholeFile,
   reportRedirectionFailure,
   resolveRedirections,
   TargetExpansionFailure,
@@ -42,6 +40,7 @@ import {
   type Runner,
 } from "./simple.js";
 import { diagnosticsFor, rethrowAfterCommandCleanup, stageOutput } from "./stage-output.js";
+import { readText, readWholeFile } from "./stdin-text.js";
 
 type StageTarget =
   | {

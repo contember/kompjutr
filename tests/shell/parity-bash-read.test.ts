@@ -63,6 +63,15 @@ describe.skipIf(!REAL_BASH)("read matches Bash", () => {
     await compare('printf "a\\0b\\n" | { read a; echo "[$a]"; }');
   });
 
+  it.each([
+    "read a < dir; echo $?",
+    "while read a; do echo line; done < dir; echo $?",
+    "{ read a; echo $?; } < dir",
+    "read a < dir || echo failed",
+  ])("reports a directory it cannot read: %j", async (source) => {
+    await compare(`mkdir dir; ${source}; echo after`);
+  });
+
   it("leaves the unread rest for the next reader", async () => {
     await compare('printf "1\\n2\\n3\\n" | { read a; cat; }');
     await compare('printf "l1\\nl2\\n" | { read a; read b; echo "$b$a"; }');

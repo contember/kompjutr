@@ -8,7 +8,9 @@
 // from a prefix assignment: Bash ignores one inherited from the environment.
 
 import type { CommandContext } from "../context.js";
+import { strerror } from "../errno.js";
 import { utf8Locale } from "../expansion/segments.js";
+import { isFilesystemError } from "../redirections.js";
 import {
   type BuiltinOutcome,
   changesIfs,
@@ -44,17 +46,25 @@ export function readBuiltin(prefixIfs: string | undefined): ShellBuiltin {
     const ifs = prefixIfs ?? DEFAULT_IFS;
     // Only a split record needs to know which delimiters an escape protected.
     const splits = parsed.exact === null && parsed.names.length > 0;
-    const record = await readRecord(
-      context,
-      {
-        raw: parsed.raw,
-        delimiter: parsed.delimiter,
-        count: parsed.exact ?? parsed.limit,
-        ordinaryDelimiter: parsed.exact !== null,
-        protect: new Set(splits ? [...ENCODER.encode(ifs)].filter((byte) => byte < 0x80) : []),
-      },
-      utf8,
-    );
+    let record: ReadRecord;
+    try {
+      record = await readRecord(
+        context,
+        {
+          raw: parsed.raw,
+          delimiter: parsed.delimiter,
+          count: parsed.exact ?? parsed.limit,
+          ordinaryDelimiter: parsed.exact !== null,
+          protect: new Set(splits ? [...ENCODER.encode(ifs)].filter((byte) => byte < 0x80) : []),
+        },
+        utf8,
+      );
+    } catch (error) {
+      // Any other failure must not pass for the end of the input.
+      if (!isFilesystemError(error) || error.code !== "EISDIR") throw error;
+      located(context, `read: read error: 0: ${strerror(error)}`);
+      return done(1);
+    }
     const variables = frame.shell.variables;
     const values = assignments(record, parsed, ifs);
     for (const [name, value] of values) variables.set(name, value);
