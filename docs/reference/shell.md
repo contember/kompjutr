@@ -51,7 +51,9 @@ owns its redirections:
   synchronous filesystem publication; an upstream rejection publishes nothing.
 - `2>&1` and `1>&2` duplicate the destination currently bound to the other
   descriptor. Redirections resolve left to right. A file named by an earlier
-  binding is still created or truncated even if a later binding replaces it.
+  binding is still created or truncated even if a later binding replaces it, and
+  it is opened before a later target runs a substitution, assigns, or fails to
+  expand. A line that is only a redirection is a command: `> file` empties the file.
   Stdout bound to stderr does not become pipeline input.
 - A command whose redirection cannot be opened never starts, as in Bash:
   `rm f > missing/x` keeps `f`. Opening an output is one operation before the

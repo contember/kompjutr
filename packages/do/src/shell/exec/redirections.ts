@@ -1,7 +1,7 @@
 import { filesystemError } from "../../fs/errors.js";
 import { dirname } from "../../fs/path.js";
 import type { Stat } from "../../fs/types.js";
-import type { PlannedRedirection } from "../plan/types.js";
+import type { ArgumentPart, PlannedRedirection } from "../plan/types.js";
 import { ExpansionFailure, expandTarget, expandText } from "./arguments.js";
 import { type ByteStream, close, isAsyncByteStream, unlessEmpty } from "./bytes.js";
 import type { DiagnosticPort } from "./compound/frame.js";
@@ -122,6 +122,10 @@ export async function resolveRedirections(
       continue;
     }
     const bound: ShellExpansion = stderr.kind === "drop" ? expansion.reporting(DROPPED) : expansion;
+    // Bash opens each target before it expands the next, which shows when that runs a
+    // command, assigns, or fails.
+    const word = redirection.kind === "text" ? redirection.text : redirection.path;
+    if (files.length > 0 && word.parts.some(hasEffect)) await openInOrder(files, expansion.fs);
     if (redirection.kind === "text") {
       const text = await expandOrFail(expandText(redirection.text, bound), false);
       stdin = { kind: "text", text: redirection.newline ? `${text}\n` : text };
@@ -133,6 +137,7 @@ export async function resolveRedirections(
     );
     if (operand === null) throw new AmbiguousRedirect(redirection.spelling, stderr.kind === "drop");
     if (operand === "") {
+      await openInOrder(files, expansion.fs);
       throw new RedirectionFailure(
         operand,
         Object.assign(new Error("no such file or directory"), { code: "ENOENT" }),
@@ -178,6 +183,25 @@ export async function resolveRedirections(
   return { stdin, output, stdout, stderr, files };
 }
 
+/** Whether expanding the part may do more than read a variable, or yield no single target. */
+function hasEffect(part: ArgumentPart): boolean {
+  if (part.kind === "literal") return false;
+  return part.kind !== "parameter" || !part.quoted;
+}
+
+async function openInOrder(
+  files: readonly (FileDestination | InputFile)[],
+  fs: BoundedFs,
+): Promise<void> {
+  for (const file of files) {
+    if (file.kind === "input") file.target ??= openInput(fs, file);
+    else if (!file.opened) {
+      if (/\/\.?$/.test(file.operand)) refuseDirectory(fs, file);
+      await openOutput(fs, file);
+    }
+  }
+}
+
 async function expandOrFail<T>(expanded: Promise<T>, fatal: boolean): Promise<T> {
   try {
     return await expanded;
@@ -205,6 +229,7 @@ export async function openRedirectionFiles(
       : undefined;
   let passed: FileDestination | undefined;
   for (const file of redirections.files) {
+    if (file.kind === "file" ? file.opened : file.target !== null) continue;
     if (file.kind === "file" && /\/\.?$/.test(file.operand)) refuseDirectory(fs, file);
     if (file.kind === "file" && file === deferred) {
       // A command that cannot open its output must not run. When all it does is
