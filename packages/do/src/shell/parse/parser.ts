@@ -67,19 +67,29 @@ function nestAt(depth: number, memo: Memo): Nest {
     },
     substitution: (source, start) => {
       const { tokens, end } = tokenizeSubstitution(source, start, nestAt(depth, memo));
-      const first = tokens[0];
-      if (first?.type === "op" && first.value === "<") {
-        // Bash reads the file for `$(< file)`; a bare redirection here would print nothing.
-        throw new ShellSyntaxError(
-          "command substitution",
-          "`$(< file)` is not supported; use `$(cat file)`",
-          first.offset,
-        );
-      }
-      return { body: new Parser(new TokenCursor(tokens, source), depth).script(), end };
+      const body = new Parser(new TokenCursor(tokens, source), depth).script();
+      refuseFileRead(body, tokens[0]?.offset ?? start);
+      return { body, end };
     },
-    backquoted: (text) => parseList(text, depth, memo),
+    backquoted: (text) => {
+      const body = parseList(text, depth, memo);
+      refuseFileRead(body, 0);
+      return body;
+    },
   };
+}
+
+/** Bash reads the file for `$(< file)`; a bare redirection here would print nothing. */
+function refuseFileRead(body: Script, offset: number): void {
+  const [only, ...others] = body.statements;
+  const [command, ...stages] = only?.pipeline.commands ?? [];
+  if (others.length > 0 || stages.length > 0 || command?.kind !== "SimpleCommand") return;
+  if (command.words.length > 0 || !command.redirections.some(({ op }) => op === "<")) return;
+  throw new ShellSyntaxError(
+    "command substitution",
+    "`$(< file)` is not supported; use `$(cat file)`",
+    offset,
+  );
 }
 
 /** Words that close a list: a list stops before them in command position. */

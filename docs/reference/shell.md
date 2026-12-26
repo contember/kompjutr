@@ -53,7 +53,7 @@ owns its redirections:
   descriptor. Redirections resolve left to right. A file named by an earlier
   binding is still created or truncated even if a later binding replaces it, and
   it is opened before a later target runs a substitution, assigns, or fails to
-  expand. A line that is only a redirection is a command: `> file` empties the file.
+  expand; an input that such a target moves away is then missing. A line that is only a redirection is a command: `> file` empties the file.
   Stdout bound to stderr does not become pipeline input.
 - A command whose redirection cannot be opened never starts, as in Bash:
   `rm f > missing/x` keeps `f`. Opening an output is one operation before the
@@ -65,9 +65,9 @@ owns its redirections:
 - The last stdout file keeps its content until the write replaces it, so a run
   aborted in the middle of the output, by a limit or a thrown error, leaves it as
   it was. A command that fails with a status replaces it. It is truncated before
-  the command runs, as in Bash, when the stage may read it: an input redirection
-  or a word of a simple command naming the same path, a compound command, or a
-  function call. A read the words do not name (`xargs`, `find -exec`, a recursive
+  the command runs, as in Bash, when a later target runs a substitution, or when the
+  stage may read it: an input redirection or a word of a simple command naming the
+  same path, a compound command, or a function call. A read the words do not name (`xargs`, `find -exec`, a recursive
   search) still sees the old content.
 - The output goes to the file that was opened, as through a descriptor. When the
   command renames it, the text follows (`{ mv log log.1; echo x; } > log` writes to

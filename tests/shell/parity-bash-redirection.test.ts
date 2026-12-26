@@ -336,6 +336,12 @@ describe.skipIf(!REAL_BASH)("ordered descriptor bindings match Bash", () => {
     "cat < nofile > $(echo ran > log; echo out); cat log",
     "echo x > out > $(cat out; echo second); cat out second",
     'echo x > "$name" > "$other"; cat one two',
+    "cat < file > $(echo more >> file; echo out); cat out",
+    "wc -l < file > $(echo more >> file; echo out); cat out",
+    "cat < file 2> $(echo more >> file; echo err)",
+    'set -u; unset made; rm file > nodir/a > "$made"; echo "after $?"',
+    'set -u; unset made; echo x > a > "$made"',
+    'f() { echo x > a > "$@"; }; f p q',
   ])("opens a target before it expands the next: %j", async (source) => {
     const { ours, bash } = await compareWithBash(`${source}\necho $?; ls . dir; cat file`, {
       tree: { file: "content\n", "dir/x": "" },

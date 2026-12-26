@@ -197,3 +197,14 @@ describe("functions stay outside what this shell can show", () => {
     expect(run.exitCode).not.toBe(0);
   });
 });
+
+describe("a failed read does not pass for the end of the input", () => {
+  // `&& rm copy` after such a loop would delete what was never read.
+  it("rejects the run when the input file has moved away", async () => {
+    const source =
+      "{ mv lines.txt copy; while read l; do echo $l >> out; done; } < lines.txt && rm copy";
+    const shell = fixture();
+    await expect(shell.run(source)).rejects.toThrow("ENOENT");
+    expect((await shell.run("cat copy")).stdout).toBe("l1\nl2\nl3\n");
+  });
+});

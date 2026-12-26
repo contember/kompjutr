@@ -124,20 +124,22 @@ export async function resolveRedirections(
     const bound: ShellExpansion = stderr.kind === "drop" ? expansion.reporting(DROPPED) : expansion;
     // Bash opens each target before it expands the next, which shows when that runs a
     // command, assigns, or fails.
+    const openEarlier = (): Promise<void> => openInOrder(files, expansion.fs);
     const word = redirection.kind === "text" ? redirection.text : redirection.path;
-    if (files.length > 0 && word.parts.some(hasEffect)) await openInOrder(files, expansion.fs);
+    if (files.length > 0 && word.parts.some(hasEffect)) await openEarlier();
     if (redirection.kind === "text") {
-      const text = await expandOrFail(expandText(redirection.text, bound), false);
+      const text = await expandOrFail(expandText(redirection.text, bound), false, openEarlier);
       stdin = { kind: "text", text: redirection.newline ? `${text}\n` : text };
       continue;
     }
     const operand: string | null = await expandOrFail(
       expandTarget(redirection.path, bound),
       redirection.kind === "write",
+      openEarlier,
     );
+    if (operand === null || operand === "") await openEarlier();
     if (operand === null) throw new AmbiguousRedirect(redirection.spelling, stderr.kind === "drop");
     if (operand === "") {
-      await openInOrder(files, expansion.fs);
       throw new RedirectionFailure(
         operand,
         Object.assign(new Error("no such file or directory"), { code: "ENOENT" }),
@@ -183,18 +185,18 @@ export async function resolveRedirections(
   return { stdin, output, stdout, stderr, files };
 }
 
-/** Whether expanding the part may do more than read a variable, or yield no single target. */
-function hasEffect(part: ArgumentPart): boolean {
-  if (part.kind === "literal") return false;
-  return part.kind !== "parameter" || !part.quoted;
+/** Whether expanding the part may do more than read a variable. */
+function hasEffect({ kind }: ArgumentPart): boolean {
+  return kind !== "literal" && kind !== "parameter" && kind !== "length";
 }
 
+/** An input is only tried here: what comes next may still change the file it reads. */
 async function openInOrder(
   files: readonly (FileDestination | InputFile)[],
   fs: BoundedFs,
 ): Promise<void> {
   for (const file of files) {
-    if (file.kind === "input") file.target ??= openInput(fs, file);
+    if (file.kind === "input") openInput(fs, file);
     else if (!file.opened) {
       if (/\/\.?$/.test(file.operand)) refuseDirectory(fs, file);
       await openOutput(fs, file);
@@ -202,12 +204,18 @@ async function openInOrder(
   }
 }
 
-async function expandOrFail<T>(expanded: Promise<T>, fatal: boolean): Promise<T> {
+async function expandOrFail<T>(
+  expanded: Promise<T>,
+  fatal: boolean,
+  openEarlier: () => Promise<void>,
+): Promise<T> {
   try {
     return await expanded;
   } catch (error) {
-    if (error instanceof ExpansionFailure) throw new TargetExpansionFailure(error, fatal);
-    throw error;
+    if (!(error instanceof ExpansionFailure)) throw error;
+    // An earlier target that cannot open is what Bash reports instead.
+    await openEarlier();
+    throw new TargetExpansionFailure(error, fatal);
   }
 }
 
@@ -229,7 +237,7 @@ export async function openRedirectionFiles(
       : undefined;
   let passed: FileDestination | undefined;
   for (const file of redirections.files) {
-    if (file.kind === "file" ? file.opened : file.target !== null) continue;
+    if (file.kind === "file" && file.opened) continue;
     if (file.kind === "file" && /\/\.?$/.test(file.operand)) refuseDirectory(fs, file);
     if (file.kind === "file" && file === deferred) {
       // A command that cannot open its output must not run. When all it does is
@@ -401,62 +409,6 @@ export function isFilesystemError(error: unknown): error is Error & { readonly c
     typeof error.code === "string" &&
     error.code.startsWith("E")
   );
-}
-
-/**
- * `target` is called at the first pull, so the size read is the size at that moment.
- * With `follow`, the end is the file's current end, as a shared descriptor reads to
- * EOF: at the end it stats again, and when nothing was added it yields an empty
- * chunk, one reader's EOF, and resumes from there for the next reader.
- */
-export function* readWholeFile(
-  fs: BoundedFs,
-  path: string,
-  target: () => Stat | null = () => fs.statTarget(path),
-  follow = false,
-): ByteStream {
-  let stat = target();
-  if (stat === null || stat.type !== "file") {
-    // Preserve the stable filesystem error shape from the read surface.
-    yield fs.readFile(path);
-    return;
-  }
-  let offset = 0;
-  for (;;) {
-    while (offset < stat.size) {
-      if (fs.retained.available === 0) fs.retained.retain(1, "stdin redirect");
-      const length = Math.min(
-        fs.readBudget,
-        Math.max(1, Math.floor(fs.retained.available / 2)),
-        stat.size - offset,
-      );
-      const release = fs.retained.retain(length, "stdin redirect");
-      try {
-        yield fs.readRange(path, offset, length);
-      } finally {
-        release();
-      }
-      offset += length;
-    }
-    if (!follow) return;
-    const current = target();
-    if (current !== null && current.type === "file" && current.size > offset) {
-      stat = current;
-      continue;
-    }
-    yield new Uint8Array(0);
-  }
-}
-
-/** A here-document or here-string body, reserved against the retained budget while live. */
-export function* readText(fs: BoundedFs, text: string): ByteStream {
-  const bytes = ENCODER.encode(text);
-  const release = fs.retained.retain(bytes.length, "here-document");
-  try {
-    if (bytes.length > 0) yield bytes;
-  } finally {
-    release();
-  }
 }
 
 async function writeFile(

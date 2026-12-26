@@ -60,7 +60,8 @@ export function readBuiltin(prefixIfs: string | undefined): ShellBuiltin {
         utf8,
       );
     } catch (error) {
-      if (!isFilesystemError(error)) throw error;
+      // Any other failure must not pass for the end of the input.
+      if (!isFilesystemError(error) || error.code !== "EISDIR") throw error;
       located(context, `read: read error: 0: ${strerror(error)}`);
       return done(1);
     }
