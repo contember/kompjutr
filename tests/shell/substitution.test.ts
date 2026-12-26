@@ -74,6 +74,8 @@ describe("refusals fail before anything runs", () => {
     ["echo $(0< lines.txt)", "`$(< file)` is not supported; use `$(cat file)`"],
     ["echo $(! < lines.txt)", "`$(< file)` is not supported; use `$(cat file)`"],
     ["echo $(\n< lines.txt)", "`$(< file)` is not supported; use `$(cat file)`"],
+    ["echo $(echo a\n< lines.txt\n)", "`$(< file)` is not supported; use `$(cat file)`"],
+    ["echo `echo a\n< lines.txt`", "`$(< file)` is not supported; use `$(cat file)`"],
     ["readonly x=1", "`readonly` is not supported"],
     ["declare x=1", "`declare` is not supported"],
     ["typeset x", "`typeset` is not supported"],

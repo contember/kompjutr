@@ -79,11 +79,13 @@ function nestAt(depth: number, memo: Memo): Nest {
   };
 }
 
-/** Bash reads the file for `$(< file)`; a bare redirection here would print nothing. */
+/**
+ * Bash reads the file for `$(< file)`, also on the last of several lines; a bare
+ * redirection here would print nothing.
+ */
 function refuseFileRead(body: Script, offset: number): void {
-  const [only, ...others] = body.statements;
-  const [command, ...stages] = only?.pipeline.commands ?? [];
-  if (others.length > 0 || stages.length > 0 || command?.kind !== "SimpleCommand") return;
+  const [command, ...stages] = body.statements.at(-1)?.pipeline.commands ?? [];
+  if (stages.length > 0 || command?.kind !== "SimpleCommand") return;
   if (command.words.length > 0 || !command.redirections.some(({ op }) => op === "<")) return;
   throw new ShellSyntaxError(
     "command substitution",
