@@ -42,7 +42,9 @@ export function* matchGroups(
     };
     const releases: Array<() => void> = [];
     try {
-      for (const match of text.slice(start, end).matchAll(compiled.pattern)) {
+      const searched = text.slice(start, end);
+      for (const match of searched.matchAll(compiled.pattern)) {
+        if (isInsideCharacter(searched, match)) continue;
         addSubmatch(
           group,
           bytes,
@@ -76,6 +78,7 @@ function* multilineGroups(
   const releases: Array<() => void> = [];
   try {
     for (const match of text.matchAll(pattern)) {
+      if (isInsideCharacter(text, match)) continue;
       const start = match.index === 0 ? 0 : text.lastIndexOf("\n", match.index - 1) + 1;
       if (start === text.length) continue;
       const matchEnd = match.index + match[0].length;
@@ -116,6 +119,11 @@ function* multilineGroups(
   } finally {
     for (const release of releases) release();
   }
+}
+
+/** Whether JS found an empty match between the two halves of one character. */
+function isInsideCharacter(text: string, match: RegExpExecArray): boolean {
+  return match[0] === "" && match.index > 0 && (text.codePointAt(match.index - 1) ?? 0) > 0xffff;
 }
 
 function addSubmatch(

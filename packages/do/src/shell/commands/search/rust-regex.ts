@@ -42,6 +42,11 @@ interface Flags {
   readonly verbose: boolean;
 }
 
+/** ripgrep's own limit; the parser and V8 recurse as deep as a pattern nests. */
+const NESTING_MAX = 250;
+/** Rust counts repetitions in 32 bits. */
+const REPETITION_MAX = 0xffff_ffff;
+
 const WORD_START = `(?<!${WORD})(?=${WORD})`;
 const WORD_END = `(?<=${WORD})(?!${WORD})`;
 const ASSERTIONS: ReadonlyMap<string, string> = new Map([
@@ -69,6 +74,7 @@ class Parser implements RustScanner {
   at = 0;
   readonly letters: Letters = { any: false, uppercase: false };
   #flags: Flags;
+  #depth = 0;
 
   constructor(
     readonly pattern: string,
@@ -93,11 +99,11 @@ class Parser implements RustScanner {
     let out = "";
     // The last atom stands apart, for the repetition that may follow it.
     let atom = "";
-    let repeated = false;
+    let repetition: string | null = null;
     const flush = (): void => {
-      out += atom;
+      out += repeated(atom, repetition);
       atom = "";
-      repeated = false;
+      repetition = null;
     };
     for (;;) {
       if (this.verbose) this.skipSpace();
@@ -112,16 +118,26 @@ class Parser implements RustScanner {
         this.at++;
         continue;
       }
-      const repetition = this.#repetition();
-      if (repetition === null) {
+      const next = this.#repetition();
+      if (next === null) {
         flush();
         atom = this.#atom(char);
         continue;
       }
       if (atom === "") throw invalid("repetition operator missing expression");
-      atom = (repeated ? `(?:${atom})` : atom) + repetition;
-      repeated = true;
+      const merged: string | null = repetition === null ? next : mergedRepetition(repetition, next);
+      if (merged === null) atom = `(?:${repeated(atom, repetition)})`;
+      repetition = merged ?? next;
     }
+  }
+
+  nested(read: () => string): string {
+    if (++this.#depth > NESTING_MAX) {
+      throw invalid(`exceeds the maximum number of nested parentheses/brackets (${NESTING_MAX})`);
+    }
+    const source = read();
+    this.#depth--;
+    return source;
   }
 
   #repetition(): string | null {
@@ -137,6 +153,9 @@ class Parser implements RustScanner {
       if (low === "") throw invalid("repetition quantifier expects a valid decimal");
       if (high !== undefined && high !== "" && Number(low) > Number(high)) {
         throw invalid("invalid repetition count range");
+      }
+      if (Number(low) > REPETITION_MAX || Number(high ?? "") > REPETITION_MAX) {
+        throw invalid("repetition quantifier expects a valid decimal");
       }
       operator = `{${low}${comma ?? ""}${high ?? ""}}`;
       this.at += text.length;
@@ -180,7 +199,7 @@ class Parser implements RustScanner {
       // `(?i)` holds up to the end of the group it stands in, and matches nothing itself.
       if (flags[2] === ")") return "";
     } else if (rest.startsWith("?")) throw invalid("unrecognized group");
-    const inner = this.#alternatives();
+    const inner = this.nested(() => this.#alternatives());
     if (this.pattern.charAt(this.at) !== ")") throw invalid("unclosed group");
     this.at++;
     this.#flags = outer;
@@ -240,6 +259,16 @@ class Parser implements RustScanner {
     const space = /^(?:\p{White_Space}|#[^\n]*)+/u.exec(this.pattern.slice(this.at));
     if (space !== null) this.at += space[0].length;
   }
+}
+
+function repeated(atom: string, repetition: string | null): string {
+  return atom + (repetition ?? "");
+}
+
+/** `x**` as `x*`: JS would try every way to split a text between nested repetitions. */
+function mergedRepetition(inner: string, outer: string): string | null {
+  if (!/^[*+?]$/.test(inner) || !/^[*+]$/.test(outer)) return null;
+  return inner === "+" && outer === "+" ? "+" : "*";
 }
 
 export function hasUppercase(text: string): boolean {

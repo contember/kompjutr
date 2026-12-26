@@ -66,10 +66,14 @@ function* walkThroughLinks(
   }
   const inside = (directory: string, path: string): boolean =>
     path === directory || path.startsWith(directory === "/" ? "/" : `${directory}/`);
-  const entered = above.filter((directory) => inside(real, directory));
-  const [first] = entered.toSorted(comparePaths);
-  if (first !== undefined) loop(named(first));
-  const isEntered = (path: string): boolean => first !== undefined && inside(first, path);
+  // The topmost ones; what is below them is not reached.
+  const entered: string[] = [];
+  for (const directory of above.toSorted(comparePaths)) {
+    if (!inside(real, directory) || entered.some((outer) => inside(outer, directory))) continue;
+    entered.push(directory);
+    loop(named(directory));
+  }
+  const isEntered = (path: string): boolean => entered.some((directory) => inside(directory, path));
 
   const wanted = request.files.under(real, shown);
   const accepts = (path: string): boolean => !isEntered(path) && wanted(path);

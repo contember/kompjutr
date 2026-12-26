@@ -20,6 +20,8 @@ export interface RustScanner {
   /** Refuses a character that no match can hold. */
   require(point: number): void;
   skipSpace(): void;
+  /** Reads a group or class one level deeper, up to ripgrep's limit. */
+  nested(read: () => string): string;
 }
 
 const CLASSES: ReadonlyMap<string, string> = new Map([
@@ -115,9 +117,23 @@ export function readProperty(scanner: RustScanner): string {
   throw new PatternError("character class", `Unicode property not found: ${text}`);
 }
 
+/** Rust's names of ASCII classes; GNU grep has no `ascii`. */
+const ASCII_CLASSES: ReadonlyMap<string, string> = new Map([
+  ...POSIX_CLASSES,
+  ["ascii", "\\x00-\\x7f"],
+]);
+
+/** `~~` has no JS form: it names both sides twice, so a chain of them doubles each time. */
+const CLASS_SOURCE_MAX = 8 * 1024;
+
 /** The class at the scanner, from its `[` to its `]`; it may hold classes and set operations. */
 export function parseClass(scanner: RustScanner): string {
+  return scanner.nested(() => readClass(scanner));
+}
+
+function readClass(scanner: RustScanner): string {
   scanner.at++;
+  if (scanner.verbose) scanner.skipSpace();
   const isNegated = scanner.pattern.charAt(scanner.at) === "^";
   if (isNegated) scanner.at++;
   let left: string | null = null;
@@ -167,7 +183,7 @@ export function parseClass(scanner: RustScanner): string {
     }
     if (char === "[") {
       const posix = /^\[:(\^?)([a-z]+):\]/.exec(scanner.pattern.slice(scanner.at));
-      const members = POSIX_CLASSES.get(posix?.[2] ?? "");
+      const members = ASCII_CLASSES.get(posix?.[2] ?? "");
       if (posix !== null && members !== undefined) {
         addClass(`[${posix[1]}${members}]`);
         scanner.at += posix[0].length;
@@ -201,6 +217,9 @@ export function parseClass(scanner: RustScanner): string {
 function combined(left: string | null, operator: string, right: string): string {
   if (left === null) return right;
   if (operator !== "~~") return `[${left}${operator}${right}]`;
+  if (left.length + right.length > CLASS_SOURCE_MAX) {
+    throw new PatternError("character class", "too many `~~` in a character class");
+  }
   return `[[${left}--${right}][${right}--${left}]]`;
 }
 

@@ -248,6 +248,16 @@ describe.skipIf(!REAL_GREP)("grep matches GNU grep", () => {
   });
 });
 
+describe("grep --include", () => {
+  it("keeps a space at the end of a name", async () => {
+    if (fixture === null) throw new Error("no fixture");
+    const run = await fixture.shell.run(
+      "mkdir -p spaced; echo SPACED > 'spaced/file '; grep -r --include='file ' SPACED spaced",
+    );
+    expect(run.stdout).toBe("spaced/file :SPACED\n");
+  });
+});
+
 describe.skipIf(!REAL_GREP || !REAL_BASH)("grep -R follows the links it meets", () => {
   const TREE = {
     "in/a.txt": "needle a\n",
@@ -262,6 +272,7 @@ describe.skipIf(!REAL_GREP || !REAL_BASH)("grep -R follows the links it meets", 
     ["ln -s /dev/null in/null", "-Rl"],
     ["ln -s nowhere in/dangling", "-Rl"],
     ["ln -s .. in/loop", "-Rls"],
+    ["ln -s ../out in/dir; ln -s .. out/up", "-Rls"],
   ])("%s; grep %s", async (link, flags) => {
     // Sorted, because GNU grep lists a directory in the order it is stored.
     const source = `${link}; grep ${flags} needle in > found; echo $?; sort found`;

@@ -3,6 +3,9 @@
 // Without a `/` a glob names a file or directory at any depth; with one, a path
 // from the working directory. The last glob that matches decides. A glob also
 // decides about directories, and what it leaves out is not entered.
+//
+// ripgrep matches the bytes of a path: `?` and a class take one byte, so `é` is
+// `??`. Here a string with one character per byte stands for them.
 
 /** A glob rg refuses. */
 export class GlobError extends Error {
@@ -19,12 +22,17 @@ interface OverrideGlob {
 
 export class OverrideGlobs {
   readonly #globs: OverrideGlob[] = [];
-  /** The globs that let files in, as typed. */
+  /** The globs that let files in, as typed, without spaces that do not count. */
   readonly including: string[] = [];
+
+  get isEmpty(): boolean {
+    return this.#globs.length === 0;
+  }
 
   add(typed: string): void {
     let line = typed.endsWith("\\ ") ? typed : typed.trimEnd();
     if (line === "" || line.startsWith("#")) return;
+    const glob = line;
     const isExcluded = line.startsWith("!");
     if (isExcluded || /^\\[!#]/.test(line)) line = line.slice(1);
     const isRooted = line.startsWith("/");
@@ -35,17 +43,18 @@ export class OverrideGlobs {
     // What a directory holds, not the directory itself.
     if (line.endsWith("/**")) line = `${line}/*`;
     const verdict = isExcluded ? "exclude" : "include";
-    const pattern = new RegExp(`^${new GlobSource(line, typed).parse()}$`, "su");
+    const pattern = new GlobSource(line, typed).compile();
     this.#globs.push({ pattern, verdict, onlyDirectories });
-    if (!isExcluded) this.including.push(typed);
+    if (!isExcluded) this.including.push(glob);
   }
 
   /** `path` is relative to the working directory when it lies below it. */
   verdict(path: string, isDirectory: boolean): Verdict {
+    const bytes = byteString(path);
     for (let index = this.#globs.length - 1; index >= 0; index--) {
       const glob = this.#globs[index];
       if (glob === undefined || (glob.onlyDirectories && !isDirectory)) continue;
-      if (glob.pattern.test(path)) return glob.verdict;
+      if (glob.pattern.test(bytes)) return glob.verdict;
     }
     return this.including.length > 0 && !isDirectory ? "exclude" : null;
   }
@@ -72,7 +81,17 @@ class GlobSource {
     private readonly typed: string,
   ) {}
 
-  parse(): string {
+  compile(): RegExp {
+    const source = this.#parse();
+    try {
+      return new RegExp(`^${source}$`, "su");
+    } catch {
+      // A range whose ends are in order as characters, but not as bytes.
+      throw this.#error("invalid range in a character class");
+    }
+  }
+
+  #parse(): string {
     while (this.#at < this.glob.length) this.#next();
     if (this.#open.length > 0) {
       throw this.#error("unclosed alternate group; missing '}' (maybe escape '{' with '[{]'?)");
@@ -182,10 +201,15 @@ class GlobSource {
   }
 }
 
+function byteString(text: string): string {
+  if (/^[\x20-\x7e]*$/.test(text)) return text;
+  return Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join("");
+}
+
 function literal(char: string): string {
-  return /[\\^$.|?*+()[\]{}/]/.test(char) ? `\\${char}` : char;
+  return /[\\^$.|?*+()[\]{}/]/.test(char) ? `\\${char}` : byteString(char);
 }
 
 function classMember(char: string): string {
-  return /[\\\][^-]/.test(char) ? `\\${char}` : char;
+  return /[\\\][^-]/.test(char) ? `\\${char}` : byteString(char);
 }

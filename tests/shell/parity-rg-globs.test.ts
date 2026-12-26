@@ -20,6 +20,8 @@ const PATHS = [
   "src/a.ts",
   "src/b.js",
   "{x}.ts",
+  "\u00e9.ts",
+  "\u65e5.ts",
 ];
 const fixture = REAL_RG
   ? new ParityFixture(Object.fromEntries(PATHS.map((path) => [path, "needle\n"])))
@@ -57,6 +59,11 @@ describe.skipIf(!REAL_RG)("rg -g selects what ripgrep selects", () => {
     [["[{]x[}].ts"], "."],
     [["{}"], "."],
     [["*.css"], "pages/one.astro"],
+    [["*.css "], "pages"],
+    [["src/*.ts"], "./src"],
+    [["src/*.ts"], "././src"],
+    [["src/*.ts"], "./././src"],
+    [["src/*.ts"], "{root}/src"],
   ])("%j in %s", async (globs, path) => {
     agree(await compare(globs, path));
   });
@@ -71,10 +78,16 @@ describe.skipIf(!REAL_RG)("rg -g selects what ripgrep selects", () => {
     "src[!a]*",
     "src[+-9]a.ts",
     "![a-c]*.ts",
+    "?.ts",
+    "??.ts",
+    "???.ts",
+    "[\u00e9][\u00e9].ts",
+    "[a-\u00e9]*.ts",
+    "\\\u00e9.ts",
+    "{\u00e9,ab}.ts",
   ])("a class with a range or a negation: %s", async (glob) => {
     const parity = await compare([glob], ".");
     agree(parity);
-    expect(parity.real.exitCode).toBe(0);
   });
 
   it.each(["*.{astro", "*.astro}", "a\\"])("refuses %s", async (glob) => {

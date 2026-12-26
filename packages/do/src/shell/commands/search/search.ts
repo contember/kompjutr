@@ -31,7 +31,7 @@ import { compileRecordPattern } from "./regex.js";
 import {
   DecodedInput,
   FILE_READS,
-  isSkippedAtOnce,
+  hasNulAtOnce,
   utf16Encoding,
   WHOLE_TEXT_PROBE,
 } from "./search-input.js";
@@ -233,7 +233,7 @@ async function* emit(
     const nul = firstNul(bytes);
     if (nul >= 0) {
       if (binary === "skip") {
-        if (!isSkippedAtOnce(stored)) yield* emitDecoded(run, path, stored, withFilename, binary);
+        if (!hasNulAtOnce(stored)) yield* emitDecoded(run, path, stored, withFilename, binary);
         else if (request.json) stats.searches++;
         return;
       }

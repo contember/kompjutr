@@ -66,7 +66,7 @@ async function* decodedPieces(stream: ByteStream, reads: FirstReads): AsyncGener
       if (encoding === null) {
         const bytes = withoutBom(chunk);
         const marked = chunk.length - bytes.length;
-        yield { bytes, readEnds: marked > 0 ? [end - marked] : [MARK_BYTES, end] };
+        yield { bytes, readEnds: marked > 0 ? [reads.marked] : [MARK_BYTES, end] };
         continue;
       }
       decoder = new TextDecoder(encoding, { ignoreBOM: true });
@@ -112,15 +112,25 @@ export const WHOLE_TEXT_PROBE = LARGE_READ;
 export interface FirstReads {
   readonly plain: number;
   readonly utf16: number;
+  /** For text behind a UTF-8 mark, counted without the mark. */
+  readonly marked: number;
 }
 
-const STDIN_READS: FirstReads = { plain: SMALL_READ, utf16: SMALL_READ };
+const STDIN_READS: FirstReads = {
+  plain: SMALL_READ,
+  utf16: SMALL_READ,
+  marked: SMALL_READ - MARK_BYTES,
+};
 /** A file by its path: plain text goes straight to the line buffer. */
-export const FILE_READS: FirstReads = { plain: LARGE_READ, utf16: MARK_BYTES + SMALL_READ };
+export const FILE_READS: FirstReads = {
+  plain: LARGE_READ,
+  utf16: MARK_BYTES + SMALL_READ,
+  marked: LARGE_READ,
+};
 
-/** Whether rg meets a NUL before it has searched a line of a walked file. */
-export function isSkippedAtOnce(stored: Uint8Array): boolean {
-  return firstNul(stored.subarray(0, LARGE_READ)) >= 0;
+/** Whether rg meets a NUL in the first read of a file, before it has searched a line. */
+export function hasNulAtOnce(stored: Uint8Array): boolean {
+  return firstNul(withoutBom(stored).subarray(0, LARGE_READ)) >= 0;
 }
 
 export class DecodedInput {

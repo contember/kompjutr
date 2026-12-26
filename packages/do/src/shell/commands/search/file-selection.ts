@@ -34,19 +34,24 @@ export function rgSelection(options: {
   readonly types: readonly string[];
   readonly skipHidden: boolean;
   /** The real path of the working directory, which a glob with a `/` starts at. */
-  readonly workingDirectory: string;
+  readonly workingDirectory: () => string;
 }): FileSelection {
   const { globs, skipHidden } = options;
   const types = options.types.map(compileIncludeGlob);
-  const above = options.workingDirectory === "/" ? "/" : `${options.workingDirectory}/`;
   const isHidden = (name: string): boolean => skipHidden && name.startsWith(".");
 
   const under = (root: string, operand: string): ((path: string) => boolean) => {
     const start = root === "/" ? 1 : root.length + 1;
     const typed = operand === "" || operand.endsWith("/") ? operand : `${operand}/`;
     // As rg names a path to its globs: as typed, but from the working directory.
-    const named = typed.replace(/^\.\//, "");
-    const prefix = named.startsWith(above) ? named.slice(above.length) : named;
+    const named = typed.replace(/^(?:\.\/){1,2}/, "");
+    let prefix = named;
+    // Asked only when it matters: it may cost a lookup.
+    if (!globs.isEmpty && named.startsWith("/")) {
+      const directory = options.workingDirectory();
+      const above = directory === "/" ? "/" : `${directory}/`;
+      if (named.startsWith(above)) prefix = named.slice(above.length);
+    }
     const entered = new Map<string, boolean>();
 
     const enters = (directory: string): boolean => {
@@ -83,5 +88,5 @@ export function rgSelection(options: {
 function commonSuffix(globs: readonly string[]): string {
   const [only] = globs;
   if (only === undefined || globs.length > 1) return "";
-  return /[^*?[\]{},\\/]*$/.exec(only.trimEnd())?.[0] ?? "";
+  return /[^*?[\]{},\\/]*$/.exec(only)?.[0] ?? "";
 }

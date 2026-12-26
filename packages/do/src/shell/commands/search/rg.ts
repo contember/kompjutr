@@ -4,7 +4,7 @@
 //
 // Differences from `grep`, per docs/archive/plans/shell.md §5.1:
 //   recursive by default · `-g` instead of `--include` · `-t <type>` ·
-//   `-S` smart-case · dotfiles skipped unless `--hidden` · always ERE
+//   `-S` smart-case · dotfiles skipped unless `--hidden` · Rust regular expressions
 //
 // One deliberate divergence from real rg: no ignore-file handling. A
 // kompjutr workspace is a checkout, not a build tree, so there is no
@@ -243,6 +243,9 @@ export const rg: Command = (context) => {
     const ignoreCase =
       caseMode === "insensitive" || (caseMode === "smart" && smartCaseIgnores(patterns, dialect));
 
+    if (fixed && !multiline && patterns.some((pattern) => pattern.includes("\n"))) {
+      throw new UsageError('the literal "\\n" is not allowed without --multiline');
+    }
     const compiled = compilePatternSet(patterns, {
       dialect,
       ignoreCase,
@@ -330,7 +333,7 @@ export const rg: Command = (context) => {
       roots,
       recursive: true,
       followLinks: false,
-      files: rgSelection({ globs, types, skipHidden, workingDirectory: here(context) }),
+      files: rgSelection({ globs, types, skipHidden, workingDirectory: () => here(context) }),
       literalDecides: !wholeWord && !wholeLine,
       reportsNothingSearched: operands.length === 0,
       withFilename,
