@@ -8,7 +8,13 @@
 // `head -n`, which reads ahead, but not for `head -c`, which reads exactly
 // N bytes (a divergence pinned in compound.test.ts).
 
-import { type ByteStream, close, restoreUnread, withUnusedRestorer } from "../bytes.js";
+import {
+  type ByteStream,
+  close,
+  restoreUnread,
+  withLiveReader,
+  withUnusedRestorer,
+} from "../bytes.js";
 import type { RetainedBudget } from "../context.js";
 import type { StdinCursor } from "./frame.js";
 
@@ -16,6 +22,7 @@ export class StreamCursor implements StdinCursor {
   #pending: { readonly bytes: Uint8Array; readonly release: () => void } | null = null;
   #exhausted = false;
   #closed = false;
+  #returning = false;
 
   constructor(
     private readonly source: ByteStream,
@@ -24,14 +31,17 @@ export class StreamCursor implements StdinCursor {
   ) {}
 
   borrow(): ByteStream {
-    return withUnusedRestorer(this.#read(), (unused) => this.#restore(unused), this.seekable);
+    const lend = (live: boolean): ByteStream =>
+      withUnusedRestorer(this.#read(live), (unused) => this.#restore(unused), this.seekable);
+    return this.seekable ? withLiveReader(lend(false), () => lend(true)) : lend(false);
   }
 
-  async *#read(): AsyncGenerator<Uint8Array, void, undefined> {
+  async *#read(live: boolean): AsyncGenerator<Uint8Array, void, undefined> {
     for (;;) {
       const chunk = await this.#take();
-      if (chunk === null) return;
-      yield chunk;
+      if (chunk !== null) yield chunk;
+      else if (live && !this.#exhausted && !this.#closed) yield new Uint8Array(0);
+      else return;
     }
   }
 
@@ -54,6 +64,10 @@ export class StreamCursor implements StdinCursor {
   }
 
   #restore(unused: Uint8Array): void {
+    if (this.#returning) {
+      restoreUnread(this.source, unused);
+      return;
+    }
     this.#pending?.release();
     // The suffix outlives the chunk its producer reserved, so it holds its own reservation.
     this.#pending = {
@@ -62,8 +76,16 @@ export class StreamCursor implements StdinCursor {
     };
   }
 
-  /** Gives what was handed back and not read again to the input this one borrowed. */
+  /**
+   * Gives what was handed back and not read again to the input this one borrowed.
+   * One stop signal reaches this cursor before those that borrow from it, so what
+   * they hand back in the same turn passes through.
+   */
   handBack(): void {
+    this.#returning = true;
+    queueMicrotask(() => {
+      this.#returning = false;
+    });
     const pending = this.#pending;
     if (pending === null) return;
     this.#pending = null;

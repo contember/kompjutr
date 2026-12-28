@@ -146,6 +146,24 @@ export const timeout: Command = async (context) => {
   let expired = false;
   let begun = false;
   const inner = started.stdout;
+  const expire = (): void => {
+    expired = true;
+    stop.abort();
+    announce();
+  };
+  // Closing a command may still run it: a nested shell up to its first output, `find`
+  // to the end of its walk. The deadline holds there too.
+  const finish = async (): Promise<void> => {
+    try {
+      if (expired) return;
+      const closing = close(inner);
+      if ((await Promise.race([closing, deadline.expired])) !== EXPIRED) return;
+      expire();
+      void closing.catch(() => {});
+    } finally {
+      deadline.clear();
+    }
+  };
   const generated = (async function* () {
     begun = true;
     try {
@@ -153,36 +171,24 @@ export const timeout: Command = async (context) => {
         const pending = Promise.resolve(inner.next());
         const step = await Promise.race([pending, deadline.expired]);
         if (step === EXPIRED) {
-          expired = true;
-          stop.abort();
-          announce();
+          expire();
           // A pending step cannot be cancelled; close the stream once it settles.
           void pending.then(() => close(inner)).catch(() => {});
           return;
         }
-        if (step.done === true) return;
+        if (step.done === true) {
+          deadline.clear();
+          return;
+        }
         yield step.value;
       }
     } finally {
-      deadline.clear();
-      if (!expired) await close(inner);
+      await finish();
     }
   })();
   // A consumer that never pulls (`timeout 5 cmd | true`) still ends the
-  // deadline and the command. Closing a nested shell runs it up to its first
-  // output, so the deadline holds there too.
-  const stdout = owned(generated, async () => {
-    if (!begun) {
-      const closing = close(inner);
-      if ((await Promise.race([closing, deadline.expired])) === EXPIRED) {
-        expired = true;
-        stop.abort();
-        announce();
-        void closing.catch(() => {});
-      }
-    }
-    deadline.clear();
-  });
+  // deadline and the command.
+  const stdout = owned(generated, () => (begun ? undefined : finish()));
   return {
     stdout,
     status: () => (expired ? timedOutStatus : started.status()),

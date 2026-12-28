@@ -54,6 +54,8 @@ describe("what a nested shell does not run is refused by name", () => {
     ],
     ["bash -s a < s.sh", "bash: -s is not supported\n"],
     ["bash -n s.sh", "bash: -n is not supported\n"],
+    ["bash -c --norc 'echo a'", "bash: --norc is not supported\n"],
+    ["bash -c 'if' label", "label: syntax error: unexpected end of input\n"],
     ["bash -xc 'echo a'", "bash: -x is not supported\n"],
     ["bash --version", "bash: --version is not supported\n"],
     ["bash -o noglob -c 'echo a'", "bash: -o noglob is not supported\n"],
@@ -145,6 +147,21 @@ describe("timeout stops a nested shell", () => {
     expect(run).toMatchObject({ stdout: "a\n124\n", stderr: "", exitCode: 0 });
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(await shell.run("ls")).toMatchObject({ stdout: "lines.txt\ns.sh\n" });
+  });
+
+  it("when it never waits", async () => {
+    const run = await fixture().run(
+      "timeout 0.01 bash -c 'for i in {1..9000}; do cat lines.txt > /dev/null; done; echo late > late.txt'; echo $?; ls",
+    );
+    expect(run).toMatchObject({ stdout: "124\nlines.txt\ns.sh\n", stderr: "" });
+  });
+
+  it("and leaves no timer behind when it fails the run", async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout");
+    const before = timers().length;
+    const run = await fixture().run(`export S='bash -c "$S"'; timeout 30 bash -c "$S" | true`);
+    expect(run).toMatchObject({ stderr: NESTING, exitCode: 2 });
+    expect(timers()).toHaveLength(before);
   });
 
   it("without charging the rest of a loop to the run", async () => {

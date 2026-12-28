@@ -24,7 +24,6 @@ import {
   expandPattern,
   expandText,
 } from "../arguments.js";
-import { CommandStoppedError } from "../context.js";
 import { matchesPattern } from "../expansion/operations.js";
 import { utf8Locale } from "../expansion/segments.js";
 import { ShellExpansion } from "../expansion/shell-expansion.js";
@@ -47,7 +46,7 @@ export async function* runList(plan: Plan, frame: Frame, runtime: Runtime): Segm
   let status = frame.shell.status;
   let previous: Connector | null = null;
   for (const step of plan.steps) {
-    if (runtime.signal?.aborted === true) throw new CommandStoppedError();
+    if (runtime.signal !== undefined) await runtime.checkStop();
     const selected =
       previous === null || previous === ";" || (previous === "&&" ? status === 0 : status !== 0);
     previous = step.connector;

@@ -5,7 +5,7 @@
 
 import type { PlannedCompound, PlannedStage } from "../plan/types.js";
 import { type ExpandedArguments, ExpansionFailure } from "./arguments.js";
-import { type ByteStream, close, isAsyncByteStream, line } from "./bytes.js";
+import { type ByteStream, close, isAsyncByteStream, line, withLiveReader } from "./bytes.js";
 import { commandContext, destinationLimit, type StageLabel } from "./command-context.js";
 import {
   type Flow,
@@ -48,8 +48,6 @@ type StageTarget =
       readonly kind: "command";
       readonly runner: Runner;
       readonly env: Readonly<Record<string, string>> | undefined;
-      /** A nested shell: several commands read its stdin in turn. */
-      readonly sharesInput: boolean;
     }
   | { readonly kind: "compound"; readonly stage: PlannedCompound }
   /** A function call runs like a compound stage, with the stage's words as `$1`…. */
@@ -226,7 +224,6 @@ export async function prepareStage(
           kind: "command",
           runner: target.runner,
           env: target.env,
-          sharesInput: name !== null && NESTED_SHELLS.has(name) && !runtime.replaced.has(name),
         },
         expanded: owned,
         redirections,
@@ -268,9 +265,13 @@ export async function replaceInput(
     if (stdin.kind === "text") return readText(fs, stdin.text);
     const opened = stdin.target;
     // A command reads the file as opened; a body of several may change it between reads.
-    return stage.target.kind === "command" && !stage.target.sharesInput
-      ? readWholeFile(fs, stdin.path, () => opened)
-      : readWholeFile(fs, stdin.path, undefined, true);
+    const live = (): ByteStream => readWholeFile(fs, stdin.path, undefined, true);
+    return stage.target.kind === "command"
+      ? withLiveReader(
+          readWholeFile(fs, stdin.path, () => opened),
+          live,
+        )
+      : live();
   } catch (error) {
     try {
       await closePrior();

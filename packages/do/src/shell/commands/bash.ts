@@ -40,13 +40,18 @@ function parseInvocation(argv: readonly string[]): Invocation {
   const options = { errexit: false, nounset: false, pipefail: false };
   let command = false;
   let index = 0;
+  let long = 0;
   for (; index < argv.length; index++) {
     const word = argv[index] ?? "";
     if (word === "--" || word === "-") {
       index++;
       break;
     }
-    if (STARTUP_OPTIONS.has(word)) continue;
+    // As in Bash, a long option comes before the short ones.
+    if (index === long && STARTUP_OPTIONS.has(word)) {
+      long++;
+      continue;
+    }
     if (word.startsWith("--")) throw new UsageError(`${word} is not supported`);
     const sign = word.charAt(0);
     if ((sign !== "-" && sign !== "+") || word.length < 2) break;

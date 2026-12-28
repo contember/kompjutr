@@ -70,6 +70,8 @@ export interface Runtime {
   ): CommandResult;
   /** In a nested shell, fires when whoever invoked it stopped waiting for it. */
   readonly signal?: AbortSignal;
+  /** Before each pipeline: throws once `signal` fired, and lets its timer fire. */
+  checkStop(): Promise<void>;
 }
 
 /** The live terminal bounds of a routed body's stdout and stderr destinations. */

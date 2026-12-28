@@ -46,6 +46,22 @@ export function restoreUnread(stream: ByteStream, bytes: Uint8Array): void {
   UNUSED_RESTORERS.get(stream)?.restore(bytes);
 }
 
+const LIVE_READERS = new WeakMap<ByteStream, () => ByteStream>();
+
+/**
+ * Attach the reader for several commands that share a file as stdin: it sees the file
+ * change, and an empty chunk is one reader's end of input, not the end of the stream.
+ */
+export function withLiveReader(stream: ByteStream, open: () => ByteStream): ByteStream {
+  LIVE_READERS.set(stream, open);
+  return stream;
+}
+
+/** The live reader in place of a stream nothing has read yet, or the stream itself. */
+export function liveReader(stream: ByteStream): ByteStream {
+  return LIVE_READERS.get(stream)?.() ?? stream;
+}
+
 export function isAsyncByteStream(
   stream: ByteStream,
 ): stream is AsyncIterableIterator<Uint8Array, void, undefined> {
