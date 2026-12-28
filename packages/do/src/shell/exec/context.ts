@@ -7,6 +7,7 @@
 // written.
 
 import type { ByteStream } from "./bytes.js";
+import type { ShellOptions } from "./compound/state.js";
 import type { BoundedFs } from "./files/bounded.js";
 import type { WorkingDirectory } from "./files/directory.js";
 import type { WaitLedger } from "./waits.js";
@@ -82,6 +83,22 @@ export interface CommandContext {
     argv: readonly string[],
     options?: InvokeOptions,
   ): Promise<CommandResult | null>;
+  /**
+   * Run a script in a new shell that starts from this command's directory, `env`, and
+   * stdin, within the run's budgets. Only `bash` and `sh` use it.
+   */
+  runScript(script: NestedScript): CommandResult;
+}
+
+export interface NestedScript {
+  /** The command that runs it, which the iteration limit names. */
+  readonly command: string;
+  /** `$0`, which diagnostics name. */
+  readonly name: string;
+  readonly source: string;
+  /** `$1`… */
+  readonly args: readonly string[];
+  readonly options: Readonly<ShellOptions>;
 }
 
 export interface InvokeOptions {

@@ -40,13 +40,13 @@ export type { Captured, Expansion, Parameters } from "./expansion/segments.js";
 export { ExpansionFailure } from "./expansion/segments.js";
 
 /**
- * Counts loop passes and function calls across a whole run, subshells,
+ * Counts loop passes, function calls, and nested shells across a whole run, subshells,
  * pipeline stages, and substitutions included.
  */
 export class LoopBudget {
   #iterations = 0;
 
-  /** `construct` names what is charged: `for`, `while`, `until`, or a function. */
+  /** `construct` names what is charged: `for`, `while`, `until`, a function, `bash`, or `sh`. */
   charge(construct: string): void {
     this.#iterations++;
     if (this.#iterations > ITERATION_MAX) {

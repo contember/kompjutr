@@ -16,6 +16,7 @@ import {
   type Segments,
   type Substituted,
   type SubstitutionIO,
+  shellName,
 } from "./frame.js";
 import { runList } from "./run.js";
 
@@ -51,7 +52,7 @@ export async function runSubstitution(
     if (nul) {
       io.stderr.writeBytes(
         encode(
-          `${frame.call === undefined ? "bash" : "environment"}: line ${io.line}: warning: command substitution: ignored null byte in input\n`,
+          `${shellName(frame)}: line ${io.line}: warning: command substitution: ignored null byte in input\n`,
         ),
       );
     }

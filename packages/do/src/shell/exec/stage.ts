@@ -5,7 +5,7 @@
 
 import type { PlannedCompound, PlannedStage } from "../plan/types.js";
 import { type ExpandedArguments, ExpansionFailure } from "./arguments.js";
-import { type ByteStream, close, isAsyncByteStream, line } from "./bytes.js";
+import { type ByteStream, close, isAsyncByteStream, line, withLiveReader } from "./bytes.js";
 import { commandContext, destinationLimit, type StageLabel } from "./command-context.js";
 import {
   type Flow,
@@ -17,10 +17,11 @@ import {
   reportUnbound,
   type StdinCursor,
 } from "./compound/frame.js";
+import { NESTED_SHELLS } from "./compound/options.js";
 import { runRoutedCompound } from "./compound/routed.js";
 import type { ShellState } from "./compound/state.js";
 import { StreamCursor } from "./compound/stdin.js";
-import type { BoundedFs, CommandResult } from "./context.js";
+import { type BoundedFs, type CommandResult, CommandStoppedError } from "./context.js";
 import { ShellExpansion } from "./expansion/shell-expansion.js";
 import { climbsBehindName, resolveName } from "./files/directory.js";
 import {
@@ -156,15 +157,17 @@ export async function prepareStage(
       planned,
       child === null ? expansion : expansion.within(child),
     );
-    // A compound body or a function may read anything; a simple command reads what its words
-    // name. A `cp`, also of `find` or `xargs`, may write the output under another name.
+    // A compound body, a function or a nested shell may read anything; a simple command reads
+    // what its words name. A `cp`, also of `find` or `xargs`, may write the output under another name.
     const harmless =
       name === null || (!runtime.replaced.has(name) && onlyPrints(name, expanded.argv));
     const mayRead = (path: string): boolean =>
       planned.kind !== "command" ||
       (name !== null && frame.shell.functions.has(name)) ||
       (!harmless &&
-        ([name ?? "", ...expanded.argv].some((word) => /\bcp\b/.test(word)) ||
+        ([name ?? "", ...expanded.argv].some(
+          (word) => NESTED_SHELLS.has(word) || /\bcp\b/.test(word),
+        ) ||
           expanded.argv.some(
             (word) => climbsBehindName(word) || resolveName(expansion, word) === path,
           )));
@@ -217,7 +220,11 @@ export async function prepareStage(
       kind: "ready",
       stage: {
         label,
-        target: { kind: "command", runner: target.runner, env: target.env },
+        target: {
+          kind: "command",
+          runner: target.runner,
+          env: target.env,
+        },
         expanded: owned,
         redirections,
       },
@@ -257,10 +264,14 @@ export async function replaceInput(
     await closePrior();
     if (stdin.kind === "text") return readText(fs, stdin.text);
     const opened = stdin.target;
-    // A command reads the file as opened; a compound or function body may change it between reads.
+    // A command reads the file as opened; a body of several may change it between reads.
+    const live = (): ByteStream => readWholeFile(fs, stdin.path, undefined, true);
     return stage.target.kind === "command"
-      ? readWholeFile(fs, stdin.path, () => opened)
-      : readWholeFile(fs, stdin.path, undefined, true);
+      ? withLiveReader(
+          readWholeFile(fs, stdin.path, () => opened),
+          live,
+        )
+      : live();
   } catch (error) {
     try {
       await closePrior();
@@ -302,6 +313,8 @@ export async function startStage(
     );
     let outcome: Awaited<ReturnType<Runner>>;
     try {
+      // The stop may have come while the words expanded: `y=$(sleep 9) read z`.
+      if (runtime.signal?.aborted === true) throw new CommandStoppedError();
       outcome = await target.runner(context, frame);
     } catch (error) {
       rethrowAfterCommandCleanup(error, expanded, routed);

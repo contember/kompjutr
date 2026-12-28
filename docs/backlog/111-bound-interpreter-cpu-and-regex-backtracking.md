@@ -21,6 +21,8 @@ ADR-0027 bounds loops structurally, but some finite work is still large:
 - `grep`, `rg`, `sed`, and `find` still match with JavaScript `RegExp`, which
   backtracks without limit. `jq` and `awk` moved to linear-time matchers in the
   2026-09-28 shell sprint; check the others with `(a*)*b` on 40 `a`s.
+- A parsed program is not reserved against `maxRetainedBytes`: `bash -c` or `awk`
+  on a generated 1 MB script outgrows a 256 MB heap while the budget counts 2 MB.
 
 The real failure is the isolate's CPU-time limit. ADR-0005 admits a cap only
 when it names that failure.

@@ -15,49 +15,11 @@ import {
   type ShellBuiltin,
 } from "./builtin-kit.js";
 import { EXIT, type Frame, RETURN } from "./frame.js";
+import { BASH_OPTION_NAMES, OPTION_LETTERS, OPTION_NAMES } from "./options.js";
 import { readBuiltin } from "./read.js";
 import type { ShellOptions } from "./state.js";
 
 export type { BuiltinOutcome } from "./builtin-kit.js";
-
-const LETTERS: ReadonlyMap<string, keyof ShellOptions> = new Map([
-  ["e", "errexit"],
-  ["u", "nounset"],
-]);
-
-const OPTION_NAMES: ReadonlyMap<string, keyof ShellOptions> = new Map([
-  ["errexit", "errexit"],
-  ["nounset", "nounset"],
-  ["pipefail", "pipefail"],
-]);
-
-// Bash 5.2's `set -o` names; the unimplemented ones are refused, not rejected as unknown.
-const BASH_OPTION_NAMES = new Set([
-  "allexport",
-  "braceexpand",
-  "emacs",
-  "errtrace",
-  "functrace",
-  "hashall",
-  "histexpand",
-  "history",
-  "ignoreeof",
-  "interactive-comments",
-  "keyword",
-  "monitor",
-  "noclobber",
-  "noexec",
-  "noglob",
-  "nolog",
-  "notify",
-  "onecmd",
-  "physical",
-  "posix",
-  "privileged",
-  "verbose",
-  "vi",
-  "xtrace",
-]);
 
 const set: ShellBuiltin = (context, frame) => {
   const argv = context.argv;
@@ -71,7 +33,7 @@ const set: ShellBuiltin = (context, frame) => {
     }
     for (const letter of arg.slice(1)) {
       if (letter !== "o") {
-        const option = LETTERS.get(letter);
+        const option = OPTION_LETTERS.get(letter);
         if (option === undefined) return refuse(context, `${sign}${letter} is not supported`);
         changes.push([option, sign === "-"]);
         continue;

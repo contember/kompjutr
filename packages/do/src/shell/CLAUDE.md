@@ -70,6 +70,9 @@ plan and performed by the executor.
   truncates), its stderr follows the expanding command's current binding, and
   each one sets `$?`. `$?` of a command that expands to no name is its last
   substitution's status.
+- **`bash -c` is a new shell in the same run.** `exec/compound/script.ts` gives
+  it fresh state, the caller's budgets, and the invoking context's `fs` and
+  `signal`, so `timeout` stops it. Reach it only through `context.runScript`.
 - **`operations` in `RunResult` is the metric that matters.** A change that
   makes output prettier and raises the operation count is a regression.
 - **A trailing `head -N` publishes a demand hint and remains a stage.** Paged

@@ -241,6 +241,8 @@ export class ShellState {
     readonly functions: Map<string, PlannedCompound> = new Map(),
     /** `$1`…; a call swaps in its own and `shift` replaces the array. */
     public positional: readonly string[] = [],
+    /** `$0`, which diagnostics name. */
+    readonly name: string = "bash",
   ) {}
 
   static initial(
@@ -267,6 +269,7 @@ export class ShellState {
       this.forked || forked,
       new Map(this.functions),
       this.positional,
+      this.name,
     );
   }
 

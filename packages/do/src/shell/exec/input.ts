@@ -28,19 +28,23 @@ export class RunInputOwner {
       yield source.subarray(start);
     })();
     let restored = false;
-    return withUnusedRestorer(stream, (unused) => {
-      if (restored) return;
-      restored = true;
-      const suffixStart = source.length - unused.length;
-      if (
-        suffixStart < start ||
-        unused.buffer !== source.buffer ||
-        unused.byteOffset !== source.byteOffset + suffixStart
-      ) {
-        throw new Error("caller stdin restorer received a non-suffix view");
-      }
-      owner.#offset = suffixStart;
-    });
+    return withUnusedRestorer(
+      stream,
+      (unused) => {
+        if (restored) return;
+        restored = true;
+        const suffixStart = source.length - unused.length;
+        if (
+          suffixStart < start ||
+          unused.buffer !== source.buffer ||
+          unused.byteOffset !== source.byteOffset + suffixStart
+        ) {
+          throw new Error("caller stdin restorer received a non-suffix view");
+        }
+        owner.#offset = suffixStart;
+      },
+      true,
+    );
   }
 
   close(): void {

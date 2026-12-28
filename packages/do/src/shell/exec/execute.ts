@@ -11,11 +11,10 @@ import { ShellSyntaxError } from "../parse/ast.js";
 import type { Plan } from "../plan/types.js";
 import { LoopBudget } from "./arguments.js";
 import { line } from "./bytes.js";
-import { runCall } from "./compound/call.js";
-import type { Frame, Outcome, Runtime, Segments } from "./compound/frame.js";
-import { runCompound, runList } from "./compound/run.js";
+import type { Frame, Outcome, Segments } from "./compound/frame.js";
+import { runList } from "./compound/run.js";
+import { createRuntime } from "./compound/runtime.js";
 import { ShellState } from "./compound/state.js";
-import { runSubstitution } from "./compound/substitution.js";
 import {
   BoundedFs,
   type Command,
@@ -72,18 +71,16 @@ export async function execute(plan: Plan, options: ExecOptions): Promise<Execute
   fs.startIn(options.directory);
   const out = new Sink(limits.maxOutputBytes);
   const errors = new Sink(limits.maxOutputBytes);
-  const runtime: Runtime = {
+  const runtime = createRuntime(
+    {
+      commands: options.commands,
+      replaced: options.replaced,
+      loops: new LoopBudget(),
+      waits: new WaitLedger(),
+      now: options.now ?? Date.now,
+    },
     fs,
-    commands: options.commands,
-    replaced: options.replaced,
-    loops: new LoopBudget(),
-    waits: new WaitLedger(),
-    now: options.now ?? Date.now,
-    truncated: false,
-    compound: (stage, frame) => runCompound(stage, frame, runtime),
-    substitute: (body, frame, io) => runSubstitution(body, frame, io, runtime),
-    call: (call, frame) => runCall(call, frame, runtime),
-  };
+  );
   let shell: ShellState | null = null;
   let exitCode = 0;
   let runInput: RunInputOwner | null = null;

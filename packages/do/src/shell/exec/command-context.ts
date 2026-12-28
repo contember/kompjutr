@@ -1,5 +1,5 @@
 import { type ByteStream, line } from "./bytes.js";
-import { type Frame, nextDepth, type Runtime } from "./compound/frame.js";
+import { type Frame, nextDepth, type OutputLimits, type Runtime } from "./compound/frame.js";
 import type { CommandContext, CommandResult, InvokeOptions } from "./context.js";
 import type { HeldChunk, OutputDestination, ResolvedRedirections } from "./routing-types.js";
 import { diagnosticsFor } from "./stage-output.js";
@@ -47,8 +47,13 @@ export function commandContext(
       if (redirections.stderr.kind === "drop") return;
       diagnostic(line(`${name}: ${message}`));
     };
+  const limits: OutputLimits = {
+    stdout: () => destinationLimit(redirections.stdout, lastStage, frame),
+    stderr: () => destinationLimit(redirections.stderr, lastStage, frame),
+  };
   const context: CommandContext = {
     fs: runtime.fs,
+    ...(runtime.signal === undefined ? {} : { signal: runtime.signal }),
     cwd: shell.directory.logical,
     directory: shell.directory,
     argv,
@@ -80,6 +85,7 @@ export function commandContext(
         redirections.stdin?.kind === "input" ? (redirections.stdin.target?.ino ?? null) : null,
     },
     invoke: (name, subArgv, options) => invokeFrom(context, frame.depth, name, subArgv, options),
+    runScript: (script) => runtime.script(script, context, limits, frame.depth),
   };
   // A sub-invocation derives from the context that invokes it, so a nested
   // one (`timeout 1 find -exec …`, `env A=1 xargs …`) keeps its stop signal and env.
@@ -125,6 +131,7 @@ export function commandContext(
       },
       invoke: (next, nextArgv, nextOptions) =>
         invokeFrom(child, depth, next, nextArgv, nextOptions),
+      runScript: (script) => runtime.script(script, child, limits, depth),
     };
     return command(child);
   };
