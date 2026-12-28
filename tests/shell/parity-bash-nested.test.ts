@@ -85,10 +85,11 @@ echo two; nope'`,
     "command bash -c 'cat; echo d >> f.txt; cat' < f.txt",
     "timeout 9 bash -c 'cat; echo d >> f.txt; cat' < f.txt",
     "timeout 9 bash -c 'echo longer-text > f.txt; cat' < f.txt",
-    "{ timeout 0.3 bash -c 'read x; echo $x; sleep 2'; echo $?; cat; } < f.txt",
-    "{ timeout 0.3 bash -c 'bash -c \"read x; sleep 2\"'; echo $?; cat; } < f.txt",
-    "printf 'a\\nb\\n' | { timeout 0.3 bash -c 'read x; echo $x; sleep 2'; cat; }",
-    "while read x; do timeout 0.3 bash -c 'read y; echo $1$y; sleep 2' _ $x; done < f.txt",
+    "{ timeout 0.6 bash -c 'read x; echo $x; sleep 2'; echo $?; cat; } < f.txt",
+    "{ timeout 0.6 bash -c 'bash -c \"read x; sleep 2\"'; echo $?; cat; } < f.txt",
+    "printf 'a\\nb\\n' | { timeout 0.6 bash -c 'read x; echo $x; sleep 2'; cat; }",
+    "{ timeout 0.6 bash -c 'read x; y=$(sleep 2) read z'; echo $?; cat; } < f.txt",
+    "while read x; do timeout 0.6 bash -c 'read y; echo $1$y; sleep 2' _ $x; done < f.txt",
     "bash -c 'read x; echo $x' <<< here",
     "bash -c 'cat f.txt; echo z' > f.txt; cat f.txt",
     "timeout 9 bash -c 'cat f.txt; echo z' > f.txt; cat f.txt",
@@ -101,8 +102,16 @@ echo two; nope'`,
     "bash -c 'echo a; echo b' | head -1",
     "bash -c 'echo a > made.txt' | true; cat made.txt",
     "timeout 9 bash -c 'echo a > made.txt' | true; cat made.txt",
-    "set -o pipefail; timeout 0.2 find f.txt -print -exec bash -c 'sleep 1; echo late > f.txt' ';' | head -1; echo $?; cat f.txt",
+    "set -o pipefail; timeout 0.6 find f.txt -print -exec bash -c 'sleep 2; echo late > f.txt' ';' | head -1; echo $?; cat f.txt",
   ])("routes its output like a command's: %j", compare);
+
+  it.each([
+    "{ timeout 0.6 echo a && echo ok > ok.txt; } | while read x; do sleep 0.8; done; ls",
+    "{ timeout 0.6 cat f.txt || echo FAILED; } | while read x; do echo $x; sleep 0.3; done",
+    "set -o pipefail; timeout 0.6 echo a | { sleep 0.8; cat; }; echo $?",
+    "set -o pipefail; timeout 0.6 echo a | { read x; sleep 0.8; }; echo $?",
+    "set -o pipefail; timeout 0.6 bash -c 'echo a; echo b' | { read x; sleep 0.8; cat; }; echo $?",
+  ])("is not timed out by a slow reader: %j", compare);
 
   it.each([
     "printf 'a\\nb\\n' | xargs -I{} bash -c 'echo $1-{}' _ q",

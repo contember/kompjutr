@@ -1,7 +1,8 @@
 // `timeout` in uutils' shape. The command runs through the invoke seam with
 // this stage's stdin. The limit is wall-clock time, raced against the
 // command's start and against each output chunk, so a command that waits
-// (`sleep`) is cut off. A command busy without yielding finishes that step
+// (`sleep`) is cut off. A stage here runs only while its consumer pulls, where
+// Bash's writes ahead into the pipe, so the consumer's own time does not count. A command busy without yielding finishes that step
 // first; the operation budget bounds the step.
 
 import { close, empty, encode, owned } from "../../exec/bytes.js";
@@ -20,6 +21,8 @@ const FAILED = 125;
 const NOT_FOUND = 127;
 const USAGE = "timeout [OPTION] DURATION COMMAND...";
 const TRY = "Try 'timeout --help' for more information.\n";
+/** The longest delay a timer takes, 24 days; a longer one would fire at once. */
+const TIMER_MAX = 2 ** 31 - 1;
 const HEXADECIMAL = /^\s*\+?0[xX]([0-9a-fA-F]+)$/;
 
 // The signals uutils names, by number; `EXIT` is 0.
@@ -130,21 +133,26 @@ export const timeout: Command = async (context) => {
   // At the deadline the command is stopped: its next filesystem call fails, so
   // nothing it does afterwards reaches the filesystem the run returned.
   const stop = new AbortController();
-  const starting = context.invoke(name, args, { stdin: context.stdin, signal: stop.signal });
-  const started = await Promise.race([starting, deadline.expired]);
+  let started: CommandResult | null | typeof EXPIRED;
+  let starting: Promise<CommandResult | null>;
+  deadline.run();
+  try {
+    starting = context.invoke(name, args, { stdin: context.stdin, signal: stop.signal });
+    started = await Promise.race([starting, deadline.expired]);
+  } finally {
+    deadline.pause();
+  }
   if (started === EXPIRED) {
     stop.abort();
     void starting.then((late) => close(late?.stdout ?? null)).catch(() => {});
     announce();
     return result(empty(), timedOutStatus);
   }
-  if (started === null) {
-    deadline.clear();
-    return notFound(context);
-  }
+  if (started === null) return notFound(context);
 
   let expired = false;
   let begun = false;
+  let ended = false;
   const inner = started.stdout;
   const expire = (): void => {
     expired = true;
@@ -154,22 +162,26 @@ export const timeout: Command = async (context) => {
   // Closing a command may still run it: a nested shell up to its first output, `find`
   // to the end of its walk. The deadline holds there too.
   const finish = async (): Promise<void> => {
+    if (expired || ended) return;
+    deadline.run();
     try {
-      if (expired) return;
       const closing = close(inner);
       if ((await Promise.race([closing, deadline.expired])) !== EXPIRED) return;
       expire();
       void closing.catch(() => {});
     } finally {
-      deadline.clear();
+      deadline.pause();
     }
   };
   const generated = (async function* () {
     begun = true;
     try {
       for (;;) {
+        deadline.run();
         const pending = Promise.resolve(inner.next());
-        const step = await Promise.race([pending, deadline.expired]);
+        const step = await Promise.race([pending, deadline.expired]).finally(() =>
+          deadline.pause(),
+        );
         if (step === EXPIRED) {
           expire();
           // A pending step cannot be cancelled; close the stream once it settles.
@@ -177,7 +189,7 @@ export const timeout: Command = async (context) => {
           return;
         }
         if (step.done === true) {
-          deadline.clear();
+          ended = true;
           return;
         }
         yield step.value;
@@ -198,21 +210,32 @@ export const timeout: Command = async (context) => {
 
 const EXPIRED = Symbol("expired");
 
-/** A timer that resolves `expired` after the limit; never for 0 or infinity. */
+/** Resolves `expired` once it ran for the limit in total; never for 0 or infinity. */
 class Deadline {
   readonly expired: Promise<typeof EXPIRED>;
+  #expire: () => void = () => {};
+  #left: number;
+  #since = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(limit: number) {
+    this.#left = limit > 0 ? limit * 1000 : Number.POSITIVE_INFINITY;
     this.expired = new Promise((resolve) => {
-      if (limit > 0 && Number.isFinite(limit)) {
-        this.#timer = setTimeout(() => resolve(EXPIRED), limit * 1000);
-      }
+      this.#expire = () => resolve(EXPIRED);
     });
   }
 
-  clear(): void {
+  run(): void {
+    if (this.#left === Number.POSITIVE_INFINITY) return;
+    this.#since = performance.now();
+    // Time already used up without a turn of the event loop must not wait for one.
+    if (this.#left <= 0) this.#expire();
+    else this.#timer = setTimeout(this.#expire, Math.min(this.#left, TIMER_MAX));
+  }
+
+  pause(): void {
     clearTimeout(this.#timer);
+    this.#left -= performance.now() - this.#since;
   }
 }
 

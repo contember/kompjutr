@@ -142,7 +142,7 @@ describe("timeout stops a nested shell", () => {
   it("at the deadline, and nothing after it runs", async () => {
     const shell = fixture();
     const run = await shell.run(
-      "timeout 0.05 bash -c 'echo a; while :; do sleep 0.02; echo b > late.txt; done'; echo $?; rm -f late.txt",
+      "timeout 0.3 bash -c 'echo a; while :; do sleep 0.02; echo b > late.txt; done'; echo $?; rm -f late.txt",
     );
     expect(run).toMatchObject({ stdout: "a\n124\n", stderr: "", exitCode: 0 });
     await new Promise((resolve) => setTimeout(resolve, 80));
@@ -156,12 +156,30 @@ describe("timeout stops a nested shell", () => {
     expect(run).toMatchObject({ stdout: "124\nlines.txt\ns.sh\n", stderr: "" });
   });
 
-  it("and leaves no timer behind when it fails the run", async () => {
+  it.each([
+    "for i in {1..55}; do bash -c 'for j in {1..55}; do cat lines.txt > /dev/null; done'; done",
+    "for i in {1..3000}; do echo $i; done | xargs -n1 bash -c 'cat lines.txt > /dev/null' _",
+  ])("when many short ones never wait: %j", async (script) => {
+    const run = await fixture().run(
+      `export S="${script}"; timeout 0.01 bash -c "$S; echo late > late.txt"; echo $?; ls`,
+    );
+    expect(run).toMatchObject({ stdout: "124\nlines.txt\ns.sh\n", stderr: "" });
+  });
+
+  it.each([
+    `export S='bash -c "$S"'; timeout 30 bash -c "$S" | true`,
+    `export S='bash -c "$S"'; timeout 30 bash -c "$S"`,
+    `for i in {1..${ITERATION_MAX}}; do :; done; timeout 30 bash -c 'echo no'`,
+  ])("and leaves no timer behind when the run fails: %j", async (source) => {
     const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout");
     const before = timers().length;
-    const run = await fixture().run(`export S='bash -c "$S"'; timeout 30 bash -c "$S" | true`);
-    expect(run).toMatchObject({ stderr: NESTING, exitCode: 2 });
+    expect((await fixture().run(source)).exitCode).toBe(2);
     expect(timers()).toHaveLength(before);
+  });
+
+  it("but not for a limit longer than a timer takes", async () => {
+    const run = await fixture().run("timeout 30d bash -c 'sleep 0.05; echo a'");
+    expect(run).toMatchObject({ stdout: "a\n", exitCode: 0 });
   });
 
   it("without charging the rest of a loop to the run", async () => {

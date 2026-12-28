@@ -21,7 +21,7 @@ import { NESTED_SHELLS } from "./compound/options.js";
 import { runRoutedCompound } from "./compound/routed.js";
 import type { ShellState } from "./compound/state.js";
 import { StreamCursor } from "./compound/stdin.js";
-import type { BoundedFs, CommandResult } from "./context.js";
+import { type BoundedFs, type CommandResult, CommandStoppedError } from "./context.js";
 import { ShellExpansion } from "./expansion/shell-expansion.js";
 import { climbsBehindName, resolveName } from "./files/directory.js";
 import {
@@ -313,6 +313,8 @@ export async function startStage(
     );
     let outcome: Awaited<ReturnType<Runner>>;
     try {
+      // The stop may have come while the words expanded: `y=$(sleep 9) read z`.
+      if (runtime.signal?.aborted === true) throw new CommandStoppedError();
       outcome = await target.runner(context, frame);
     } catch (error) {
       rethrowAfterCommandCleanup(error, expanded, routed);
