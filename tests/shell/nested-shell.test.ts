@@ -177,6 +177,14 @@ describe("timeout stops a nested shell", () => {
     expect(timers()).toHaveLength(before);
   });
 
+  it("nor when a command that never waits fails the run", async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout");
+    const before = timers().length;
+    const run = await fixture({ maxOperations: 1 }).run("timeout 30 cat lines.txt s.sh lines.txt");
+    expect(run.exitCode).toBe(2);
+    expect(timers()).toHaveLength(before);
+  });
+
   it("but not for a limit longer than a timer takes", async () => {
     const run = await fixture().run("timeout 30d bash -c 'sleep 0.05; echo a'");
     expect(run).toMatchObject({ stdout: "a\n", exitCode: 0 });

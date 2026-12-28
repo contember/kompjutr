@@ -2,8 +2,9 @@
 // this stage's stdin. The limit is wall-clock time, raced against the
 // command's start and against each output chunk, so a command that waits
 // (`sleep`) is cut off. A stage here runs only while its consumer pulls, where
-// Bash's writes ahead into the pipe, so the consumer's own time does not count. A command busy without yielding finishes that step
-// first; the operation budget bounds the step.
+// Bash's writes ahead into the pipe, so the consumer's own time does not count.
+// A command busy without yielding finishes that step first; the operation
+// budget bounds the step.
 
 import { close, empty, encode, owned } from "../../exec/bytes.js";
 import {
@@ -177,11 +178,19 @@ export const timeout: Command = async (context) => {
     begun = true;
     try {
       for (;;) {
-        deadline.run();
-        const pending = Promise.resolve(inner.next());
-        const step = await Promise.race([pending, deadline.expired]).finally(() =>
-          deadline.pause(),
-        );
+        let step: IteratorResult<Uint8Array, void> | typeof EXPIRED = EXPIRED;
+        let pending: Promise<unknown> = Promise.resolve();
+        // A synchronous step always wins the race, so used-up time is checked first.
+        if (!deadline.usedUp) {
+          deadline.run();
+          try {
+            const next = Promise.resolve(inner.next());
+            pending = next;
+            step = await Promise.race([next, deadline.expired]);
+          } finally {
+            deadline.pause();
+          }
+        }
         if (step === EXPIRED) {
           expire();
           // A pending step cannot be cancelled; close the stream once it settles.
@@ -225,11 +234,15 @@ class Deadline {
     });
   }
 
+  get usedUp(): boolean {
+    return this.#left <= 0;
+  }
+
   run(): void {
     if (this.#left === Number.POSITIVE_INFINITY) return;
     this.#since = performance.now();
     // Time already used up without a turn of the event loop must not wait for one.
-    if (this.#left <= 0) this.#expire();
+    if (this.usedUp) this.#expire();
     else this.#timer = setTimeout(this.#expire, Math.min(this.#left, TIMER_MAX));
   }
 
