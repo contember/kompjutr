@@ -13,21 +13,37 @@ export type ByteStream =
   | IterableIterator<Uint8Array, void, undefined>
   | AsyncIterableIterator<Uint8Array, void, undefined>;
 
-const UNUSED_RESTORERS = new WeakMap<ByteStream, (bytes: Uint8Array) => void>();
+interface UnusedRestorer {
+  readonly restore: (bytes: Uint8Array) => void;
+  readonly rewinds: boolean;
+}
 
-/** Attach a private pushback seam used by a run-owned stdin borrow. */
+const UNUSED_RESTORERS = new WeakMap<ByteStream, UnusedRestorer>();
+
+/** Attach a private pushback seam used by a stdin borrow; `rewinds` for a file, not a pipe. */
 export function withUnusedRestorer(
   stream: ByteStream,
   restore: (bytes: Uint8Array) => void,
+  rewinds: boolean,
 ): ByteStream {
-  UNUSED_RESTORERS.set(stream, restore);
+  UNUSED_RESTORERS.set(stream, { restore, rewinds });
   return stream;
 }
 
-/** Return a suffix when a consumer stops inside one chunk. */
+/** Whether the stream is borrowed from an input that a reader can seek back in. */
+export function rewinds(stream: ByteStream): boolean {
+  return UNUSED_RESTORERS.get(stream)?.rewinds === true;
+}
+
+/** Return a suffix when a consumer stops inside one chunk; what it read ahead in a pipe is lost. */
 export function restoreUnused(stream: ByteStream, bytes: Uint8Array): void {
+  if (rewinds(stream)) restoreUnread(stream, bytes);
+}
+
+/** `restoreUnused` for a consumer that reads byte by byte in Bash, so it never reads ahead. */
+export function restoreUnread(stream: ByteStream, bytes: Uint8Array): void {
   if (bytes.length === 0) return;
-  UNUSED_RESTORERS.get(stream)?.(bytes);
+  UNUSED_RESTORERS.get(stream)?.restore(bytes);
 }
 
 export function isAsyncByteStream(
@@ -41,7 +57,7 @@ export async function close(stream: ByteStream | null): Promise<void> {
 }
 
 /** Release owned resources on completion, rejection, or an unstarted close. */
-export function owned(stream: ByteStream, release: () => void): ByteStream {
+export function owned(stream: ByteStream, release: () => void | Promise<void>): ByteStream {
   return new OwnedByteStream(stream, release);
 }
 
@@ -77,7 +93,7 @@ class OwnedByteStream implements AsyncIterableIterator<Uint8Array, void, undefin
 
   constructor(
     private readonly source: ByteStream,
-    private readonly release: () => void,
+    private readonly release: () => void | Promise<void>,
   ) {}
 
   [Symbol.asyncIterator](): AsyncIterableIterator<Uint8Array, void, undefined> {
@@ -112,7 +128,7 @@ class OwnedByteStream implements AsyncIterableIterator<Uint8Array, void, undefin
     try {
       if (closeSource) await close(this.source);
     } finally {
-      this.release();
+      await this.release();
     }
   }
 }

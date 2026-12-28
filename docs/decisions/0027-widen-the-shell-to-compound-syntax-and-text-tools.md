@@ -56,6 +56,12 @@ ADR-0018's bounded execution:
   `local` (dynamically scoped, as in Bash) work inside it. Outside a function
   there are no positional parameters (`$#` is 0). A function shadows a
   registry command of the same name, as in Bash.
+- `bash -c SCRIPT [NAME [ARG]…]` and `sh -c`: a nested shell that inherits the
+  directory, the exported variables, and stdin. Both are this shell; `sh` does
+  not imitate dash. Agents use the form mostly under `timeout` and `xargs`,
+  which take one command: about 1 % of the shell calls measured on agent
+  transcripts. Running a script file stays refused; `bash -c "$(cat FILE)"`
+  covers it.
 - `read [-r] [-s] [-d DELIM] [-n N] [-N N] [-p PROMPT] [NAME…]`, with
   `IFS=VALUE read …` binding `IFS` for that `read` only.
 - The bound on all of these is in [Bounding loops, calls, and reads](#bounding-loops-calls-and-reads).
@@ -100,6 +106,7 @@ else is counted.
     whether the body ran or `continue` in the condition skipped it. A loop of
     N body passes therefore costs N, so `while read` over 10,000 lines fits
     exactly as `for` over 10,000 words does;
+  - once per `bash -c` or `sh -c`, at its start;
   - once per function call, at call entry, before the definition's
     redirections expand. Depth alone does not bound fan-out:
     `f() { [ "$1" -lt 15 ] && { f $(($1+1)); f $(($1+1)); }; }` stays 48
@@ -112,7 +119,7 @@ else is counted.
   inside a request's CPU limit.
 - **Dynamic nesting: 64 levels.** One counter on the executor frame grows by
   one for each compound command entered, each command substitution, each
-  function call (at entry, as above), and each command another command runs
+  function call (at entry, as above), each nested shell, and each command another command runs
   through `context.invoke` (`env`, `timeout`, `xargs`, `find -exec`, `type`).
   Reaching 64 fails the run with exit 2 instead of overflowing the stack.
   - Without functions or invocations, dynamic depth is at most the static
@@ -198,6 +205,7 @@ These forms stay rejected:
 - `read -a` (arrays), `-t` (time), `-u` (descriptors), and `-e`/`-i`
   (readline).
 - `set --`, `$0`, `$$`, `$!`, and `$-`.
+- `bash FILE`, `sh FILE`, and a script on their stdin.
 - Operators on `$@` and `$*` (`${@:2}`).
 - Prefix assignments before a function call.
 - The options and listing form of `local`.
@@ -221,8 +229,8 @@ These forms stay rejected:
   `parity-bash-parameter-operators`, `parity-bash-case`, `parity-columns-*`,
   `parity-options-*`, `parity-links`, `parity-tree`, `parity-system`,
   `parity-find`, `parity-bash-diff-recursive`, `parity-patch`, `parity-jq*`,
-  `parity-awk*`, `parity-bash-while`, `parity-bash-functions`, and
-  `parity-bash-read`, with their local companions for refusals and cost.
+  `parity-awk*`, `parity-bash-while`, `parity-bash-functions`,
+  `parity-bash-nested`, and `parity-bash-read`, with their local companions for refusals and cost.
   `loops` pins the iteration budget, the nesting cap, and the `read`
   reservation; `stack` is the stack witness above.
 

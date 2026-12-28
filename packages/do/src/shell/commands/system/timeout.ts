@@ -169,10 +169,19 @@ export const timeout: Command = async (context) => {
     }
   })();
   // A consumer that never pulls (`timeout 5 cmd | true`) still ends the
-  // deadline and the command.
-  const stdout = owned(generated, () => {
+  // deadline and the command. Closing a nested shell runs it up to its first
+  // output, so the deadline holds there too.
+  const stdout = owned(generated, async () => {
+    if (!begun) {
+      const closing = close(inner);
+      if ((await Promise.race([closing, deadline.expired])) === EXPIRED) {
+        expired = true;
+        stop.abort();
+        announce();
+        void closing.catch(() => {});
+      }
+    }
     deadline.clear();
-    if (!begun) void close(inner).catch(() => {});
   });
   return {
     stdout,

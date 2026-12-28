@@ -8,7 +8,7 @@
 // `head -n`, which reads ahead, but not for `head -c`, which reads exactly
 // N bytes (a divergence pinned in compound.test.ts).
 
-import { type ByteStream, close, withUnusedRestorer } from "../bytes.js";
+import { type ByteStream, close, restoreUnread, withUnusedRestorer } from "../bytes.js";
 import type { RetainedBudget } from "../context.js";
 import type { StdinCursor } from "./frame.js";
 
@@ -23,10 +23,8 @@ export class StreamCursor implements StdinCursor {
     private readonly seekable: boolean,
   ) {}
 
-  borrow(exact = false): ByteStream {
-    const stream = this.#read();
-    if (!this.seekable && !exact) return stream;
-    return withUnusedRestorer(stream, (unused) => this.#restore(unused));
+  borrow(): ByteStream {
+    return withUnusedRestorer(this.#read(), (unused) => this.#restore(unused), this.seekable);
   }
 
   async *#read(): AsyncGenerator<Uint8Array, void, undefined> {
@@ -64,6 +62,15 @@ export class StreamCursor implements StdinCursor {
     };
   }
 
+  /** Gives what was handed back and not read again to the input this one borrowed. */
+  handBack(): void {
+    const pending = this.#pending;
+    if (pending === null) return;
+    this.#pending = null;
+    pending.release();
+    restoreUnread(this.source, pending.bytes);
+  }
+
   async close(): Promise<void> {
     this.#pending?.release();
     this.#pending = null;
@@ -86,10 +93,10 @@ export class PipeInput implements StdinCursor {
     private readonly retained: RetainedBudget,
   ) {}
 
-  borrow(exact = false): ByteStream | null {
+  borrow(): ByteStream | null {
     if (this.stream === null) return null;
     this.#cursor ??= new StreamCursor(this.stream, this.retained, false);
-    return this.#cursor.borrow(exact);
+    return this.#cursor.borrow();
   }
 
   /** What the stage's command reads. */

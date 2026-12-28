@@ -8,6 +8,7 @@
 import { type ByteStream, isAsyncByteStream } from "../exec/bytes.js";
 import { type Command, type CommandResult, fail } from "../exec/context.js";
 import { awkCommands } from "./awk/index.js";
+import { nestedShells } from "./bash.js";
 import { columnCommands } from "./columns/index.js";
 import { exit } from "./control.js";
 import { cmp } from "./diff/cmp.js";
@@ -67,6 +68,7 @@ export function builtinCommands(): Map<string, Command> {
     ...patchCommands,
     ...jqCommands,
     ...awkCommands,
+    ...nestedShells,
   ]);
   const commands = new Map<string, Command>();
   for (const [name, command] of raw) commands.set(name, normalizeFailures(command));

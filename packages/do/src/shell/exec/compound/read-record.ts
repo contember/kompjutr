@@ -4,7 +4,7 @@
 // what the retained budget covers (ADR-0027). NUL bytes and escapes add no
 // per-byte objects.
 
-import { type ByteStream, restoreUnused } from "../bytes.js";
+import { type ByteStream, restoreUnread } from "../bytes.js";
 import type { CommandContext } from "../context.js";
 
 const BLOCK_BYTES = 64 * 1024;
@@ -162,7 +162,7 @@ export async function readRecord(
         const byte = chunk[index] ?? 0;
         if (count !== null && characters >= count && (!utf8 || (byte & 0xc0) !== 0x80)) {
           // An incomplete character at the count ends where the next one starts.
-          restoreUnused(input, chunk.subarray(index));
+          restoreUnread(input, chunk.subarray(index));
           return finish(true);
         }
         if (escapeNext) {
@@ -174,7 +174,7 @@ export async function readRecord(
           escapeNext = true;
           continue;
         } else if (!options.ordinaryDelimiter && byte === options.delimiter) {
-          restoreUnused(input, chunk.subarray(index + 1));
+          restoreUnread(input, chunk.subarray(index + 1));
           return finish(true);
         } else if (byte === 0) {
           // Bash drops NUL bytes, which a shell variable cannot hold.
@@ -183,7 +183,7 @@ export async function readRecord(
           bytes.push(byte, false);
         }
         if (counted(byte)) {
-          restoreUnused(input, chunk.subarray(index + 1));
+          restoreUnread(input, chunk.subarray(index + 1));
           return finish(true);
         }
       }

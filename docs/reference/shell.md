@@ -245,6 +245,26 @@ builtins and registered commands, so a function named `cat` shadows `cat`.
 [while](../../tests/shell/parity-bash-while.test.ts) parity suites compare these
 forms with Bash.
 
+### Nested shells
+
+`bash -c SCRIPT [NAME [ARG]…]` and `sh -c` run the text in a new shell, as a
+child process would. It starts in the caller's directory with the exported
+variables, `ARG…` as `$1`…, and the caller's stdin; functions, options, and
+unexported variables stay behind, and nothing it changes in its own state comes
+back. `exit` ends only the nested shell. Diagnostics name `NAME`, as Bash's do.
+A script that does not parse, or uses a form this shell refuses, returns 2 and
+the caller goes on. Both names work under `timeout`, `xargs`, `find -exec`,
+`env`, and `command`.
+
+`sh` is this same shell, so it behaves as Bash does, not as dash. Before the
+script, `-e`, `-u`, `-o errexit|nounset|pipefail` and their `+` forms are
+accepted; `-l`, `--login`, `--norc`, and `--noprofile` do nothing, because no
+startup files are read. Other options are refused, and so are a script file
+(`bash FILE`) and a script on stdin; `bash -c "$(cat FILE)" FILE ARG…` runs a
+file's text. The [nested](../../tests/shell/parity-bash-nested.test.ts) parity
+suite compares these forms with Bash, and
+[local pins](../../tests/shell/nested-shell.test.ts) hold the refusals and bounds.
+
 ### Status and options
 
 `$?` and `${?}` expand to the most recent pipeline's status. A pipeline's status
@@ -365,6 +385,7 @@ jq 1.8.1. A row names the reference where it differs from that list.
 | `uname`, `whoami`, `nproc` | They answer for the isolate, not the host: `uname` prints `Linux` (`-s`) and `GNU/Linux` (`-o`) and refuses the fields that would describe a machine; `whoami` prints `$USER` or `$LOGNAME` and fails when the environment names neither; `nproc` prints 1, validating `--all` and `--ignore=N`. |
 | `date` | Reads `ShellOptions.now`; UTC is the only zone (another `TZ` is refused unless `-u`). `-u`, `-d @EPOCH[.frac]` or ISO-8601, `+FORMAT` with the uutils conversions and one flag of `- _ 0 ^ #` plus a width, `-I[FMT]`, `-R`, `--rfc-3339=FMT`. Refused: setting the clock, `-f`, `-r`, `-s`, relative `-d` strings, `%c`, `%x`, `%X`, `%r`, `%Q`, `%f`, and more than one output format. |
 | `sleep` | `N[smhd]…`, summed; fractions and exponents are allowed. It waits for real. A total above what is left of the run's 60-second allowance is refused, because one run is one Durable Object request. Hexadecimal intervals are refused. |
+| `bash`, `sh` | `-c SCRIPT [NAME [ARG]…]` with `-e`, `-u`, `-o NAME`; see [Nested shells](#nested-shells). |
 | `timeout` | `DURATION COMMAND [ARG]…` in uutils' shape: `N[smhd]`, fractions, exponents, hexadecimal, `0` or `inf` for no limit; `-s SIG`, `-k DUR` (validated; the command is stopped, not signalled), `--preserve-status` (128 + the signal), `--foreground`, `-v`. The command runs through the `invoke` seam with this stage's stdin. The limit is wall-clock time checked against the command's start and each output chunk. At the deadline the command is stopped: a waiting `sleep` ends, and its next filesystem call fails silently, so nothing it does afterwards reaches the filesystem, including commands it runs itself (`find -exec`, `xargs`). A command injected through `ShellOptions.commands` is stopped only as far as it works through its context's `fs`; a handle of its own is not. A step that never yields or touches the filesystem finishes first, bounded by the operation budget. Exit 124 on timeout, 125 for its own errors, 127 for a command not registered or one only a shell runs. |
 | `mktemp` | `-d`, `-u`, `-q`, `-t`, `-p DIR`, `--tmpdir[=DIR]`, `--suffix=S`, `[TEMPLATE]`. The default is `$TMPDIR` or `/tmp` plus `tmp.XXXXXXXXXX`; random characters come from `crypto.getRandomValues`. It creates a 0600 file or a 0700 directory and never creates the parent. |
 | `md5sum`, `sha1sum`, `sha256sum`, `sha512sum` | `-b`, `-t`, `--tag`, `-z`, and `-c` with `--quiet`, `--status`, `-w`, `--strict`, `--ignore-missing`; uutils output and check grammar. Each input is held whole under the retained budget. WebCrypto has no MD5, so `md5sum` uses the shell's own RFC 1321 implementation. |
@@ -600,8 +621,8 @@ one logical filesystem revision per mutating call.
 | Caller stdin | 1 MiB | UTF-8 text is measured before encoding; binary input is copied only after the combined input reservation succeeds. |
 | Caller env | 256 own entries and 1 MiB cumulative UTF-8 key/value bytes | The frozen snapshot and stdin share one `maxRetainedBytes` reservation for the complete run. |
 | Expanded argv | 10,000 entries | The first excess entry fails with an `E2BIG`-shaped result before invocation. Generated UTF-8 bytes are reserved against the run's shared `maxRetainedBytes` ceiling until the command settles. |
-| Loop iterations and calls | 10,000 per run | Every `for` iteration, every return to a `while` or `until` condition after its first run, and every function call count against one run-wide budget equal to the argv ceiling, in subshells, substitutions, and pipeline stages too; the first excess fails the run with exit 2. |
-| Nesting | 64 levels | Compound commands, command substitutions, and `${…}` words nested deeper in the source are refused before anything runs. At run time one counter grows with each compound command entered, substitution, function call, and command run through `invoke`; reaching 64 fails the run with exit 2, so `f() { f; }` stops after about 32 calls. |
+| Loop iterations and calls | 10,000 per run | Every `for` iteration, every return to a `while` or `until` condition after its first run, every function call, and every `bash -c` or `sh -c` count against one run-wide budget equal to the argv ceiling, in subshells, substitutions, and pipeline stages too; the first excess fails the run with exit 2. |
+| Nesting | 64 levels | Compound commands, command substitutions, and `${…}` words nested deeper in the source are refused before anything runs. At run time one counter grows with each compound command entered, substitution, function call, nested shell, and command run through `invoke`; reaching 64 fails the run with exit 2, so `f() { f; }` stops after about 32 calls. |
 | Sleep | 60 seconds per run | Every `sleep` of the run draws on one allowance of time actually waited; one that would pass it fails with status 1 and the script continues. |
 | Async redirect input | `maxRetainedBytes` | Input is pulled sequentially before atomic publication. Synchronous producers continue to stream incrementally without retaining the complete output. |
 
@@ -647,7 +668,7 @@ after the workspace is reopened.
 
 ## Deliberate boundaries
 
-`$0`, `$$`, `$!`, `$-`, `set --`, and operators on `$@` and `$*`; the variables Bash computes
+`$0`, `$$`, `$!`, `$-`, `set --`, `bash FILE`, `sh FILE`, and operators on `$@` and `$*`; the variables Bash computes
 on every read; indirect, transformation, and toggle-case `${…}` operators
 (`${!NAME}`, `${NAME@…}`, `${NAME~}`) and `${NAME:}`; `$'…'` escapes above
 `\x7f`; `$"…"` and `$(< file)`; arrays, including `name[…]` in arithmetic;

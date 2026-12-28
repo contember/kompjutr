@@ -17,6 +17,7 @@ import {
   reportUnbound,
   type StdinCursor,
 } from "./compound/frame.js";
+import { NESTED_SHELLS } from "./compound/options.js";
 import { runRoutedCompound } from "./compound/routed.js";
 import type { ShellState } from "./compound/state.js";
 import { StreamCursor } from "./compound/stdin.js";
@@ -47,6 +48,8 @@ type StageTarget =
       readonly kind: "command";
       readonly runner: Runner;
       readonly env: Readonly<Record<string, string>> | undefined;
+      /** A nested shell: several commands read its stdin in turn. */
+      readonly sharesInput: boolean;
     }
   | { readonly kind: "compound"; readonly stage: PlannedCompound }
   /** A function call runs like a compound stage, with the stage's words as `$1`…. */
@@ -156,15 +159,17 @@ export async function prepareStage(
       planned,
       child === null ? expansion : expansion.within(child),
     );
-    // A compound body or a function may read anything; a simple command reads what its words
-    // name. A `cp`, also of `find` or `xargs`, may write the output under another name.
+    // A compound body, a function or a nested shell may read anything; a simple command reads
+    // what its words name. A `cp`, also of `find` or `xargs`, may write the output under another name.
     const harmless =
       name === null || (!runtime.replaced.has(name) && onlyPrints(name, expanded.argv));
     const mayRead = (path: string): boolean =>
       planned.kind !== "command" ||
       (name !== null && frame.shell.functions.has(name)) ||
       (!harmless &&
-        ([name ?? "", ...expanded.argv].some((word) => /\bcp\b/.test(word)) ||
+        ([name ?? "", ...expanded.argv].some(
+          (word) => NESTED_SHELLS.has(word) || /\bcp\b/.test(word),
+        ) ||
           expanded.argv.some(
             (word) => climbsBehindName(word) || resolveName(expansion, word) === path,
           )));
@@ -217,7 +222,12 @@ export async function prepareStage(
       kind: "ready",
       stage: {
         label,
-        target: { kind: "command", runner: target.runner, env: target.env },
+        target: {
+          kind: "command",
+          runner: target.runner,
+          env: target.env,
+          sharesInput: name !== null && NESTED_SHELLS.has(name) && !runtime.replaced.has(name),
+        },
         expanded: owned,
         redirections,
       },
@@ -257,8 +267,8 @@ export async function replaceInput(
     await closePrior();
     if (stdin.kind === "text") return readText(fs, stdin.text);
     const opened = stdin.target;
-    // A command reads the file as opened; a compound or function body may change it between reads.
-    return stage.target.kind === "command"
+    // A command reads the file as opened; a body of several may change it between reads.
+    return stage.target.kind === "command" && !stage.target.sharesInput
       ? readWholeFile(fs, stdin.path, () => opened)
       : readWholeFile(fs, stdin.path, undefined, true);
   } catch (error) {

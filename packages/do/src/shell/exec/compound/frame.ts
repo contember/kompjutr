@@ -10,18 +10,21 @@ import { NESTING_MAX } from "../../parse/nesting.js";
 import type { Plan, PlannedCompound } from "../../plan/types.js";
 import type { Captured, ExpansionFailure, LoopBudget } from "../arguments.js";
 import { type ByteStream, encode } from "../bytes.js";
-import { type BoundedFs, type Command, ShellLimitError } from "../context.js";
+import {
+  type BoundedFs,
+  type Command,
+  type CommandContext,
+  type CommandResult,
+  type NestedScript,
+  ShellLimitError,
+} from "../context.js";
 import type { WaitLedger } from "../waits.js";
 import type { FunctionCall } from "./call.js";
 import type { ShellState, Variables } from "./state.js";
 
 /** A shared stdin position that each pipeline borrows from in turn. */
 export interface StdinCursor {
-  /**
-   * `exact` hands any unread suffix back even over a pipe; only `read` asks,
-   * because it stops at its delimiter as Bash's byte-at-a-time read does.
-   */
-  borrow(exact?: boolean): ByteStream | null;
+  borrow(): ByteStream | null;
 }
 
 /** A shell's own stderr: where a command's unredirected diagnostics go. */
@@ -58,6 +61,21 @@ export interface Runtime {
   substitute(body: Plan, frame: Frame, io: SubstitutionIO): Promise<Substituted>;
   /** Runs a function call's body; injected for the same reason. */
   call(call: FunctionCall, frame: Frame): Segments;
+  /** Runs the text of `bash -c`; injected for the same reason. */
+  script(
+    script: NestedScript,
+    context: CommandContext,
+    limits: OutputLimits,
+    depth: number,
+  ): CommandResult;
+  /** In a nested shell, fires when whoever invoked it stopped waiting for it. */
+  readonly signal?: AbortSignal;
+}
+
+/** The live terminal bounds of a routed body's stdout and stderr destinations. */
+export interface OutputLimits {
+  stdout(): number;
+  stderr(): number;
 }
 
 /** Where a command substitution reads and reports, bound by the command that expands it. */
@@ -173,8 +191,11 @@ export function reportUnbound(frame: Frame, line: number, error: ExpansionFailur
  * `bash -c` as `environment`, at the body's own line, even through `$( … )`.
  */
 export function located(frame: Frame, line: number): string {
-  const shell = frame.call === undefined ? "bash" : "environment";
-  return `${shell}: line ${reportedLine(frame, line)}`;
+  return `${shellName(frame)}: line ${reportedLine(frame, line)}`;
+}
+
+export function shellName(frame: Frame): string {
+  return frame.call === undefined ? frame.shell.name : "environment";
 }
 
 /** The line a diagnostic names: the command's own, or the expanding command's. */

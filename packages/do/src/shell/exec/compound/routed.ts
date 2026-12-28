@@ -4,7 +4,7 @@
 // `2>&1`, pipes — and a consumer that stops pulling stops the body.
 
 import type { CommandContext, CommandResult } from "../context.js";
-import type { Frame, Outcome, Segments, ShellIO, StdinCursor } from "./frame.js";
+import type { Frame, Outcome, OutputLimits, Segments, ShellIO, StdinCursor } from "./frame.js";
 
 export interface CompoundRun {
   readonly result: CommandResult;
@@ -16,14 +16,13 @@ const CANCELLED: Outcome = { status: 0, flow: null };
 
 /**
  * `context` is the compound's own: its diagnostics follow the compound's
- * redirections, which makes it the body's stderr. `limits` are the live
- * terminal bounds of the compound's stdout and stderr destinations.
+ * redirections, which makes it the body's stderr.
  */
 export function runRoutedCompound(
   run: (frame: Frame) => Segments,
   context: CommandContext,
-  limits: { stdout(): number; stderr(): number },
-  frame: Frame,
+  limits: OutputLimits,
+  frame: Omit<Frame, "io">,
   stdin: StdinCursor | null,
 ): CompoundRun {
   const io: ShellIO = {

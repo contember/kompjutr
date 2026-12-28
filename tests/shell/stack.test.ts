@@ -42,6 +42,12 @@ function composite(calls: number, braces: number): string {
   return `${chain}; f(){ if [ $1 -lt ${calls} ]; then echo "$(f $(($1+1)))"; else echo ${word}; fi; }; f 0`;
 }
 
+/** A script that runs itself through `bash -c`, two levels each, down to the same word. */
+function nestedShells(shells: number, braces: number): string {
+  const word = `${"${x:-".repeat(braces)}reached${"}".repeat(braces)}`;
+  return `export S='if [ $1 -lt ${shells} ]; then bash -c "$S" _ $(($1+1)); else echo ${word}; fi'; bash -c "$S" _ 1`;
+}
+
 const CALLS = NESTING_MAX / 4 - 1;
 const BRACES = NESTING_MAX - 4;
 
@@ -57,6 +63,12 @@ const WITNESSES: readonly Witness[] = [
     label: "a chain of invocations",
     atCap: `${"env ".repeat(NESTING_MAX - 1)}echo reached`,
     pastCap: `${"env ".repeat(NESTING_MAX + 1)}echo reached`,
+    stdout: "reached\n",
+  },
+  {
+    label: "nested shells that each parse the deepest word",
+    atCap: nestedShells(NESTING_MAX / 2, BRACES),
+    pastCap: nestedShells(NESTING_MAX / 2 + 1, BRACES),
     stdout: "reached\n",
   },
 ];
