@@ -174,7 +174,8 @@ async function* globbed(walk: Walk, pattern: string): ByteStream {
 /**
  * A reader that stops early must not abandon side effects: closing runs the
  * rest of the walk with its output discarded, so queued deletions and pending
- * `-exec` batches still happen. The operation ceiling still bounds it.
+ * `-exec` batches still happen. The operation ceiling still bounds it, except for
+ * what a command reads from stdin, which is as long as its producer makes it.
  */
 class FinishingStream implements AsyncIterableIterator<Uint8Array, void, undefined> {
   constructor(private readonly source: AsyncGenerator<Uint8Array, void, undefined>) {}

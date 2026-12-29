@@ -10,7 +10,7 @@
 import { ARGUMENT_COUNT_MAX } from "../../exec/arguments.js";
 import { type ByteStream, close, encode } from "../../exec/bytes.js";
 import { InheritedStdin } from "../../exec/compound/stdin.js";
-import type { CommandContext } from "../../exec/context.js";
+import { type CommandContext, CommandStoppedError } from "../../exec/context.js";
 import type { Expression } from "./types.js";
 
 /** GNU's default command buffer: every argument's bytes plus its NUL. */
@@ -129,6 +129,9 @@ export class ExecRunner {
   }
 
   async *#run(argv: readonly string[]): AsyncGenerator<Uint8Array, number, undefined> {
+    // A command that only reads stdin never meets the stopped filesystem, and what it
+    // took would be missing for whoever goes on.
+    if (this.context.signal?.aborted === true) throw new CommandStoppedError();
     const [name = "", ...rest] = argv;
     this.beforeRun();
     this.#runs++;
