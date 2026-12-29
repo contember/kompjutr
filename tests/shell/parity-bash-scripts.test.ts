@@ -168,6 +168,13 @@ describe.skipIf(!REAL_BASH)("scripts match Bash", () => {
     "echo x | tee --append lines.txt > /dev/null; cat lines.txt",
     "printf '1\\n2\\n3\\n' | tee full.txt | head -1; cat full.txt",
     "tee empty.out < /dev/null; wc -c empty.out",
+    "echo z | tee f f; cat f",
+    "echo old > f; ln f h; echo z | tee f h; cat f",
+    "echo old > f; ln f h; echo z | tee -a f h; cat f",
+    "echo old > f; echo z | tee -a f f; cat f",
+    "echo old > f; ln -s f s; echo z | tee s other f; cat f other",
+    "echo old > f; ln f h; { rm f; echo z; } | tee f h; cat h",
+    "printf '1\\n2\\n3\\n' | tee f f | head -1; cat f",
   ])("copies input with tee: %j", async (source) => {
     await compare(source);
   });
