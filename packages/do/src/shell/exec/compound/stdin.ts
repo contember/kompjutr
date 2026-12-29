@@ -11,11 +11,13 @@
 import {
   type ByteStream,
   close,
+  liveReader,
   restoreUnread,
+  rewinds,
   withLiveReader,
   withUnusedRestorer,
 } from "../bytes.js";
-import type { RetainedBudget } from "../context.js";
+import type { CommandContext, RetainedBudget } from "../context.js";
 import type { StdinCursor } from "./frame.js";
 
 export class StreamCursor implements StdinCursor {
@@ -99,6 +101,35 @@ export class StreamCursor implements StdinCursor {
     if (this.#closed) return;
     this.#closed = true;
     await close(this.source);
+  }
+}
+
+/**
+ * A command's own stdin, lent to the commands it runs one after another. What they
+ * leave unread goes back to whoever lent it to this command.
+ */
+export class InheritedStdin extends StreamCursor {
+  readonly #signal: AbortSignal | undefined;
+  readonly #stopped = (): void => this.handBack();
+
+  constructor(input: ByteStream, context: CommandContext) {
+    const seekable = context.redirected.stdinIno !== null || rewinds(input);
+    super(liveReader(input), context.fs.retained, seekable);
+    this.#signal = context.signal;
+  }
+
+  /**
+   * Call before the first command starts. Whoever stops this one goes on at once, so
+   * the unread input has to be back by then.
+   */
+  open(): void {
+    this.#signal?.addEventListener("abort", this.#stopped, { once: true });
+  }
+
+  override async close(): Promise<void> {
+    this.#signal?.removeEventListener("abort", this.#stopped);
+    if (this.#signal?.aborted !== true) this.handBack();
+    await super.close();
   }
 }
 

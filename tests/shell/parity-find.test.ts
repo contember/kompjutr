@@ -52,6 +52,30 @@ describe.skipIf(!REAL_BASH)("find matches GNU find", () => {
   });
 
   it.each([
+    "find lines -exec cat - \\; < lines",
+    "find lines top.ts -exec cat - \\; < lines",
+    "find lines top.ts -exec cat - {} + < lines",
+    "cat lines | find lines top.ts -exec cat - \\;",
+    "find lines top.ts -exec cat - \\; < /dev/null",
+    "find lines top.ts -exec head -n 1 \\; < lines",
+    "find lines top.ts -exec true \\; -exec cat \\; < lines",
+    "find lines top.ts -exec bash -c 'read x; echo got $1' _ {} \\; -print < lines",
+    "find lines top.ts -exec bash -c 'cat; echo d >> lines' \\; < lines",
+    "{ find lines -exec head -n 1 \\;; cat; } < lines",
+    "{ find lines -exec true \\;; cat; } < lines",
+    "cat lines | { find lines -exec true \\;; cat; }",
+    "{ timeout 0.6 find lines -exec bash -c 'read x; sleep 2' \\;; echo $?; cat; } < lines",
+    "{ timeout 0.5 find top.ts -exec sleep 2 \\; -exec cat \\;; echo $?; cat; } < lines",
+    "{ timeout 0.5 find lines -exec bash -c 'read x; sleep 2' \\; -exec cat \\;; echo $?; cat; } < lines",
+    "while read x; do timeout 0.5 find top.ts -exec sleep 1 \\; -exec cat \\;; echo L; done < lines",
+    "find lines top.ts -exec env cat - \\; < lines",
+    "find lines -exec cat - \\; < lines >> lines; cat lines",
+    "find lines top.ts -exec cat - \\; < lines | head -n 1",
+  ])("gives -exec commands its own stdin: %j", async (source) => {
+    agreeWithBash(await compareWithBash(source, { tree: { ...TREE, lines: "a\nb\nc\n" } }));
+  });
+
+  it.each([
     "find . -type f -exec grep -q needle {} \\; -print | sort",
     "find . -type f ! -exec grep -q needle {} \\; | sort",
     "find . -type f \\( -exec test -s {} \\; -o -print \\) | sort",

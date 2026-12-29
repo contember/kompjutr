@@ -117,9 +117,9 @@ export const find: Command = (context) => {
     yield* exec.finish();
   })();
   const failed = (): boolean => missing || exec.failed || (deleter?.failed ?? false);
-  const release = (): void => {
-    exec.release();
+  const release = async (): Promise<void> => {
     deleter?.discard();
+    await exec.release();
   };
   return {
     stdout: owned(live || deleter !== null ? new FinishingStream(stream) : stream, release),
@@ -174,7 +174,8 @@ async function* globbed(walk: Walk, pattern: string): ByteStream {
 /**
  * A reader that stops early must not abandon side effects: closing runs the
  * rest of the walk with its output discarded, so queued deletions and pending
- * `-exec` batches still happen. The operation ceiling still bounds it.
+ * `-exec` batches still happen. The operation ceiling still bounds it, except for
+ * what a command reads from stdin, which is as long as its producer makes it.
  */
 class FinishingStream implements AsyncIterableIterator<Uint8Array, void, undefined> {
   constructor(private readonly source: AsyncGenerator<Uint8Array, void, undefined>) {}
