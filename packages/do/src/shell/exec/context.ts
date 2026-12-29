@@ -106,6 +106,8 @@ export interface InvokeOptions {
   readonly env?: Readonly<Record<string, string>>;
   /** What the sub-invocation reads; none by default, as `xargs` gives its commands. */
   readonly stdin?: ByteStream | null;
+  /** `stdin` is a borrow of the caller's own, so it reads the same file. */
+  readonly borrowsStdin?: boolean;
   /** Stops the sub-invocation: its filesystem calls fail and a `sleep` ends. */
   readonly signal?: AbortSignal;
 }

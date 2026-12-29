@@ -485,6 +485,9 @@ multiline mode refuses inverted matches, only-matching and context options.
   `find: 'CMD': No such file or directory` and the test is false. After each
   run the walk re-reads one scan page, so a row the command removed gets GNU's
   `No such file or directory` diagnostic and its subtree is skipped.
+- Commands of both forms read find's standard input, one after another: the first
+  that reads it to the end leaves nothing for the next. What none of them reads stays
+  for the command after find, within the limits of a shared stdin.
 - `-exec CMD ARGS… {} +` batches paths; `{}` must be the last argument before
   `+`. A batch holds at most 131,072 bytes and 10,000 argv entries. It is always
   true; find exits 1 if any batch failed. Expressions with `-exec` use the scan

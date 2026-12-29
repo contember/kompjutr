@@ -7,7 +7,7 @@ import { ShellSyntaxError } from "../../parse/ast.js";
 import { parse } from "../../parse/parser.js";
 import { planScript } from "../../plan/plan.js";
 import type { Plan } from "../../plan/types.js";
-import { empty, encode, liveReader, rewinds } from "../bytes.js";
+import { empty, encode } from "../bytes.js";
 import { type CommandContext, type CommandResult, type NestedScript, result } from "../context.js";
 import {
   type Frame,
@@ -20,7 +20,7 @@ import {
 import { runRoutedCompound } from "./routed.js";
 import { runList } from "./run.js";
 import { ShellState, Variables } from "./state.js";
-import { StreamCursor } from "./stdin.js";
+import { InheritedStdin } from "./stdin.js";
 
 /** What Bash returns for a script it cannot parse. */
 const SYNTAX_ERROR = 2;
@@ -47,14 +47,7 @@ export function runScript(
   }
 
   const input = context.stdin;
-  const stdin =
-    input === null
-      ? null
-      : new StreamCursor(
-          liveReader(input),
-          runtime.fs.retained,
-          context.redirected.stdinIno !== null || rewinds(input),
-        );
+  const stdin = input === null ? null : new InheritedStdin(input, context);
   const shell = new ShellState(
     context.directory,
     0,
@@ -65,11 +58,8 @@ export function runScript(
     script.args,
     script.name,
   );
-  // Whoever stopped this shell goes on at once, so its unread input has to be back by then.
-  const signal = runtime.signal;
-  const handBack = (): void => stdin?.handBack();
   const body = async function* (frame: Frame): Segments {
-    signal?.addEventListener("abort", handBack, { once: true });
+    stdin?.open();
     try {
       return yield* runList(plan, frame, runtime);
     } catch (error) {
@@ -80,8 +70,6 @@ export function runScript(
       return refused;
     } finally {
       shell.release();
-      signal?.removeEventListener("abort", handBack);
-      if (signal?.aborted !== true) handBack();
       await stdin?.close();
     }
   };

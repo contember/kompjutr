@@ -115,10 +115,14 @@ export function commandContext(
       argv: subArgv,
       env: options?.env ?? caller.env,
       stdin: options?.stdin ?? null,
-      // `env` and `timeout` pass the caller's stdin through; anything else is a new stream.
+      // `env` and `timeout` pass the caller's stdin through, `find` lends it; anything else
+      // is a new stream.
       redirected: {
         appendPath: caller.redirected.appendPath,
-        stdinIno: options?.stdin === caller.stdin ? caller.redirected.stdinIno : null,
+        stdinIno:
+          options?.stdin === caller.stdin || options?.borrowsStdin === true
+            ? caller.redirected.stdinIno
+            : null,
       },
       limitHint: null,
       mayExitRun: false,

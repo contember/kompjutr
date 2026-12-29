@@ -1,13 +1,15 @@
 // `-exec`, through the `invoke` seam that `xargs` also uses. The command
 // shares find's `BoundedFs`, so every invocation counts against the same
-// operation ceiling.
+// operation ceiling, and reads find's own stdin from where the one before it
+// stopped.
 //
 // `-exec … ;` runs once per path and is a test: true when the command exits
 // 0. `-exec … {} +` gathers paths and runs when a batch is full or the walk
 // ends; it is always true, and a failed batch makes find exit 1.
 
 import { ARGUMENT_COUNT_MAX } from "../../exec/arguments.js";
-import { close, encode } from "../../exec/bytes.js";
+import { type ByteStream, close, encode } from "../../exec/bytes.js";
+import { InheritedStdin } from "../../exec/compound/stdin.js";
 import type { CommandContext } from "../../exec/context.js";
 import type { Expression } from "./types.js";
 
@@ -29,6 +31,7 @@ export class ExecRunner {
   #truncated = false;
   #runs = 0;
   readonly #batches = new Map<ExecNode, Batch>();
+  #stdin: InheritedStdin | null = null;
 
   /**
    * `beforeRun` settles work find still holds — queued deletions — so the
@@ -96,12 +99,24 @@ export class ExecRunner {
     }
   }
 
-  /** Releases what unrun batches hold, for a walk that ended early. */
-  release(): void {
+  /** Gives back unread stdin and what unrun batches hold, also for a walk that ended early. */
+  async release(): Promise<void> {
     for (const batch of this.#batches.values()) {
       for (const release of batch.releases) release();
       batch.releases = [];
     }
+    await this.#stdin?.close();
+  }
+
+  /** What the next command reads; null when find has no stdin. */
+  #lendStdin(): ByteStream | null {
+    const input = this.context.stdin;
+    if (input === null) return null;
+    if (this.#stdin === null) {
+      this.#stdin = new InheritedStdin(input, this.context);
+      this.#stdin.open();
+    }
+    return this.#stdin.borrow();
   }
 
   async *#runBatch(batch: Batch): AsyncGenerator<Uint8Array, void, undefined> {
@@ -117,7 +132,10 @@ export class ExecRunner {
     const [name = "", ...rest] = argv;
     this.beforeRun();
     this.#runs++;
-    const produced = await this.context.invoke(name, rest);
+    const produced = await this.context.invoke(name, rest, {
+      stdin: this.#lendStdin(),
+      borrowsStdin: true,
+    });
     if (produced === null) {
       this.context.warn(`'${name}': No such file or directory`);
       return 127;

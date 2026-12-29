@@ -117,9 +117,9 @@ export const find: Command = (context) => {
     yield* exec.finish();
   })();
   const failed = (): boolean => missing || exec.failed || (deleter?.failed ?? false);
-  const release = (): void => {
-    exec.release();
+  const release = async (): Promise<void> => {
     deleter?.discard();
+    await exec.release();
   };
   return {
     stdout: owned(live || deleter !== null ? new FinishingStream(stream) : stream, release),
