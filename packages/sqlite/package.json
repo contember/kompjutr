@@ -1,6 +1,6 @@
 {
   "name": "@kompjutr/sqlite",
-  "version": "0.1.12",
+  "version": "0.1.13",
   "description": "Shared SQLite contracts and codecs for kompjutr runtimes.",
   "license": "MIT",
   "repository": {
