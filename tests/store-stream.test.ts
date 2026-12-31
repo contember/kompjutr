@@ -1118,8 +1118,8 @@ describe("object batches", () => {
     store.writeObjects((batch) => {
       for (const data of objects) batch.write("tree", data);
     });
-    // Guard acquire, one object probe, guard release; no delete or insert.
-    expect(inner.storage.statementCount).toBe(3);
+    // Guard acquire, one object probe, two to freshen loose and packed objects, guard release.
+    expect(inner.storage.statementCount).toBe(5);
     expect(chunks()).toBe(before);
   });
 

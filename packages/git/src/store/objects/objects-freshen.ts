@@ -17,8 +17,9 @@ export function freshenObjects(context: ObjectDatabaseContext, oids: readonly st
   context.db.run(
     `DELETE FROM git_pack_gc_candidates
       WHERE repo_id = ? AND pack_id IN (
-        SELECT object.pack_id FROM json_each(?) written
-         CROSS JOIN git_pack_entries object ON object.repo_id = ? AND object.oid = written.value
+        SELECT candidate.pack_id FROM json_each(?) written
+         CROSS JOIN git_pack_entries candidate
+            ON candidate.repo_id = ? AND candidate.oid = written.value
       )`,
     context.repoId,
     payload,
