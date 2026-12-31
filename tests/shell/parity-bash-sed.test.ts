@@ -138,6 +138,7 @@ describe.skipIf(!REAL_BASH)("sed matches GNU sed", () => {
     "sed '4s/\\-./x/;4a č' l.txt",
     "sed '4s/�/x/;4s/^.//' l.txt",
     "sed '1s/ /\\n/;1s/$/|/' l.txt",
+    "sed '1s/k*/x/g;3s/[^_]*/x/2' l.txt",
   ])("edits a line that is not UTF-8 byte by byte: %j", async (source) => {
     agreeWithBash(await compareWithBash(source, { tree: { "l.txt": LEGACY } }));
   });

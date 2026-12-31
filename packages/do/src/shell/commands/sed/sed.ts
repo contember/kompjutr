@@ -353,8 +353,13 @@ function substitute(
   const regex = new RegExp(pattern.source, `${pattern.flags}g`);
   let seen = 0;
   let replaced = false;
+  let end = -1;
   const result = cycle.pattern.replace(regex, (...args: unknown[]) => {
     const match = typeof args[0] === "string" ? args[0] : "";
+    const at = Number(args.at(-2));
+    // GNU sed takes no empty match right after another; lines of text do not follow it yet.
+    if (cycle.binary && match === "" && at === end) return match;
+    end = at + match.length;
     seen++;
     if (seen < action.occurrence || (seen > action.occurrence && !action.global)) return match;
     replaced = true;
