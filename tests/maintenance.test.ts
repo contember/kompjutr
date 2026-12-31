@@ -483,4 +483,50 @@ describe("public maintenance lifecycle", () => {
       expect(db.one("SELECT * FROM git_maintenance_runs")).toEqual(before);
     },
   );
+
+  it("keeps an old unreachable blob that a scratch index stages by content id", async () => {
+    const storage = new SqliteTestStorage();
+    const clock = new CountingClock(1_800_000_000_000);
+    const dir = "/repo";
+    const { filesystem, git } = runtime(storage, clock);
+    const write = (name: string) =>
+      filesystem.writeFiles([{ path: `${dir}/${name}`, bytes: utf8.encode(`${name}\n`) }]);
+    const commit = async (name: string) => {
+      write(name);
+      await git.add({ dir, paths: [name] });
+      return (await git.commit({ dir, message: name })).oid;
+    };
+    const sweep = async () => {
+      for (let step = 0; step < 100; step++) {
+        const result = await runtime(storage, clock).git.maintenance({ dir });
+        if (result.status === "complete") return;
+      }
+      throw new Error("maintenance did not complete");
+    };
+    await git.init({ dir });
+    const base = await commit("base.txt");
+    const tip = await commit("a.txt");
+    // The resets leave a.txt on disk with a cached content id and no index entry.
+    await git.reset({ dir, ref: base, hard: true });
+    await git.reset({ dir, ref: tip, hard: true });
+    await git.updateRef({ dir, ref: "refs/heads/main", value: base, force: true });
+    await git.readTree({ dir, tree: base });
+    write("b.txt");
+    clock.value += 100 * GC_GRACE_MS;
+    await sweep();
+    clock.value += GC_GRACE_MS + 1;
+
+    const checkpoint = await git.withScratchIndex({ dir, name: "checkpoint" }, (scratch) => {
+      scratch.add({ paths: [], all: true });
+      return scratch.commitTree({ tree: scratch.writeTree(), message: "checkpoint" });
+    });
+    await sweep();
+    await git.updateRef({ dir, ref: "refs/checkpoints/one", value: checkpoint });
+    const read = await runtime(storage, clock).git.catFile({
+      dir,
+      oid: checkpoint,
+      filepath: "a.txt",
+    });
+    expect(read.bytes).toEqual(utf8.encode("a.txt\n"));
+  });
 });

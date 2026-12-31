@@ -106,7 +106,8 @@ identity restarts discovery before destructive work. A step that changes sources
 adopts its own bump as the last statement of its transaction (ADR-0025).
 Phases are `roots`, `mark`, `loose`, `packs`, `finish`; the loose and pack
 phases classify and sweep in the same page. Sweep eligibility is 14 days after
-stable classification. Writing an object that is already stored starts them again
+stable classification. Writing an object that is already stored starts them again,
+and code that names a stored object without writing it calls `ObjectTable.freshen`
 (`objects/objects-freshen.ts`).
 
 Pack code derives from dgit (MIT). Keep the attribution headers when splitting
