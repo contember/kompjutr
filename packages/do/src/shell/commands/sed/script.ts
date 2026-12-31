@@ -4,6 +4,7 @@
 // and file commands are refused by name. Diagnostics follow GNU's `-e expression #N, char M:`.
 
 import { compilePatternSet, PatternError } from "../search/regex.js";
+import { patternBytes, scriptBytes } from "./byte-text.js";
 
 /** The escapes GNU sed converts in `a`, `i`, and `c` text. */
 const TEXT_ESCAPES = new Map([
@@ -22,18 +23,30 @@ const NUMERIC_ESCAPES = new Map([
   ["x", { pattern: /^[0-9a-fA-F]{1,2}/, radix: 16 }],
 ]);
 
+/** What a script gives for a line of text, and for one that is not valid UTF-8. */
+export interface SedPattern {
+  readonly text: RegExp;
+  /** Compiled when a line first needs it; throws `SedScriptError`. */
+  readonly bytes: () => RegExp;
+}
+
+export interface Replacement {
+  readonly text: readonly ReplacementPart[];
+  readonly bytes: readonly ReplacementPart[];
+}
+
 export type Address =
   | { readonly kind: "line"; readonly line: number }
   /** `+N` as a range end: the N lines after the start. */
   | { readonly kind: "relative"; readonly count: number }
   | { readonly kind: "last" }
-  | { readonly kind: "regex"; readonly pattern: RegExp };
+  | { readonly kind: "regex"; readonly pattern: SedPattern };
 
 export type Action =
   | {
       readonly kind: "s";
-      readonly pattern: RegExp;
-      readonly replacement: readonly ReplacementPart[];
+      readonly pattern: SedPattern;
+      readonly replacement: Replacement;
       /** `g` replaces this occurrence and every later one. */
       readonly global: boolean;
       /** The first occurrence to replace, from a numeric flag; 1 by default. */
@@ -251,7 +264,10 @@ class ScriptParser {
     return {
       kind: "s",
       pattern: this.#regex(pattern, ignoreCase),
-      replacement: replacementParts(replacement),
+      replacement: {
+        text: replacementParts(replacement),
+        bytes: replacementParts(scriptBytes(replacement)),
+      },
       global,
       occurrence,
       print,
@@ -333,8 +349,21 @@ class ScriptParser {
     }
   }
 
-  #regex(body: string, ignoreCase: boolean): RegExp {
+  #regex(body: string, ignoreCase: boolean): SedPattern {
     if (body === "") this.#fail("no previous regular expression");
+    const at = this.#at;
+    let bytes: RegExp | null = null;
+    return {
+      text: this.#compile(body, ignoreCase, at),
+      bytes: () => {
+        // `s`: `.` matches a carriage return and a newline too, as in GNU sed.
+        bytes ??= this.#compile(patternBytes(body), ignoreCase, at, "s");
+        return bytes;
+      },
+    };
+  }
+
+  #compile(body: string, ignoreCase: boolean, at: number, extraFlags = ""): RegExp {
     try {
       const compiled = compilePatternSet([body], {
         dialect: this.extended ? "ere" : "bre",
@@ -342,9 +371,9 @@ class ScriptParser {
         wholeWord: false,
         wholeLine: false,
       });
-      return new RegExp(compiled.source, compiled.flags.replace("g", ""));
+      return new RegExp(compiled.source, compiled.flags.replace("g", extraFlags));
     } catch (error) {
-      if (error instanceof PatternError) this.#fail(error.message);
+      if (error instanceof PatternError) this.#fail(error.message, at);
       throw error;
     }
   }
