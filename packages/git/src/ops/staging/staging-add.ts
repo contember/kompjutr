@@ -3,7 +3,7 @@ import { comparePaths, isExcluded, joinPath, relativeExcludeRoots } from "../../
 import { joinSorted } from "../../common/streams.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { applyIndexOwned } from "../../store/checkout/checkout.js";
-import { type IndexEntry, type IndexStore, indexScanOwned } from "../../store/index.js";
+import { type IndexStore, indexScanOwned } from "../../store/index.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import type { Worktree } from "../worktree/worktree.js";
@@ -118,6 +118,13 @@ function runAdd(
     worktreeRows: 0,
   };
   const force = options.force === true;
+  let loadedIgnores = preloadedIgnores;
+  const ignores = (): IgnoreMatcher => {
+    loadedIgnores ??= loadIgnoreMatcher(worktree, repo.root, {
+      excludeRoots: options.excludeRoots,
+    });
+    return loadedIgnores;
+  };
   let pathspec: CompiledPathspecMatcher | undefined;
   pathspec = all ? undefined : compilePathspecs(specs);
   if (!all && pathspec !== undefined) {
@@ -141,7 +148,7 @@ function runAdd(
         force,
         index,
         limits,
-        preloadedIgnores,
+        ignores,
       );
       return;
     }
@@ -166,16 +173,20 @@ function runAdd(
         force,
         index,
         limits,
-        preloadedIgnores,
+        ignores,
       );
       return;
     }
   }
 
+  // Git does not enter an ignored directory either, unless the index holds a path below it.
+  const ignoredWithoutTracked = (path: string): boolean =>
+    ignores().ignores(path, true) && !isTrackedPrefix(index, path);
   const walked = walkWorktreeEntriesStream(worktree, repo.root, {
     pathspec,
     excludeRoots: options.excludeRoots,
     includeIgnored: true,
+    pruneDirectory: force ? undefined : ignoredWithoutTracked,
     maxScanRows: ADD_MAX_ROWS_PER_STREAM,
   });
   applyAdd(
@@ -190,7 +201,7 @@ function runAdd(
     force,
     index,
     limits,
-    preloadedIgnores,
+    ignores,
   );
 }
 
@@ -203,14 +214,9 @@ function applyAdd(
   force: boolean,
   index: IndexStore,
   limits: AddOperationLimits,
-  preloadedIgnores?: IgnoreMatcher,
+  ignores: () => IgnoreMatcher,
 ): void {
-  let ignores = preloadedIgnores;
-  const isIgnored = (path: string): boolean => {
-    if (force) return false;
-    ignores ??= loadIgnoreMatcher(worktree, repo.root, { excludeRoots: options.excludeRoots });
-    return ignores.ignores(path, false);
-  };
+  const isIgnored = (path: string): boolean => !force && ignores().ignores(path, false);
   const excluded = relativeExcludeRoots(repo.root, options.excludeRoots);
   const trackedOnly = options.all === true && options.trackedOnly === true;
   const pending: StageCandidateBatch = {
@@ -399,14 +405,17 @@ function assertPathspecsMatch(
     const absolute = joinPath(repo.root, spec);
     const stat = worktree.stat(absolute);
     if (stat !== null) continue;
-    const entries = indexScanOwned(index, { prefix: spec, pageSize: 1 });
-    let tracked: IteratorResult<IndexEntry>;
-    try {
-      tracked = entries.next();
-    } finally {
-      entries.return?.();
-    }
-    if (tracked.done !== true) continue;
+    if (isTrackedPrefix(index, spec)) continue;
     throw new PathspecNotFoundError(spec);
+  }
+}
+
+/** Whether the index holds the path, or one below it. */
+function isTrackedPrefix(index: IndexStore, path: string): boolean {
+  const entries = indexScanOwned(index, { prefix: path, pageSize: 1 });
+  try {
+    return entries.next().done !== true;
+  } finally {
+    entries.return?.();
   }
 }

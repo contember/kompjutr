@@ -560,6 +560,43 @@ describe("add", () => {
     expect(indexLines(workspace.repo)).toEqual(gitIndexLines(fixture));
   });
 
+  it("stages what is tracked in an ignored directory and nothing else there", () => {
+    const fixture = newFixture();
+    const workspace = makeRepo("/");
+    for (const path of ["out/deep/kept.txt", "out/gone.txt", "out/other/x.txt", "src/a.txt"]) {
+      writeBoth(workspace, fixture, path, "one\n");
+    }
+    add(workspace.repo, workspace.worktree, { paths: ["out/deep", "out/gone.txt"] });
+    fixture.git("add", "out/deep", "out/gone.txt");
+    writeBoth(workspace, fixture, ".gitignore", "out/\nbuild\n!build/keep.txt\n");
+    writeBoth(workspace, fixture, "build/keep.txt", "no\n");
+    writeBoth(workspace, fixture, "out/deep/kept.txt", "two\n");
+    workspace.worktree.unlink("/out/gone.txt");
+    fixture.remove("out/gone.txt");
+
+    // Nested roots take the full scan, as a scratch index does.
+    add(workspace.repo, workspace.worktree, { paths: [], all: true, excludeRoots: ["/none"] });
+    fixture.git("add", "-A");
+    expect(indexLines(workspace.repo)).toEqual(gitIndexLines(fixture));
+  });
+
+  it("does not count the files of an ignored directory against the scan limit", () => {
+    const workspace = makeRepo("/");
+    writeWorkFile(workspace, "/.gitignore", "node_modules\n");
+    writeWorkFile(workspace, "/a.txt", "a\n");
+    const bytes = utf8.encode("x");
+    workspace.worktree.writeFiles(
+      Array.from({ length: 50_001 }, (_, index) => ({ path: `/node_modules/${index}`, bytes })),
+    );
+    const options = { excludeRoots: ["/none"] };
+    add(workspace.repo, workspace.worktree, { ...options, paths: ["a*"] });
+    add(workspace.repo, workspace.worktree, { ...options, paths: [], all: true });
+    expect(lsFiles(workspace.repo)).toEqual([".gitignore", "a.txt"]);
+    expect(() =>
+      add(workspace.repo, workspace.worktree, { ...options, paths: [], all: true, force: true }),
+    ).toThrow(expect.objectContaining({ code: "E2BIG" }));
+  });
+
   it("reports a pathspec that matches nothing", () => {
     const workspace = makeRepo("/");
     writeWorkFile(workspace, "/a.txt", "a\n");

@@ -335,6 +335,10 @@ nothing; ordinary checkout and the local drive store NULL stat data.
 
 ### `git add` — `add()`
 
+The full scan reads at most 50,000 worktree rows, directories included, and
+fails with `E2BIG` past that. An ignored directory with no tracked path below it
+counts as one row, unless `force` is set.
+
 | Git | kompjutr | |
 |---|---|---|
 | `<pathspec>...` | `paths` | ★ ~ exact path, directory prefix, or default globs; no `:(exclude)` magic |
