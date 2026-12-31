@@ -10,6 +10,7 @@ import { completePackEntriesSql } from "../pack/canonical.js";
 import { insertCommitCaches, prepareCommitCache } from "../trees/commits.js";
 import { ensureTreeClosure } from "../trees/tree-closure.js";
 import { indexSeededTreeSources } from "../trees/tree-index.js";
+import { freshenObjects } from "./objects-freshen.js";
 import { fulfillLoosePromises } from "./objects-promises.js";
 import {
   type ChunkPayload,
@@ -157,7 +158,9 @@ function flushObjects(
         throw new CorruptError("object metadata insert returned an unknown oid");
       }
       fresh.push(object);
+      byOid.delete(row.oid);
     }
+    freshenObjects(context, [...byOid.keys()]);
     if (fresh.length === 0) {
       requireCommitCacheWrites(insertCommitCaches(context.db, commitEntries), commitEntries.length);
       return;
