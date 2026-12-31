@@ -589,12 +589,36 @@ describe("add", () => {
       Array.from({ length: 50_001 }, (_, index) => ({ path: `/node_modules/${index}`, bytes })),
     );
     const options = { excludeRoots: ["/none"] };
-    add(workspace.repo, workspace.worktree, { ...options, paths: ["a*"] });
+    // A walk in path order meets this one only after the ignored directory.
+    writeWorkFile(workspace, "/src/z.ts", "z\n");
+    add(workspace.repo, workspace.worktree, { ...options, paths: ["*.ts"] });
+    expect(lsFiles(workspace.repo)).toEqual(["src/z.ts"]);
+    expect(() =>
+      add(workspace.repo, workspace.worktree, { ...options, paths: ["node_modules/*"] }),
+    ).toThrow(expect.objectContaining({ code: "EPATHSPEC" }));
     add(workspace.repo, workspace.worktree, { ...options, paths: [], all: true });
-    expect(lsFiles(workspace.repo)).toEqual([".gitignore", "a.txt"]);
+    expect(lsFiles(workspace.repo)).toEqual([".gitignore", "a.txt", "src/z.ts"]);
     expect(() =>
       add(workspace.repo, workspace.worktree, { ...options, paths: [], all: true, force: true }),
     ).toThrow(expect.objectContaining({ code: "E2BIG" }));
+  });
+
+  it("stages tracked paths without reading ignore rules it does not need", () => {
+    const workspace = makeRepo("/");
+    writeWorkFile(workspace, "/d/a.txt", "a\n");
+    const options = { excludeRoots: ["/none"] };
+    add(workspace.repo, workspace.worktree, { ...options, paths: [], all: true });
+    const rules = Array.from({ length: 9000 }, (_, index) => `x${index}`).join("\n");
+    writeWorkFile(workspace, "/.gitignore", rules);
+    writeWorkFile(workspace, "/new/b.txt", "b\n");
+    const update = { ...options, paths: [], all: true, trackedOnly: true };
+    for (const change of [update, { ...options, paths: ["d"] }]) {
+      const before = indexLines(workspace.repo);
+      writeWorkFile(workspace, "/d/a.txt", `${before.join()}\n`);
+      add(workspace.repo, workspace.worktree, change);
+      expect(indexLines(workspace.repo)).not.toEqual(before);
+      expect(lsFiles(workspace.repo)).toEqual(["d/a.txt"]);
+    }
   });
 
   it("reports a pathspec that matches nothing", () => {

@@ -1,5 +1,11 @@
 import { GitError, PathspecNotFoundError } from "../../common/errors.js";
-import { comparePaths, isExcluded, joinPath, relativeExcludeRoots } from "../../common/paths.js";
+import {
+  comparePaths,
+  gitParentPath,
+  isExcluded,
+  joinPath,
+  relativeExcludeRoots,
+} from "../../common/paths.js";
 import { joinSorted } from "../../common/streams.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { applyIndexOwned } from "../../store/checkout/checkout.js";
@@ -125,6 +131,15 @@ function runAdd(
     });
     return loadedIgnores;
   };
+  let loadedDirectories: ReadonlySet<string> | undefined;
+  // Git enters neither an ignored directory nor, for `-u`, an untracked one, unless the
+  // index holds a path below it. Checked first, as reading the ignore rules can fail.
+  const skipsDirectory = (path: string): boolean => {
+    loadedDirectories ??= trackedDirectories(index);
+    if (loadedDirectories.has(path)) return false;
+    return (all && options.trackedOnly === true) || ignores().ignores(path, true);
+  };
+  const pruneDirectory = force ? undefined : skipsDirectory;
   let pathspec: CompiledPathspecMatcher | undefined;
   pathspec = all ? undefined : compilePathspecs(specs);
   if (!all && pathspec !== undefined) {
@@ -153,7 +168,7 @@ function runAdd(
       return;
     }
     assertNoSymlinkLeadingPath(repo, worktree, specs);
-    assertPathspecsMatch(repo, worktree, specs, index, options.excludeRoots);
+    assertPathspecsMatch(repo, worktree, specs, index, options.excludeRoots, pruneDirectory);
   }
 
   // A forced add needs ignored files the tracker may never have recorded.
@@ -179,14 +194,11 @@ function runAdd(
     }
   }
 
-  // Git does not enter an ignored directory either, unless the index holds a path below it.
-  const ignoredWithoutTracked = (path: string): boolean =>
-    ignores().ignores(path, true) && !isTrackedPrefix(index, path);
   const walked = walkWorktreeEntriesStream(worktree, repo.root, {
     pathspec,
     excludeRoots: options.excludeRoots,
     includeIgnored: true,
-    pruneDirectory: force ? undefined : ignoredWithoutTracked,
+    pruneDirectory,
     maxScanRows: ADD_MAX_ROWS_PER_STREAM,
   });
   applyAdd(
@@ -360,6 +372,7 @@ function assertPathspecsMatch(
   specs: string[],
   index: IndexStore,
   excludeRoots: readonly string[] | undefined,
+  pruneDirectory: ((path: string) => boolean) | undefined,
 ): void {
   const globSpecs = specs.filter(hasGlobSyntax);
   const globMatches = new Map<string, boolean>();
@@ -385,6 +398,7 @@ function assertPathspecsMatch(
       for (const entry of walkWorktreeEntriesStream(worktree, repo.root, {
         excludeRoots: excludeRoots === undefined ? undefined : [...excludeRoots],
         includeIgnored: true,
+        pruneDirectory,
         maxScanRows: ADD_MAX_ROWS_PER_STREAM,
       })) {
         check(entry.path);
@@ -408,6 +422,18 @@ function assertPathspecsMatch(
     if (isTrackedPrefix(index, spec)) continue;
     throw new PathspecNotFoundError(spec);
   }
+}
+
+function trackedDirectories(index: IndexStore): ReadonlySet<string> {
+  const directories = new Set<string>();
+  for (const { path } of indexScanOwned(index)) {
+    let parent = gitParentPath(path);
+    while (parent !== "" && !directories.has(parent)) {
+      directories.add(parent);
+      parent = gitParentPath(parent);
+    }
+  }
+  return directories;
 }
 
 /** Whether the index holds the path, or one below it. */
