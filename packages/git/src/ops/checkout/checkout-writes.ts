@@ -8,7 +8,7 @@ import type { BlobIdMapping, IndexEntry, IndexSink } from "../../store/index.js"
 import { requireSharedMutationScope } from "../core/mutation-scope.js";
 import type { Repository } from "../repository/repository.js";
 import type { TargetEntry } from "../tree/tree-stream.js";
-import { fileModeFor, type Worktree } from "../worktree/worktree.js";
+import { fileModeFor, replaceFiles, type Worktree } from "../worktree/worktree.js";
 
 const CHECKOUT_BLOB_BYTES = 3 * 1024 * 1024;
 const textDecoder = new TextDecoder();
@@ -67,7 +67,7 @@ export function flushCheckoutWrites(
       });
       mappings.push({ contentId, oid: entry.oid });
     }
-    worktree.writeFiles(writes);
+    replaceFiles(worktree, writes);
     sharedRepoStoreMutations(repo.store).upsertBlobIdsOwned(mappings);
     for (const entry of indexEntries) {
       sink.remove(entry.path);

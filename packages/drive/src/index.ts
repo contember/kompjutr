@@ -125,6 +125,11 @@ export interface WriteEntry {
 
 export interface WriteOptions {
   parents?: boolean;
+  /**
+   * Put a new file in place of an existing one, as Git does: its other hard links keep
+   * the old content. Without it a drive may write into the file they share.
+   */
+  replace?: boolean;
   payloadBudget?: number;
 }
 

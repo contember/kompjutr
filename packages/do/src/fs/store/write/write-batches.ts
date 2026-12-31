@@ -55,13 +55,15 @@ ON CONFLICT(inode) DO UPDATE SET
   link_target = excluded.link_target,
   content_id = excluded.content_id`;
 
-const INSERT_PATHS = `
+const UPSERT_PATHS = `
 INSERT INTO fs_paths (path, parent, inode)
 SELECT json_extract(j.value, '$.p'),
        json_extract(j.value, '$.pa'),
        json_extract(j.value, '$.i')
   FROM json_each(?) j
- ORDER BY j.key`;
+ WHERE true
+ ORDER BY j.key
+ON CONFLICT(path) DO UPDATE SET inode = excluded.inode`;
 
 const UPSERT_CHUNKS = `
 INSERT INTO fs_chunks (inode, idx, bytes)
@@ -75,7 +77,7 @@ ON CONFLICT(inode, idx) DO UPDATE SET bytes = excluded.bytes`;
 const DELETE_CHUNKS = "DELETE FROM fs_chunks WHERE inode IN (SELECT value FROM json_each(?))";
 
 const SELECT_EXISTING = `
-SELECT p.path AS path, p.inode AS inode, n.type AS type
+SELECT p.path AS path, p.inode AS inode, n.type AS type, n.nlink AS nlink
   FROM fs_paths p
   JOIN fs_nodes n ON n.inode = p.inode
  WHERE p.path IN (SELECT value FROM json_each(?))`;
@@ -198,7 +200,7 @@ export function writePaths(db: SqlDatabase, rows: readonly WritePathRow[]): void
       `{"p":${JSON.stringify(row.path)},"pa":${JSON.stringify(row.parent)},"i":${row.inode}}`,
   );
   const sizes = items.map(utf8Length);
-  for (const batch of jsonBatches(items, sizes)) db.run(INSERT_PATHS, batch);
+  for (const batch of jsonBatches(items, sizes)) db.run(UPSERT_PATHS, batch);
 }
 
 export function writeChunks(db: SqlDatabase, rows: readonly WriteChunkRow[], budget: number): void {

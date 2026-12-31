@@ -583,6 +583,50 @@ describe("writeFiles — hard links to one file", () => {
     for (const path of ["/a", "/b", "/dir/unnamed"]) expect(contents.get(path)).toEqual(last);
     expect(contents.get("/c")).toEqual(first);
   });
+
+  it("gives each written name its own file with `replace`", () => {
+    const db = setup();
+    const fs = createFilesystem(db);
+    const old = new Uint8Array(CHUNK_SIZE + 1).fill(7);
+    writeFiles(db, [
+      { path: "/a", bytes: old, mode: 0o755 },
+      { path: "/pair", bytes: old },
+      { path: "/dir/one", bytes: encoder.encode("one") },
+    ]);
+    for (const name of ["/b", "/dir/kept", "/dir/also"]) fs.link("/a", name);
+    fs.link("/pair", "/pair2");
+    const before = { a: rowAt(db, "/a")?.inode, one: rowAt(db, "/dir/one")?.inode };
+    const pair = rowAt(db, "/pair")?.inode;
+    const rev = currentRev(db);
+
+    writeFiles(
+      db,
+      [
+        { path: "/a", bytes: long },
+        { path: "/b", target: "a" },
+        { path: "/pair", bytes: short },
+        { path: "/pair2", bytes: long },
+        { path: "/dir/one", bytes: short },
+        { path: "/dir", mode: 0o700 },
+      ],
+      { replace: true },
+    );
+    expect(currentRev(db)).toBe(rev + 1);
+
+    for (const name of ["/a", "/pair2"]) expect(fs.readFile(name)).toEqual(long);
+    for (const name of ["/pair", "/dir/one"]) expect(fs.readFile(name)).toEqual(short);
+    expect(fs.readlink("/b")).toBe("a");
+    for (const name of ["/dir/kept", "/dir/also"]) {
+      expect(fs.readFile(name)).toEqual(old);
+      expect(rowAt(db, name)).toMatchObject({ inode: before.a, nlink: 2, mode: 0o755 });
+    }
+    for (const name of ["/a", "/b", "/pair", "/pair2"]) expect(rowAt(db, name)?.nlink).toBe(1);
+    // A file with one name needs no new inode, and one without a name leaves nothing behind.
+    expect(rowAt(db, "/dir/one")?.inode).toBe(before.one);
+    for (const table of ["fs_nodes", "fs_chunks"]) {
+      expect(db.scalar(`SELECT count(*) FROM ${table} WHERE inode = ?`, pair)).toBe(0);
+    }
+  });
 });
 
 describe("writeFiles — ordering", () => {

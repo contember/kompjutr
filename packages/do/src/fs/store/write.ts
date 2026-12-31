@@ -27,6 +27,7 @@ import type { EntryType, WriteEntry, WriteOptions } from "../types.js";
 import { allocateInodes, bumpRev } from "./meta.js";
 import { type PathResolver, storeResolver } from "./resolve.js";
 import { recordSubtreeChanges } from "./subtree.js";
+import { settleReplacedInodes } from "./write/replaced-inodes.js";
 import {
   deleteChunks,
   payloadBudgetOf,
@@ -60,6 +61,7 @@ interface ExistingRow {
   path: string;
   inode: number;
   type: EntryType;
+  nlink: number;
 }
 
 function parentOf(path: string): string {
@@ -160,7 +162,9 @@ function nodeRowOf(entry: Planned, inode: number): WriteNodeRow {
  * re-timestamped — whether it was named explicitly or implied by
  * `parents`. Overwriting a file replaces its bytes and drops every stale
  * chunk, so a shorter overwrite cannot leave the previous tail readable,
- * and it clears `content_id` unless the caller supplies a new one.
+ * and it clears `content_id` unless the caller supplies a new one. It writes
+ * into the file, so every hard link shows the new content; with `replace` a
+ * file of several names gets a new inode for each name the batch writes.
  */
 export function writeFiles(
   db: SqlDatabase,
@@ -222,6 +226,7 @@ export function writeFiles(
       }
     }
 
+    const detached = new Map<string, number>();
     const overwriting: Planned[] = [];
     const replaced: number[] = [];
     for (const entry of targets) {
@@ -234,6 +239,11 @@ export function writeFiles(
       if (found.type === "dir") throw fsError("EISDIR", "cannot replace a directory", entry.path);
       if (entry.type === "dir") {
         throw fsError("EEXIST", "cannot replace a file with a directory", entry.path);
+      }
+      if (options.replace === true && found.nlink > 1) {
+        creating.push(entry.path);
+        detached.set(entry.path, found.inode);
+        continue;
       }
       overwriting.push(entry);
       replaced.push(found.inode);
@@ -279,11 +289,13 @@ export function writeFiles(
     }
 
     writeNodes(db, nodes, rev);
-    writePaths(db, paths);
+    // While a detached path still leads to its old file: the file's other names change too.
     recordSubtreeChanges(db, {
       created: creating,
-      changedInPlace: overwriting.map((entry) => entry.path),
+      changedInPlace: [...overwriting.map((entry) => entry.path), ...detached.keys()],
     });
+    writePaths(db, paths);
+    if (detached.size > 0) settleReplacedInodes(db, detached.values(), rev);
 
     const chunks: WriteChunkRow[] = [];
     for (const entry of targets) {

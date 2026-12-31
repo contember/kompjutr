@@ -4,7 +4,7 @@ import { CorruptError } from "../../../common/errors.js";
 import { joinPath } from "../../../common/paths.js";
 import { PACK_BLOB_BATCH_TARGET_BYTES } from "../../../store/index.js";
 import type { Repository } from "../../repository/repository.js";
-import type { Worktree } from "../../worktree/worktree.js";
+import { replaceFiles, type Worktree } from "../../worktree/worktree.js";
 import type { AdmittedBlobBatch, RestoredFile } from "./apply-types.js";
 
 const OBJECT_INFO_PAGE = 4_096;
@@ -140,7 +140,7 @@ export function restoreWorktreeFiles(
             },
       );
     }
-    if (writes.length > 0) worktree.writeFiles(writes);
+    if (writes.length > 0) replaceFiles(worktree, writes);
     offset = batch.end;
   }
 }
