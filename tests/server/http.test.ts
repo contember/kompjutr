@@ -172,6 +172,55 @@ describe("Git HTTP boundary", () => {
     expect(seen).toEqual([[damaged(), "/info/refs"]]);
   });
 
+  it.each([
+    ["an object of a served branch is missing", "upload", 500, "ENOTFOUND"],
+    ["the completeness check is damaged", "discovery", 500, "ECORRUPT"],
+    ["refs are damaged under a delete-only push", "delete", 500, "ECORRUPT"],
+    ["the repository is gone", "gone", 404, null],
+  ] as const)("reports only its own damage: %s", async (_name, kind, status, code) => {
+    const native = new GitFixture().init();
+    const seen: unknown[] = [];
+    // A rejecting observer must not surface as an unhandled rejection either.
+    const { server, db, store } = bareServer({
+      onError: async (error) => {
+        seen.push(error);
+        throw new Error("a failing observer");
+      },
+    });
+    try {
+      native.write("file", "payload");
+      const oid = native.commit("initial");
+      const command = { oldOid: ZERO_OID, newOid: oid, ref: "refs/heads/main" };
+      const pushed = await server.fetch(pushRequest(pushBytes([command], native.packAll())));
+      expect(await pushed.text()).toContain("unpack ok");
+      const discovery = new Request("https://git.test/info/refs?service=git-upload-pack");
+      let request = discovery;
+      if (kind === "upload") {
+        request = uploadRequest(oid);
+        db.run("DELETE FROM git_pack_entries WHERE type = 'blob'");
+      } else if (kind === "gone") store.revoke();
+      else {
+        const table = kind === "delete" ? "git_refs" : "git_shallow";
+        const one = db.one.bind(db);
+        const scalar = db.scalar.bind(db);
+        db.one = (query, ...bindings) => {
+          if (query.includes(table)) throw new CorruptError("injected damage");
+          return one(query, ...bindings);
+        };
+        db.scalar = (query, ...bindings) => {
+          if (query.includes(table)) throw new CorruptError("injected damage");
+          return scalar(query, ...bindings);
+        };
+        const removal = { oldOid: oid, newOid: ZERO_OID, ref: "refs/heads/main" };
+        if (kind === "delete") request = pushRequest(pushBytes([removal]));
+      }
+      expect((await server.fetch(request)).status).toBe(status);
+      expect(seen).toEqual(code === null ? [] : [expect.objectContaining({ code })]);
+    } finally {
+      native.dispose();
+    }
+  });
+
   it("tells the host when damaged storage cuts a response short", async () => {
     const native = new GitFixture().init();
     const seen: unknown[] = [];

@@ -55,7 +55,7 @@ async function* requestBody(request: Request): AsyncGenerator<Uint8Array> {
 function responseBody(
   source: Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
   signal: AbortSignal,
-  report: (error: unknown) => void,
+  report: (error: unknown) => Promise<void>,
 ): ReadableStream<Uint8Array> {
   const iterator =
     Symbol.asyncIterator in source ? source[Symbol.asyncIterator]() : source[Symbol.iterator]();
@@ -94,7 +94,7 @@ function responseBody(
           if (!finished) {
             finished = true;
             stream.error(error);
-            report(error);
+            void report(error);
           }
           await close();
         }
@@ -112,7 +112,7 @@ function result(
   source: Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
   contentType: string,
   signal: AbortSignal,
-  report: (error: unknown) => void,
+  report: (error: unknown) => Promise<void>,
 ): Response {
   return new Response(responseBody(source, signal, report), {
     headers: { ...NO_CACHE, "Content-Type": contentType },
@@ -124,15 +124,22 @@ export async function serveGitRequest(
   options: GitServerOptions,
   request: Request,
 ): Promise<Response> {
-  const report = (error: unknown): void => {
+  const report = async (error: unknown): Promise<void> => {
     try {
-      options.onError?.(error, request);
+      await options.onError?.(error, request);
     } catch {
       // A failing observer must not change what the Git client gets.
     }
   };
-  // Until the request is parsed, a malformed one also fails with ECORRUPT.
-  let parsed = false;
+  // ECORRUPT is the client's fault only while its request is parsed, and ENOTFOUND
+  // means a missing repository only until serving starts; later both are damage.
+  let stage: "opening" | "parsing" | "serving" = "opening";
+  const open = (): void => {
+    stage = "opening";
+    store.defaultBranch();
+    requireCompleteRepository(store);
+    stage = "serving";
+  };
   try {
     const url = new URL(request.url);
     const discovery = url.pathname === "/info/refs";
@@ -153,9 +160,8 @@ export async function serveGitRequest(
       return failure(415, "Unsupported Git request content encoding");
     }
     throwIfAborted(request.signal);
-    requireCompleteRepository(store);
+    open();
     if (discovery) {
-      parsed = true;
       return result(
         discoverServer(store, service),
         `application/x-${service}-advertisement`,
@@ -175,16 +181,18 @@ export async function serveGitRequest(
     };
     const body = requestBody(request);
     let output: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+    stage = "parsing";
     if (service === "git-receive-pack") {
       const received = await parseReceivePackRequest(body, {
         maxPackBytes: options.maxPackBytes,
         signal: request.signal,
       });
-      parsed = true;
+      stage = "serving";
       output = await receivePack(store, received, runtime);
     } else {
       const wanted = await parseUploadPackRequest(body, request.signal);
-      parsed = true;
+      // The repository may have been removed while the body arrived.
+      open();
       output = await uploadPack(store, wanted, runtime);
     }
     return result(output, `application/x-${service}-result`, request.signal, report);
@@ -194,14 +202,14 @@ export async function serveGitRequest(
     if (code === "EBUSY" || code === "ESTALE")
       return failure(409, "Git repository operation conflicts with another request");
     if (code === "EABORTED") return failure(400, "Git request was aborted");
-    if (code === "ENOTFOUND")
-      return failure(404, "Git repository or requested object is unavailable");
+    if (code === "ENOTFOUND" && stage === "opening")
+      return failure(404, "Git repository is unavailable");
     if (
       ["EBADREQUEST", "EINVAL", "EINVALIDREF", "EUNSUPPORTED"].includes(code ?? "") ||
-      (code === "ECORRUPT" && !parsed)
+      (code === "ECORRUPT" && stage === "parsing")
     )
       return failure(400, "Invalid or unsupported Git request");
-    report(error);
+    void report(error);
     return failure(500, "Git server operation failed");
   }
 }
