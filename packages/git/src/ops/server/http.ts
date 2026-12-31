@@ -55,6 +55,7 @@ async function* requestBody(request: Request): AsyncGenerator<Uint8Array> {
 function responseBody(
   source: Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
   signal: AbortSignal,
+  report: (error: unknown) => void,
 ): ReadableStream<Uint8Array> {
   const iterator =
     Symbol.asyncIterator in source ? source[Symbol.asyncIterator]() : source[Symbol.iterator]();
@@ -93,6 +94,7 @@ function responseBody(
           if (!finished) {
             finished = true;
             stream.error(error);
+            report(error);
           }
           await close();
         }
@@ -110,8 +112,9 @@ function result(
   source: Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
   contentType: string,
   signal: AbortSignal,
+  report: (error: unknown) => void,
 ): Response {
-  return new Response(responseBody(source, signal), {
+  return new Response(responseBody(source, signal, report), {
     headers: { ...NO_CACHE, "Content-Type": contentType },
   });
 }
@@ -121,6 +124,15 @@ export async function serveGitRequest(
   options: GitServerOptions,
   request: Request,
 ): Promise<Response> {
+  const report = (error: unknown): void => {
+    try {
+      options.onError?.(error, request);
+    } catch {
+      // A failing observer must not change what the Git client gets.
+    }
+  };
+  // Until the request is parsed, a malformed one also fails with ECORRUPT.
+  let parsed = false;
   try {
     const url = new URL(request.url);
     const discovery = url.pathname === "/info/refs";
@@ -142,12 +154,15 @@ export async function serveGitRequest(
     }
     throwIfAborted(request.signal);
     requireCompleteRepository(store);
-    if (discovery)
+    if (discovery) {
+      parsed = true;
       return result(
         discoverServer(store, service),
         `application/x-${service}-advertisement`,
         request.signal,
+        report,
       );
+    }
     if (
       request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !==
       `application/x-${service}-request`
@@ -159,18 +174,20 @@ export async function serveGitRequest(
       signal: request.signal,
     };
     const body = requestBody(request);
-    const output =
-      service === "git-receive-pack"
-        ? await receivePack(
-            store,
-            await parseReceivePackRequest(body, {
-              maxPackBytes: options.maxPackBytes,
-              signal: request.signal,
-            }),
-            runtime,
-          )
-        : await uploadPack(store, await parseUploadPackRequest(body, request.signal), runtime);
-    return result(output, `application/x-${service}-result`, request.signal);
+    let output: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+    if (service === "git-receive-pack") {
+      const received = await parseReceivePackRequest(body, {
+        maxPackBytes: options.maxPackBytes,
+        signal: request.signal,
+      });
+      parsed = true;
+      output = await receivePack(store, received, runtime);
+    } else {
+      const wanted = await parseUploadPackRequest(body, request.signal);
+      parsed = true;
+      output = await uploadPack(store, wanted, runtime);
+    }
+    return result(output, `application/x-${service}-result`, request.signal, report);
   } catch (error) {
     const code = errorCode(error);
     if (code === "E2BIG") return failure(413, "Git request exceeds a storage or metadata limit");
@@ -179,8 +196,12 @@ export async function serveGitRequest(
     if (code === "EABORTED") return failure(400, "Git request was aborted");
     if (code === "ENOTFOUND")
       return failure(404, "Git repository or requested object is unavailable");
-    if (["EBADREQUEST", "ECORRUPT", "EINVAL", "EINVALIDREF", "EUNSUPPORTED"].includes(code ?? ""))
+    if (
+      ["EBADREQUEST", "EINVAL", "EINVALIDREF", "EUNSUPPORTED"].includes(code ?? "") ||
+      (code === "ECORRUPT" && !parsed)
+    )
       return failure(400, "Invalid or unsupported Git request");
+    report(error);
     return failure(500, "Git server operation failed");
   }
 }
@@ -195,4 +216,6 @@ export function validateServerOptions(store: SharedRepoStore, options: GitServer
     throw new GitError("EINVAL", "now must be a function");
   if (options.yieldNow !== undefined && typeof options.yieldNow !== "function")
     throw new GitError("EINVAL", "yieldNow must be a function");
+  if (options.onError !== undefined && typeof options.onError !== "function")
+    throw new GitError("EINVAL", "onError must be a function");
 }

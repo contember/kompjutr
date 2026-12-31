@@ -1,10 +1,12 @@
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { ZERO_OID } from "../../packages/git/src/common/bytes.js";
+import { CorruptError } from "../../packages/git/src/common/errors.js";
 import { createGitServer, SqliteGitDatabase } from "../../packages/git/src/index.js";
 import { bareServer, pushBytes, pushRequest, streamPushRequest } from "../helpers/bare-server.js";
 import { TestDatabase } from "../helpers/db.js";
 import { GitFixture } from "../helpers/git.js";
+import { uploadRequest } from "../helpers/server-concurrency.js";
 
 const OID = "1".repeat(40);
 
@@ -136,6 +138,59 @@ describe("Git HTTP boundary", () => {
       const unsupported = pushRequest(new Uint8Array());
       unsupported.headers.set("Content-Encoding", "br");
       expect((await fixture.server.fetch(unsupported)).status).toBe(415);
+    } finally {
+      native.dispose();
+    }
+  });
+
+  it("answers damaged storage with 500 and tells the host", async () => {
+    const seen: [unknown, string][] = [];
+    const { server, store, db } = bareServer({
+      onError(error, request) {
+        seen.push([error, new URL(request.url).pathname]);
+        throw new Error("a failing observer");
+      },
+    });
+    const malformed = pushBytes([{ oldOid: ZERO_OID, newOid: OID, ref: "refs/heads/main" }]);
+    expect((await server.fetch(pushRequest(malformed.subarray(0, 20)))).status).toBe(400);
+    expect(seen).toEqual([]);
+
+    store.setRef("refs/heads/main", store.write("blob", new TextEncoder().encode("x")));
+    const all = db.all.bind(db);
+    const iterate = db.iterate.bind(db);
+    const damaged = () => new CorruptError("injected damage");
+    db.all = (query, ...bindings) => {
+      if (query.includes("git_refs")) throw damaged();
+      return all(query, ...bindings);
+    };
+    db.iterate = (query, ...bindings) => {
+      if (query.includes("git_refs")) throw damaged();
+      return iterate(query, ...bindings);
+    };
+    const discovery = "https://git.test/info/refs?service=git-upload-pack";
+    expect((await server.fetch(new Request(discovery))).status).toBe(500);
+    expect(seen).toEqual([[damaged(), "/info/refs"]]);
+  });
+
+  it("tells the host when damaged storage cuts a response short", async () => {
+    const native = new GitFixture().init();
+    const seen: unknown[] = [];
+    const { server, db, store } = bareServer();
+    try {
+      native.write("file", "payload");
+      const oid = native.commit("initial");
+      const command = { oldOid: ZERO_OID, newOid: oid, ref: "refs/heads/main" };
+      const pushed = await server.fetch(pushRequest(pushBytes([command], native.packAll())));
+      expect(await pushed.text()).toContain("unpack ok");
+      const cold = createGitServer(new SqliteGitDatabase(db).openBareRepository(store.repoId), {
+        maxPackBytes: 1024,
+        onError: (error) => seen.push(error),
+      });
+      const response = await cold.fetch(uploadRequest(oid));
+      expect(response.status).toBe(200);
+      db.run("DELETE FROM git_pack_data");
+      await expect(response.text()).rejects.toThrow();
+      expect(seen).toEqual([expect.objectContaining({ code: "ECORRUPT" })]);
     } finally {
       native.dispose();
     }

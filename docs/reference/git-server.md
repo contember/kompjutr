@@ -34,7 +34,10 @@ only these paths after the application strips its repository mount:
 
 `receivePack: false` disables both write routes before consuming a request body.
 `maxPackBytes` is required and bounds actual incoming pack bytes, independent of
-the supplied Content-Length. HTTP gzip request decoding is supported. The
+the supplied Content-Length. `onError(error, request)` hears of a failure of the
+server itself: one answered with 500, damaged storage included, or a response
+cut short. A push whose pack cannot be stored reports `unpacker error` to the
+client instead. HTTP gzip request decoding is supported. The
 [Durable Object example](../../examples/git-server/README.md) includes repository
 routing, Basic authentication, persisted identity and alarm maintenance. Its
 tokens cover all repository names; applications own any finer access policy.

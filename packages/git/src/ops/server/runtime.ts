@@ -10,4 +10,6 @@ export interface GitServerOptions {
   readonly receivePack?: boolean;
   readonly now?: () => number;
   readonly yieldNow?: () => Promise<void>;
+  /** Told of a failure of the server itself: one answered with 500, or a response cut short. */
+  readonly onError?: (error: unknown, request: Request) => void;
 }
