@@ -34,7 +34,7 @@ const MAX_PAGE_BYTES = 1024 * 1024;
 
 const DIRTY_PAGE = `SELECT path, flags
   FROM git_index_dirty
- WHERE checkout_id = ? AND (? IS NULL OR path > ? COLLATE BINARY)
+ WHERE checkout_id = ? AND path > ? COLLATE BINARY
  ORDER BY path COLLATE BINARY LIMIT ?`;
 
 const TRACKER_STATE_ROW = new RowShape({
@@ -131,51 +131,57 @@ function insertPage(db: SqlDatabase, checkoutId: number, page: IndexTrackerDirty
   );
 }
 
+/** Split marks into pages whose JSON fits one binding; a larger mark has its own page. */
+function* markPages(marks: Iterable<IndexTrackerDirty>): Generator<IndexTrackerDirty[]> {
+  let page: IndexTrackerDirty[] = [];
+  let pageBytes = 2;
+  for (const mark of marks) {
+    const markBytes = encodedEntrySize(mark).bindingBytes + 1;
+    if (
+      page.length === MAX_PAGE_ROWS ||
+      (page.length !== 0 && pageBytes + markBytes > MAX_PAGE_BYTES)
+    ) {
+      yield page;
+      page = [];
+      pageBytes = 2;
+    }
+    page.push(mark);
+    pageBytes += markBytes;
+  }
+  if (page.length !== 0) yield page;
+}
+
 /** Make the stored marks equal `wanted`, writing only rows that differ. Consumes `wanted`. */
 function replaceDirty(db: SqlDatabase, checkoutId: number, wanted: Map<string, number>): void {
   if (wanted.size === 0) {
     db.run("DELETE FROM git_index_dirty WHERE checkout_id = ?", checkoutId);
     return;
   }
-  let after: string | null = null;
+  let after = "";
   for (;;) {
-    const stale: string[] = [];
+    const stale: IndexTrackerDirty[] = [];
     let rows = 0;
-    for (const row of db.iterate(DIRTY_PAGE, checkoutId, after, after, MAX_PAGE_ROWS)) {
+    for (const row of db.iterate(DIRTY_PAGE, checkoutId, after, MAX_PAGE_ROWS)) {
       const stored = TRACKER_DIRTY_ROW.decode(row);
       const flags = wanted.get(stored.path);
-      if (flags === undefined) stale.push(stored.path);
+      if (flags === undefined) stale.push(stored);
       else if (flags === stored.flags) wanted.delete(stored.path);
       after = stored.path;
       rows++;
     }
-    if (stale.length !== 0) {
+    for (const page of markPages(stale)) {
       db.run(
         `DELETE FROM git_index_dirty
           WHERE checkout_id = ? AND path IN (SELECT value FROM json_each(?))`,
         checkoutId,
-        JSON.stringify(stale),
+        JSON.stringify(page.map(({ path }) => path)),
       );
     }
     if (rows < MAX_PAGE_ROWS) break;
   }
 
-  let page: IndexTrackerDirty[] = [];
-  let pageBindingBytes = 2;
-  const flush = (): void => {
-    if (page.length === 0) return;
-    insertPage(db, checkoutId, page);
-    page = [];
-    pageBindingBytes = 2;
-  };
-  for (const [path, flags] of wanted) {
-    const entry = { path, flags };
-    const entryBytes = encodedEntrySize(entry).bindingBytes + 1;
-    if (page.length === MAX_PAGE_ROWS || pageBindingBytes + entryBytes > MAX_PAGE_BYTES) flush();
-    page.push(entry);
-    pageBindingBytes += entryBytes;
-  }
-  flush();
+  const missing = Array.from(wanted, ([path, flags]) => ({ path, flags }));
+  for (const page of markPages(missing)) insertPage(db, checkoutId, page);
 }
 
 export function initializeIndexTracker(db: SqlDatabase): void {
@@ -250,13 +256,13 @@ function* dirtyRows(
   checkoutId: number,
   pageRows: number,
 ): Generator<IndexTrackerDirty> {
-  let after: string | null = null;
+  let after = "";
   for (;;) {
     let ordinal = 0;
     let hasMore = false;
-    for (const row of db.iterate(DIRTY_PAGE, checkoutId, after, after, pageRows + 1)) {
+    for (const row of db.iterate(DIRTY_PAGE, checkoutId, after, pageRows + 1)) {
       const entry = TRACKER_DIRTY_ROW.decode(row);
-      if (after !== null && comparePaths(entry.path, after) <= 0) {
+      if (comparePaths(entry.path, after) <= 0) {
         throw new CorruptError("index tracker dirty rows are unordered");
       }
       if (ordinal === pageRows) {

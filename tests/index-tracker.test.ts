@@ -183,6 +183,43 @@ describe("index tracker", () => {
     expect(epoch()).toBe((sealed ?? 0) + 1);
   });
 
+  it("bounds every binding and seeks to each page when it replaces long marks", () => {
+    const db = setup();
+    addRepository(db, 1, "/repo");
+    const long = (prefix: string) =>
+      Array.from({ length: 1_000 }, (_, at) => ({
+        path: `${prefix}/${at.toString().padStart(4, "0")}/${"x".repeat(2_500)}`,
+        flags: WORKTREE_DIRTY,
+      }));
+    expect(resealIndexTracker(db, 1, TREE, long("old"))).toBe(true);
+    let largest = 0;
+    let pageQuery = "";
+    const note = (query: string, bindings: unknown[]): void => {
+      if (query.includes("SELECT path, flags")) pageQuery = query;
+      for (const value of bindings) {
+        if (typeof value === "string") largest = Math.max(largest, value.length);
+      }
+    };
+    const run = db.run.bind(db);
+    db.run = (query, ...bindings) => {
+      note(query, bindings);
+      run(query, ...bindings);
+    };
+    const iterate = db.iterate.bind(db);
+    db.iterate = (query, ...bindings) => {
+      note(query, bindings);
+      return iterate(query, ...bindings);
+    };
+
+    expect(resealIndexTracker(db, 1, TREE, long("new"))).toBe(true);
+
+    expect(largest).toBeGreaterThan(2_500);
+    expect(largest).toBeLessThanOrEqual(1024 * 1024);
+    expect(dirty(db, 1)).toEqual(long("new"));
+    const plan = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${pageQuery}`, 1, "", 1);
+    expect(plan.map(({ detail }) => detail).join()).toContain("path>?");
+  });
+
   it("rolls reseal back when an entry iterator throws or yields malformed data", () => {
     const db = setup();
     addRepository(db, 1, "/repo");
