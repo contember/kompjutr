@@ -138,6 +138,88 @@ describe("index tracker", () => {
     expect(dirty(db, 1)).toHaveLength(3);
   });
 
+  it("reseals by writing only the marks and the baseline that differ", () => {
+    const db = setup();
+    addRepository(db, 1, "/repo");
+    addRepository(db, 2, "/other");
+    const name = (at: number): string => `p/${at.toString().padStart(5, "0")}`;
+    const before = Array.from({ length: 3_500 }, (_, at) => ({
+      path: name(at),
+      flags: WORKTREE_DIRTY,
+    }));
+    expect(resealIndexTracker(db, 1, TREE, before)).toBe(true);
+    expect(resealIndexTracker(db, 2, TREE, before)).toBe(true);
+    const written = (reseal: () => void): number => {
+      const total = (): number => db.scalar<number>("SELECT total_changes()") ?? Number.NaN;
+      const start = total();
+      reseal();
+      return total() - start;
+    };
+    const epoch = (): number | undefined =>
+      db.scalar<number>(
+        "SELECT root_epoch FROM git_maintenance_control WHERE repo_id = ?",
+        sharedId(1),
+      );
+    const sealed = epoch();
+
+    expect(
+      written(() => expect(resealIndexTracker(db, 1, TREE, before.toReversed())).toBe(true)),
+    ).toBe(0);
+
+    // Every third mark goes, every third changes, and as many new ones come.
+    const after = before.flatMap(({ path, flags }, at) => {
+      if (at % 3 === 0) return [{ path: `${path}-new`, flags: INDEX_DIRTY }];
+      return [{ path, flags: at % 3 === 1 ? INDEX_DIRTY : flags }];
+    });
+    const changed = Math.ceil(3_500 / 3) * 2 + Math.ceil(3_499 / 3);
+    expect(written(() => expect(resealIndexTracker(db, 1, TREE, after)).toBe(true))).toBe(changed);
+    expect([...iterateIndexTrackerDirty(db, 1)]).toEqual(after);
+    expect([...iterateIndexTrackerDirty(db, 2)]).toEqual(before);
+    // Marks hold no object, so a maintenance run in progress is not restarted.
+    expect(epoch()).toBe(sealed);
+
+    expect(written(() => expect(resealIndexTracker(db, 1, OTHER_TREE, after)).toBe(true))).toBe(2);
+    expect(readIndexTrackerState(db, 1)).toEqual({ available: true, baselineTreeOid: OTHER_TREE });
+    expect(epoch()).toBe((sealed ?? 0) + 1);
+  });
+
+  it("bounds every binding and seeks to each page when it replaces long marks", () => {
+    const db = setup();
+    addRepository(db, 1, "/repo");
+    const long = (prefix: string) =>
+      Array.from({ length: 1_000 }, (_, at) => ({
+        path: `${prefix}/${at.toString().padStart(4, "0")}/${"x".repeat(2_500)}`,
+        flags: WORKTREE_DIRTY,
+      }));
+    expect(resealIndexTracker(db, 1, TREE, long("old"))).toBe(true);
+    let largest = 0;
+    let pageQuery = "";
+    const note = (query: string, bindings: unknown[]): void => {
+      if (query.includes("SELECT path, flags")) pageQuery = query;
+      for (const value of bindings) {
+        if (typeof value === "string") largest = Math.max(largest, value.length);
+      }
+    };
+    const run = db.run.bind(db);
+    db.run = (query, ...bindings) => {
+      note(query, bindings);
+      run(query, ...bindings);
+    };
+    const iterate = db.iterate.bind(db);
+    db.iterate = (query, ...bindings) => {
+      note(query, bindings);
+      return iterate(query, ...bindings);
+    };
+
+    expect(resealIndexTracker(db, 1, TREE, long("new"))).toBe(true);
+
+    expect(largest).toBeGreaterThan(2_500);
+    expect(largest).toBeLessThanOrEqual(1024 * 1024);
+    expect(dirty(db, 1)).toEqual(long("new"));
+    const plan = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${pageQuery}`, 1, "", 1);
+    expect(plan.map(({ detail }) => detail).join()).toContain("path>?");
+  });
+
   it("rolls reseal back when an entry iterator throws or yields malformed data", () => {
     const db = setup();
     addRepository(db, 1, "/repo");

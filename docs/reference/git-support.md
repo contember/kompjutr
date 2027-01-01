@@ -321,7 +321,8 @@ unavailable and falls back without truncating caller-visible results.
 An unfiltered eager full status pass can reseal an unavailable tracker or repair
 a complete tracker whose conservative dirty set exceeds the sparse window. It
 retains only the remaining dirty leaves, so later calls can use sparse status
-again. Its optional seed holds at most 50,000 paths. An oversized path or an
+again. A reseal writes only the marks that differ from the stored ones, so a
+repeated status writes nothing. Its optional seed holds at most 50,000 paths. An oversized path or an
 excess seed entry disables resealing for that pass without changing the status
 result. Filtered calls and the lazy `statusStream()` do not reseal the tracker.
 

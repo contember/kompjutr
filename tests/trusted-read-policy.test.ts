@@ -126,8 +126,8 @@ function ordinaryReadInventory(): ReadQuery[] {
       category: "index tracker",
       name: "dirty-path page",
       path: "packages/git/src/do-fs/indexes/index-tracker.ts",
-      start: "function* dirtyRows(",
-      end: "export function iterateIndexTrackerDirty(",
+      start: "const DIRTY_PAGE",
+      end: "const TRACKER_STATE_ROW",
     },
     {
       category: "sparse selection",
