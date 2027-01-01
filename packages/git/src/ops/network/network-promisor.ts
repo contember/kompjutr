@@ -228,6 +228,8 @@ export async function hydrateTreeBlobs(
   validateRemoteAuthOptions(options);
   validateAbortableNetworkOptions(options);
   throwIfAborted(options.signal);
+  // Only a partial clone leaves promises; any other repository is spared the tree walk.
+  if (!repo.store.hasPromisedBlobs()) return;
   for (;;) {
     const promised = new Set<string>();
     let candidates: string[] = [];
