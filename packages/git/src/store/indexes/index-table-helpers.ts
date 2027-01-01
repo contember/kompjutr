@@ -323,6 +323,7 @@ export function* scanIndexOwned(
   let persistedOrdinal = 0;
   for (;;) {
     requireActive();
+    // SQLite cannot seek on the alternatives, so a prefix scan repeats them as one range.
     const query =
       source.kind === "checkout"
         ? prefix === undefined || prefix === ""
@@ -338,6 +339,7 @@ export function* scanIndexOwned(
                 WHERE entry.checkout_id = ?
                   AND (entry.path > ? OR (entry.path = ? AND entry.stage > ?))
                   AND (entry.path = ? OR (entry.path >= ? AND entry.path < ?))
+                  AND entry.path >= ? AND entry.path < ?
                 ORDER BY entry.path, entry.stage LIMIT ?`
         : prefix === undefined || prefix === ""
           ? `SELECT entry.path, entry.stage, entry.mode, entry.oid,
@@ -352,6 +354,7 @@ export function* scanIndexOwned(
                 WHERE entry.repo_id = ? AND entry.name = ?
                   AND (entry.path > ? OR (entry.path = ? AND entry.stage > ?))
                   AND (entry.path = ? OR (entry.path >= ? AND entry.path < ?))
+                  AND entry.path >= ? AND entry.path < ?
                 ORDER BY entry.path, entry.stage LIMIT ?`;
     const bindings: (string | number)[] =
       source.kind === "checkout"
@@ -365,6 +368,8 @@ export function* scanIndexOwned(
               prefix,
               `${prefix}/`,
               nextPrefix(`${prefix}/`),
+              comparePaths(path, prefix) > 0 ? path : prefix,
+              nextPrefix(`${prefix}/`),
               pageSize,
             ]
         : prefix === undefined || prefix === ""
@@ -377,6 +382,8 @@ export function* scanIndexOwned(
               stage,
               prefix,
               `${prefix}/`,
+              nextPrefix(`${prefix}/`),
+              comparePaths(path, prefix) > 0 ? path : prefix,
               nextPrefix(`${prefix}/`),
               pageSize,
             ];

@@ -9,7 +9,7 @@ import {
 import { joinSorted } from "../../common/streams.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { applyIndexOwned } from "../../store/checkout/checkout.js";
-import { type IndexStore, indexScanOwned } from "../../store/index.js";
+import { type IndexScanOptions, type IndexStore, indexScanOwned } from "../../store/index.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import type { Worktree } from "../worktree/worktree.js";
@@ -442,7 +442,7 @@ function trackedDirectories(index: IndexStore): (path: string) => boolean {
     let parent = gitParentPath(path);
     while (parent !== "" && !directories.has(parent)) {
       if (directories.size >= ADD_MAX_ROWS_PER_STREAM)
-        return (path) => isTrackedPrefix(index, path);
+        return (path) => isTrackedDirectory(index, path);
       directories.add(parent);
       parent = gitParentPath(parent);
     }
@@ -450,9 +450,18 @@ function trackedDirectories(index: IndexStore): (path: string) => boolean {
   return (path) => directories.has(path);
 }
 
+/** Whether the index holds a path below this one; the scan starts past siblings such as `a-b`. */
+function isTrackedDirectory(index: IndexStore, path: string): boolean {
+  return hasIndexRow(index, { prefix: path, after: { path: `${path}/`, stage: 3 }, pageSize: 1 });
+}
+
 /** Whether the index holds the path, or one below it. */
 function isTrackedPrefix(index: IndexStore, path: string): boolean {
-  const entries = indexScanOwned(index, { prefix: path, pageSize: 1 });
+  return hasIndexRow(index, { prefix: path, pageSize: 1 });
+}
+
+function hasIndexRow(index: IndexStore, options: IndexScanOptions): boolean {
+  const entries = indexScanOwned(index, options);
   try {
     return entries.next().done !== true;
   } finally {
