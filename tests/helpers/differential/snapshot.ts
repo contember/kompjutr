@@ -4,18 +4,15 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
-import type { LocalWorkspace } from "@kompjutr/local";
 import { comparePaths } from "../../../packages/git/src/common/streams.js";
 import type { GitContext } from "../../../packages/git/src/ops/core/context.js";
 import { openRepository } from "../../../packages/git/src/ops/core/context.js";
 import { SqliteGitDatabase } from "../../../packages/git/src/store/index.js";
 import type { GitFixture } from "../git.js";
 import { type DiskEntry, readDisk } from "./disk.js";
+import { type Engine, FIXED_TIME } from "./engine.js";
 
 export type Operation = "merge" | "cherry-pick" | "revert" | "rebase" | null;
-
-/** Both sides commit at this instant, so equal commits get equal OIDs. */
-export const FIXED_TIME = 1_577_836_800_000; // 2020-01-01T00:00:00Z
 
 export function gitOperation(fixture: GitFixture): Operation {
   const at = (path: string): boolean => existsSync(join(fixture.dir, ".git", path));
@@ -53,32 +50,31 @@ function sortedRefs(refs: string[]): string[] {
  * A fresh database handle per snapshot, so a reader never answers from a
  * cache the operation under test populated.
  */
-function probe(workspace: LocalWorkspace): GitContext {
+function probe(engine: Engine): GitContext {
   return {
-    database: new SqliteGitDatabase(workspace.database),
-    worktree: workspace.drive,
+    database: new SqliteGitDatabase(engine.database),
+    worktree: engine.worktree,
     now: () => FIXED_TIME,
     timezoneOffset: () => 0,
   };
 }
 
-export function kompjutrOperation(workspace: LocalWorkspace): Operation {
-  return openRepository(probe(workspace), "/").checkout.readOperationState()?.kind ?? null;
+export function kompjutrOperation(engine: Engine): Operation {
+  return openRepository(probe(engine), "/").checkout.readOperationState()?.kind ?? null;
 }
 
 export async function snapshotKompjutr(
-  workspace: LocalWorkspace,
-  root: string,
+  engine: Engine,
   origin: GitFixture | null,
 ): Promise<Snapshot> {
-  const repo = openRepository(probe(workspace), "/");
+  const repo = openRepository(probe(engine), "/");
   let head: string | null = null;
   try {
     head = repo.head().oid;
   } catch {
     head = null;
   }
-  const status = await workspace.git.runCli({ argv: ["status", "--porcelain=v2"], cwd: "/" });
+  const status = await engine.git.runCli({ argv: ["status", "--porcelain=v2"], cwd: "/" });
   const refs = sortedRefs(
     repo.store
       .listRefs("refs/")
@@ -87,7 +83,7 @@ export async function snapshotKompjutr(
   );
   return {
     head,
-    branch: (await workspace.git.currentBranch({ fullname: true })) ?? null,
+    branch: (await engine.git.currentBranch({ fullname: true })) ?? null,
     refs,
     index: [...repo.checkout.indexScan()].map(
       (entry) => `${entry.mode.toString(8)} ${entry.oid} ${entry.stage}\t${entry.path}`,
@@ -96,16 +92,16 @@ export async function snapshotKompjutr(
       status.exitCode === 0
         ? status.stdout.trimEnd()
         : `exit ${status.exitCode}: ${status.stderr.trimEnd()}`,
-    worktree: readDisk(root),
+    worktree: engine.read(),
     operation: repo.checkout.readOperationState()?.kind ?? null,
-    upstreams: await kompjutrUpstreams(workspace, refs),
+    upstreams: await kompjutrUpstreams(engine, refs),
     originRefs: origin === null ? [] : gitRefs(origin),
   };
 }
 
-async function kompjutrUpstreams(workspace: LocalWorkspace, refs: string[]): Promise<string[]> {
+async function kompjutrUpstreams(engine: Engine, refs: string[]): Promise<string[]> {
   const read = async (path: string): Promise<string> => {
-    const value = await workspace.git.configGet({ path });
+    const value = await engine.git.configGet({ path });
     return typeof value === "string" ? value : "-";
   };
   const out: string[] = [];

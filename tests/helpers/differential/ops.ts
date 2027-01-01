@@ -2,6 +2,8 @@
 // so a shrunk failing sequence prints as a repro that pastes straight into a
 // regression test.
 
+import type { EngineKind } from "./engine.js";
+
 /** File bytes: readable text, or arbitrary bytes as hex. */
 export type Content = { text: string } | { hex: string };
 
@@ -61,6 +63,8 @@ export type WorldStart = "init" | "clone";
 
 export interface Scenario {
   start: WorldStart;
+  /** The kompjutr composition; the local one when absent. */
+  engine?: EngineKind;
   ops: Op[];
 }
 
@@ -71,5 +75,5 @@ export function contentBytes(content: Content): Buffer {
 /** One line per op, for failure reports. */
 export function describeScenario(scenario: Scenario): string {
   const lines = scenario.ops.map((op, index) => `  ${index + 1}. ${JSON.stringify(op)}`);
-  return [`start: ${scenario.start}`, ...lines].join("\n");
+  return [`start: ${scenario.start}, engine: ${scenario.engine ?? "local"}`, ...lines].join("\n");
 }

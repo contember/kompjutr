@@ -1,6 +1,7 @@
 // Play a scenario on both sides and stop at the first divergence; generate
 // one online from a seed; shrink a failing one to a minimal repro.
 
+import type { EngineKind } from "./engine.js";
 import { Generator, viewOf } from "./generate.js";
 import { knownDivergence } from "./known.js";
 import { describeScenario, type Op, type Scenario, type WorldStart } from "./ops.js";
@@ -68,7 +69,7 @@ async function step(world: DifferentialWorld, ops: Op[], history: Snapshot[]): P
     return { divergence: { ...at, field: "outcome", fields: ["outcome"], kompjutr, git } };
   }
   const origin = world.origins;
-  const left = await snapshotKompjutr(world.workspace, world.root, origin?.kompjutr ?? null);
+  const left = await snapshotKompjutr(world.engine, origin?.kompjutr ?? null);
   const right = gitSnapshot(world);
   const differences = compareSnapshots(left, right);
   const first = differences[0];
@@ -91,7 +92,7 @@ function gitSnapshot(world: DifferentialWorld): Snapshot {
 
 /** Replay a fixed op list. */
 export async function play(scenario: Scenario): Promise<Divergence | null> {
-  const world = await createWorld(scenario.start);
+  const world = await createWorld(scenario.start, scenario.engine);
   try {
     const history = [gitSnapshot(world)];
     for (let index = 0; index < scenario.ops.length; index++) {
@@ -110,10 +111,14 @@ export function startFor(seed: number): WorldStart {
 }
 
 /** Generate `length` ops from `seed`, each drawn from the state so far. */
-export async function explore(seed: number, length: number): Promise<PlayResult> {
+export async function explore(
+  seed: number,
+  length: number,
+  engine: EngineKind = "local",
+): Promise<PlayResult> {
   const start = startFor(seed);
   const generator = new Generator(seed, start);
-  const world = await createWorld(start);
+  const world = await createWorld(start, engine);
   const ops: Op[] = [];
   try {
     let prior = gitSnapshot(world);
@@ -122,12 +127,12 @@ export async function explore(seed: number, length: number): Promise<PlayResult>
       ops.push(generator.next(viewOf(prior)));
       const result = await step(world, ops, history);
       if (result.divergence !== null) {
-        return { scenario: { start, ops }, divergence: result.divergence };
+        return { scenario: { start, engine, ops }, divergence: result.divergence };
       }
       prior = result.after;
       history.push(prior);
     }
-    return { scenario: { start, ops }, divergence: null };
+    return { scenario: { start, engine, ops }, divergence: null };
   } finally {
     await world.dispose();
   }
@@ -277,11 +282,14 @@ export function report(seed: number, original: PlayResult, shrunk: PlayResult): 
   ].join("\n");
 }
 
-/** Fail with the divergence when the scenario does not play identically. */
+const ENGINES: readonly EngineKind[] = ["local", "durable-object"];
+
+/** Fail with the divergence when the scenario does not play identically on either composition. */
 export async function expectAgreement(scenario: Scenario): Promise<void> {
-  const divergence = await play(scenario);
-  if (divergence !== null) {
+  for (const engine of ENGINES) {
+    const divergence = await play({ ...scenario, engine });
+    if (divergence === null) continue;
     const { prior: _prior, history: _history, after: _after, ...shown } = divergence;
-    throw new Error(`kompjutr diverged from git:\n${JSON.stringify(shown, null, 1)}`);
+    throw new Error(`kompjutr (${engine}) diverged from git:\n${JSON.stringify(shown, null, 1)}`);
   }
 }

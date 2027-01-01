@@ -1,9 +1,8 @@
-// Each op on kompjutr's local composition, through the typed API or the
+// Each op on a kompjutr composition, through the typed API or the
 // strict argv runner where the typed API has no matching shape.
 
-import type { LocalWorkspace } from "@kompjutr/local";
 import type { Git } from "../../../packages/git/src/client.js";
-import { movePath, removePath, writeFile, writeSymlink } from "./disk.js";
+import type { Engine } from "./engine.js";
 import { contentBytes, type Op } from "./ops.js";
 import { CLEAN, EMPTY, type Outcome, STOPPED } from "./outcome.js";
 import { kompjutrOperation } from "./snapshot.js";
@@ -37,18 +36,18 @@ function replayed(result: { outcome: string }, pending: boolean): Outcome {
   return CLEAN;
 }
 
-export async function applyKompjutr(workspace: LocalWorkspace, op: Op): Promise<Outcome> {
-  const { git, root } = workspace;
-  const pending = (): boolean => kompjutrOperation(workspace) !== null;
+export async function applyKompjutr(engine: Engine, op: Op): Promise<Outcome> {
+  const { git } = engine;
+  const pending = (): boolean => kompjutrOperation(engine) !== null;
   switch (op.op) {
     case "write":
-      writeFile(root, op.path, contentBytes(op.content), op.executable === true);
+      engine.write(op.path, contentBytes(op.content), op.executable === true);
       return CLEAN;
     case "remove":
-      removePath(root, op.path);
+      engine.remove(op.path);
       return CLEAN;
     case "symlink":
-      writeSymlink(root, op.path, op.target);
+      engine.symlink(op.path, op.target);
       return CLEAN;
     case "add":
       await git.add({ paths: op.paths });
@@ -67,7 +66,7 @@ export async function applyKompjutr(workspace: LocalWorkspace, op: Op): Promise<
     case "mv":
       // kompjutr has no `mv`; a rename on disk staged by path is what a
       // caller does instead, and both sides do exactly that.
-      movePath(root, op.from, op.to);
+      engine.move(op.from, op.to);
       await git.add({ paths: [op.from, op.to] });
       return CLEAN;
     case "commit":
