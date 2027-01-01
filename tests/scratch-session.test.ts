@@ -1,0 +1,151 @@
+// A scratch index that loads a tree, adds the whole worktree and writes the result
+// without storing index rows, and every use that makes it store them.
+
+import { afterEach, describe, expect, it } from "vitest";
+import { createEngine, type Engine } from "./helpers/differential/engine.js";
+import type { Op } from "./helpers/differential/ops.js";
+import { expectAgreement } from "./helpers/differential/run.js";
+
+const write = (path: string, text: string): Op => ({ op: "write", path, content: { text } });
+const SNAPSHOT: Op[] = [
+  { op: "snapshot", name: "head", ref: "HEAD" },
+  { op: "snapshot", name: "older", ref: "HEAD~1" },
+  { op: "snapshot", name: "tracked", ref: "HEAD", update: true },
+];
+const BASE: Op[] = [
+  write("a.txt", "a\n"),
+  write("dir/x.txt", "x\n"),
+  write("dir/sub/y.txt", "y\n"),
+  write("gone/only.txt", "o\n"),
+  { op: "addAll" },
+  { op: "commit", message: "one" },
+  write("dir/x.txt", "x2\n"),
+  write("new.txt", "n\n"),
+  { op: "addAll" },
+  { op: "commit", message: "two" },
+];
+
+const engines: Engine[] = [];
+afterEach(() => {
+  for (const engine of engines.splice(0)) engine.dispose();
+});
+
+async function repository(files: number): Promise<Engine> {
+  const engine = createEngine("durable-object");
+  engines.push(engine);
+  await engine.git.init();
+  for (let at = 0; at < files; at++) {
+    engine.write(`d${at % 40}/f${at}.txt`, Buffer.from(`${at}\n`), false);
+  }
+  await engine.git.add({ paths: [], all: true });
+  await engine.git.commit({ message: "one" });
+  engine.write("d1/f1.txt", Buffer.from("changed\n"), false);
+  return engine;
+}
+
+const scratchRows = (engine: Engine): unknown =>
+  engine.database.scalar("SELECT count(*) FROM git_scratch_index_entries");
+
+describe("scratch index session", () => {
+  it.each<[string, Op[]]>([
+    ["nothing changed", []],
+    [
+      "an edit, a new file and a removal",
+      [write("a.txt", "a2\n"), write("dir/sub/new/z.txt", "z\n"), { op: "remove", path: "gone" }],
+    ],
+    ["a file where a directory was", [{ op: "remove", path: "dir" }, write("dir", "f\n")]],
+    [
+      "a directory where a file was",
+      [{ op: "remove", path: "a.txt" }, write("a.txt/inner", "i\n")],
+    ],
+    [
+      "a symlink and a mode",
+      [
+        { op: "symlink", path: "a.txt", target: "new.txt" },
+        { op: "write", path: "new.txt", content: { text: "n\n" }, executable: true },
+      ],
+    ],
+    [
+      "ignored files, one of them tracked",
+      [
+        write(".gitignore", "*.log\nx.txt\n"),
+        write("dir/run.log", "log\n"),
+        write("dir/x.txt", "x3\n"),
+      ],
+    ],
+    [
+      "staged changes the worktree no longer has",
+      [write("a.txt", "staged\n"), { op: "addAll" }, write("a.txt", "a\n")],
+    ],
+    ["a path dropped from the index only", [{ op: "rm", paths: ["a.txt"], cached: true }]],
+  ])("writes git's tree over %s", async (_name, change) => {
+    await expectAgreement({ start: "init", ops: [...BASE, ...change, ...SNAPSHOT] });
+  });
+
+  it("stores no index row for a snapshot and reads only what changed", async () => {
+    const cost = async (files: number): Promise<number> => {
+      const engine = await repository(files);
+      await engine.git.status();
+      const before = engine.rowsReturned();
+      await engine.git.withScratchIndex({ name: "s" }, (index) => {
+        index.readTree({ tree: "HEAD" });
+        index.add({ paths: [], all: true });
+        index.writeTree();
+        expect(scratchRows(engine)).toBe(0);
+      });
+      return engine.rowsReturned() - before;
+    };
+    const small = await cost(400);
+    // The edited directory itself is ten times larger: 10 against 100 entries.
+    expect(await cost(4_000)).toBeLessThan(small + 500);
+  });
+
+  it("restarts the grace period of an unchanged tree", async () => {
+    const engine = await repository(50);
+    await engine.git.add({ paths: [], all: true });
+    await engine.git.commit({ message: "two" });
+    await engine.git.status();
+    const head = await engine.git.revParse({ ref: "HEAD^{tree}" });
+    const candidates = (): unknown =>
+      engine.database.scalar("SELECT count(*) FROM git_loose_gc_candidates WHERE oid = ?", head);
+    engine.database.run(
+      `INSERT INTO git_loose_gc_candidates (repo_id, oid, unreachable_since_ms)
+       SELECT repo_id, oid, 0 FROM git_objects WHERE oid = ?`,
+      head,
+    );
+    expect(candidates()).toBe(1);
+    await engine.git.withScratchIndex({ name: "s" }, (index) => {
+      index.readTree({ tree: "HEAD" });
+      index.add({ paths: [], all: true });
+      expect(index.writeTree()).toBe(head);
+      expect(scratchRows(engine)).toBe(0);
+    });
+    expect(candidates()).toBe(0);
+  });
+
+  it("gives the same tree once the rows are stored", async () => {
+    const engine = await repository(400);
+    engine.write("d2/new.txt", Buffer.from("new\n"), false);
+    engine.remove("d3/f3.txt");
+    const trees = await engine.git.withScratchIndex({ name: "s" }, (index) => {
+      index.readTree({ tree: "HEAD" });
+      index.add({ paths: [], all: true });
+      const deferred = index.writeTree();
+      // A second add needs the rows.
+      index.add({ paths: ["d1"] });
+      expect(scratchRows(engine)).toBe(400);
+      const stored = index.writeTree();
+      index.readTree({ tree: "HEAD" });
+      const reloaded = index.writeTree();
+      index.add({ paths: ["."] });
+      const walked = index.writeTree();
+      index.readTree({ empty: true });
+      const empty = index.writeTree();
+      return { deferred, stored, reloaded, walked, empty };
+    });
+    expect(trees.stored).toBe(trees.deferred);
+    expect(trees.walked).toBe(trees.deferred);
+    expect(trees.reloaded).toBe(await engine.git.revParse({ ref: "HEAD^{tree}" }));
+    expect(trees.empty).toBe("4b825dc642cb6eb9a060e54bf8d69288fbee4904");
+  });
+});

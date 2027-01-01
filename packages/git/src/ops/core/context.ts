@@ -5,6 +5,7 @@ import type {
   CommitTreeSnapshotSource,
   SelectedPathSource,
   SparseWorkspaceSource,
+  TreeDirectorySource,
 } from "../../store/core/contracts.js";
 import type { SqliteGitDatabase } from "../../store/index.js";
 import type { SparseIndexTracker } from "../../store/sparse/capability.js";
@@ -78,6 +79,7 @@ export interface GitContext {
   sparseWorkspace?: SparseWorkspaceSource;
   selectedPaths?: SelectedPathSource;
   commitTrees?: CommitTreeSnapshotSource;
+  treeDirectories?: TreeDirectorySource;
   http?: GitHttpClient;
   /** Reacquire credentials when a later read hydrates blobs from a promisor remote. */
   promisorAuth?: AuthCallback;

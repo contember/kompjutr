@@ -750,35 +750,32 @@ describe("SQLite sparse workspace source", () => {
     ).toBe(true);
   });
 
-  it("returns unavailable before retaining the global snapshot result's 1001st row", () => {
+  it("reads directories past 1000 entries and is unavailable past the entry bound", () => {
     const workspace = makeRepo("/");
-    workspace.repo.store.configSet("user.name", "Fixture");
-    workspace.repo.store.configSet("user.email", "fixture@example.com");
-    const paths = Array.from(
-      { length: 1_000 },
-      (_, index) => `f${index.toString().padStart(4, "0")}.txt`,
-    );
-    workspace.worktree.writeFiles(
-      paths.map((path) => ({ path: `/${path}`, bytes: new Uint8Array([1]) })),
-    );
-    add(workspace.repo, workspace.worktree, { paths: [], all: true });
-    commit(workspace.context, workspace.repo, { message: "wide tree" });
-    const baseline = workspace.repo.headTree();
-    if (baseline === null) throw new Error("missing wide-tree baseline");
-    expect(
-      resealIndexTracker(workspace.database.db, workspace.repo.checkout.checkoutId, baseline, [
-        { path: paths[0] ?? "", flags: INDEX_DIRTY },
-      ]),
-    ).toBe(true);
-
-    expect(
-      createSqliteSparseCapability(workspace.database.db).commitTrees.snapshot({
+    const blob = workspace.repo.store.write("blob", new Uint8Array([1]));
+    const available = (entries: number): boolean => {
+      const tree = workspace.repo.store.write(
+        "tree",
+        serializeTree(
+          Array.from({ length: entries }, (_, at) => ({
+            mode: "100644",
+            name: `f${at.toString().padStart(5, "0")}`,
+            oid: blob,
+          })),
+        ),
+      );
+      const source = createSqliteSparseCapability(workspace.database.db).treeDirectories;
+      const read = source.read({
         repoId: workspace.repo.store.repoId,
-        checkoutId: workspace.repo.checkout.checkoutId,
-        root: "/",
-        baselineTreeOid: baseline,
-      }),
-    ).toEqual({ available: false });
+        treeOid: tree,
+        paths: ["f00001"],
+      });
+      if (read.available) expect(read.directories[0]?.entries).toHaveLength(entries);
+      return read.available;
+    };
+    expect(available(1_001)).toBe(true);
+    expect(available(32_768)).toBe(true);
+    expect(available(32_769)).toBe(false);
   });
 
   it("admits exactly 1000 aggregate dirty and directory rows, then rejects the first excess", () => {

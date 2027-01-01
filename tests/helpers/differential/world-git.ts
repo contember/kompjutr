@@ -1,5 +1,7 @@
 // Each op on the real git binary.
 
+import { join } from "node:path";
+
 import type { GitFixture } from "../git.js";
 import { movePath, removePath, writeFile, writeSymlink } from "./disk.js";
 import { contentBytes, type Op } from "./ops.js";
@@ -50,6 +52,22 @@ export function applyGit(fixture: GitFixture, op: Op): Outcome {
       return run(fixture, op, ["add", "--", ...op.paths]);
     case "addAll":
       return run(fixture, op, ["add", op.update === true ? "--update" : "--all"]);
+    case "snapshot": {
+      const parent = fixture.gitResult("rev-parse", "--verify", "-q", `${op.ref}^{commit}`);
+      if (parent.status !== 0) return { kind: "failed", detail: "no such commit" };
+      const at = parent.stdout.trim();
+      const index = { GIT_INDEX_FILE: join(root, ".git", "snapshot-index") };
+      const git = (...args: string[]): string => {
+        const result = fixture.gitInputResultWithEnv("", index, ...args);
+        if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+        return result.stdout.trim();
+      };
+      git("read-tree", at);
+      git("add", op.update === true ? "--update" : "--all");
+      const commit = git("commit-tree", git("write-tree"), "-p", at, "-m", "s");
+      git("update-ref", `refs/snapshots/${op.name}`, commit);
+      return CLEAN;
+    }
     case "rm": {
       const args = ["rm", "-q"];
       if (op.cached === true) args.push("--cached");

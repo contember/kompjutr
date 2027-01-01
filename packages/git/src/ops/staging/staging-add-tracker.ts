@@ -1,9 +1,14 @@
 import { hasErrorCode } from "../../common/errors.js";
+import { comparePaths, gitParentPath } from "../../common/paths.js";
 import type { SparseWorkspaceRow, SparseWorkspaceSource } from "../../store/core/contracts.js";
 import type { IndexEntry } from "../../store/index.js";
 import type { Repository } from "../repository/repository.js";
 import { hydrateSparseCandidates, sparseCandidatePaths } from "../worktree/sparse-candidates.js";
 import type { WorktreePath } from "../worktree/worktree-io.js";
+import type { AddSources } from "./staging-add.js";
+import { addIndexSource } from "./staging-add-stage.js";
+
+const GITLINK = 0o160000;
 
 export interface TrackedAddSources {
   index: IndexEntry[];
@@ -55,4 +60,51 @@ function trackedRows(rows: readonly SparseWorkspaceRow[]): TrackedAddSources {
     }
   }
   return sources;
+}
+
+/**
+ * The same candidates against `tree` in place of the checkout's index, for a scratch
+ * index loaded from it. Null also where a gitlink changed or a new file lies below one,
+ * which only the stored rows can tell apart.
+ */
+export function treeAddSources(
+  repo: Repository,
+  source: SparseWorkspaceSource | undefined,
+  tree: string,
+): AddSources | null {
+  if (source === undefined) return null;
+  try {
+    const { checkoutId } = repo.checkout;
+    const state = source.readState(checkoutId);
+    if (!state.available) return null;
+    const baseline = state.baselineTreeOid;
+    const paths = sparseCandidatePaths(repo, source.dirtyPaths(checkoutId), baseline, tree);
+    if (paths === null) return null;
+    const rows = hydrateSparseCandidates(repo, source, baseline, tree, paths);
+    if (rows === null) return null;
+    const entries: IndexEntry[] = [];
+    for (const { path, current, index } of rows) {
+      if (current?.mode === "160000" || index.some((entry) => entry.mode === GITLINK)) return null;
+      if (current === null) continue;
+      const mode = Number.parseInt(current.mode, 8);
+      entries.push({ path, stage: 0, mode, oid: current.oid, size: null, mtime: null, ino: null });
+    }
+    const above = new Set<string>();
+    for (const row of rows) {
+      if (row.current !== null) continue;
+      for (let parent = gitParentPath(row.path); parent !== ""; parent = gitParentPath(parent)) {
+        if (above.has(parent)) break;
+        above.add(parent);
+      }
+    }
+    if (above.size > 0) {
+      const sorted = [...above].sort(comparePaths);
+      const parents = hydrateSparseCandidates(repo, source, baseline, tree, sorted);
+      if (parents === null || parents.some((row) => row.current?.mode === "160000")) return null;
+    }
+    return { index: addIndexSource(entries, undefined), worktree: trackedRows(rows).worktree };
+  } catch (error) {
+    if (hasErrorCode(error, "E2BIG")) return null;
+    throw error;
+  }
 }

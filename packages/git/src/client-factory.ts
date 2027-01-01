@@ -40,6 +40,7 @@ function createGitClient(binding: GitWorkspaceBinding, options: CreateGitOptions
     context.sparseWorkspace = sparse.workspace;
     context.selectedPaths = sparse.selected;
     context.commitTrees = sparse.commitTrees;
+    context.treeDirectories = sparse.treeDirectories;
   }
   const yieldNow = options.yieldNow ?? binding.yieldNow;
   if (yieldNow !== undefined) context.yieldNow = yieldNow;

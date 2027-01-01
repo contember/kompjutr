@@ -3,6 +3,7 @@ import type {
   CommitTreeSnapshotSource,
   SelectedPathSource,
   SparseWorkspaceSource,
+  TreeDirectorySource,
 } from "../core/contracts.js";
 
 export interface SparseTrackerSeedEntry {
@@ -33,4 +34,5 @@ export interface SparseCapability {
   workspace: SparseWorkspaceSource;
   selected: SelectedPathSource;
   commitTrees: CommitTreeSnapshotSource;
+  treeDirectories: TreeDirectorySource;
 }
