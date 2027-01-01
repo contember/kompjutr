@@ -20,7 +20,7 @@ import type {
 } from "../core/contracts.js";
 import type { PackStore } from "../pack/packs.js";
 import { createObjectWriteBatch, writeObjects } from "./objects-batch.js";
-import { awaitsCollection, freshenObjects } from "./objects-freshen.js";
+import { freshenObjects, treeAwaitsCollection } from "./objects-freshen.js";
 import {
   hasAllObjects,
   hasObject,
@@ -182,8 +182,8 @@ export class ObjectTable {
     freshenObjects(this.#context, oids);
   }
 
-  awaitsCollection(oid: string): boolean {
-    return awaitsCollection(this.#context, oid);
+  treeAwaitsCollection(tree: string): boolean {
+    return treeAwaitsCollection(this.#context, tree);
   }
 
   /**

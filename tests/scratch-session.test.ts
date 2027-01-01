@@ -5,9 +5,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { serializeTree } from "../packages/git/src/common/objects.js";
 import { Repository } from "../packages/git/src/ops/repository/repository.js";
 import { SqliteGitDatabase } from "../packages/git/src/store/index.js";
+import { sharedRepoStoreMutations } from "../packages/git/src/store/repository/shared.js";
 import { createEngine, type Engine } from "./helpers/differential/engine.js";
 import type { Op } from "./helpers/differential/ops.js";
 import { expectAgreement } from "./helpers/differential/run.js";
+import { blobObject, packOf, treeObject } from "./helpers/fetch-pack.js";
+import { slices } from "./helpers/git.js";
 
 const write = (path: string, text: string): Op => ({ op: "write", path, content: { text } });
 const SNAPSHOT: Op[] = [
@@ -128,6 +131,60 @@ describe("scratch index session", () => {
       expect(scratchRows(engine)).toBe(50);
     });
     expect(candidates()).toBe(0);
+  });
+
+  it.each([
+    ["subtree", "HEAD:d1"],
+    ["blob", "HEAD:d1/f1.txt"],
+  ])(
+    "leaves HEAD's tree to the full write while maintenance counts down on a %s",
+    async (_, ref) => {
+      const engine = await repository(50);
+      await engine.git.add({ paths: [], all: true });
+      await engine.git.commit({ message: "two" });
+      await engine.git.status();
+      const reused = await engine.git.revParse({ ref });
+      const candidates = (): unknown =>
+        engine.database.scalar(
+          "SELECT count(*) FROM git_loose_gc_candidates WHERE oid = ?",
+          reused,
+        );
+      engine.database.run(
+        `INSERT INTO git_loose_gc_candidates (repo_id, oid, unreachable_since_ms)
+       SELECT repo_id, oid, 0 FROM git_objects WHERE oid = ?`,
+        reused,
+      );
+      expect(candidates()).toBe(1);
+      await engine.git.withScratchIndex({ name: "s" }, (index) => {
+        index.readTree({ tree: "HEAD" });
+        index.add({ paths: [], all: true });
+        index.writeTree();
+      });
+      expect(candidates()).toBe(0);
+    },
+  );
+
+  it("finds a pack maintenance counts down on below a loose tree", async () => {
+    const engine = await repository(1);
+    const database = new SqliteGitDatabase(engine.database);
+    const store = database.openCheckout(database.findCheckout("/") ?? expect.fail("no checkout"));
+    const file = blobObject("packed\n");
+    const below = treeObject([{ mode: "100644", name: "f", oid: file.oid }]);
+    const named = await store.packs.ingest(slices(packOf([file, below]), 1024));
+    const other = await store.packs.ingest(slices(packOf([blobObject("other\n")]), 1024));
+    const root = store.write("tree", serializeTree([{ mode: "40000", name: "d", oid: below.oid }]));
+    const awaits = (packId: number): boolean => {
+      engine.database.run("DELETE FROM git_pack_gc_candidates");
+      engine.database.run(
+        `INSERT INTO git_pack_gc_candidates (repo_id, pack_id, unreachable_since_ms)
+         VALUES (?, ?, 0)`,
+        store.repoId,
+        packId,
+      );
+      return sharedRepoStoreMutations(store.shared).objectTableOwned().treeAwaitsCollection(root);
+    };
+    expect(awaits(other.packId)).toBe(false);
+    expect(awaits(named.packId)).toBe(true);
   });
 
   it("leaves a tree that is not HEAD's to the full write", async () => {
