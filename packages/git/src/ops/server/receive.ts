@@ -12,7 +12,7 @@ import {
   rejectUnpublishedPack,
 } from "../../store/refs/server-publication.js";
 import { requireCompleteRepository } from "../../store/transfer/lifetime.js";
-import type { ServerRuntime } from "./runtime.js";
+import { isRepositoryGone, type ServerRuntime } from "./runtime.js";
 
 async function* replayFirst(
   first: Uint8Array,
@@ -39,6 +39,8 @@ export async function receivePack(
   let unpack = "ok";
   let pending: { packId: number; generation: number } | undefined;
   let published = false;
+  // Damage found while no client pack is involved is the server's own.
+  let ownStorage = true;
   try {
     const metadata = {
       actor: { name: "Git server", email: "git@localhost" },
@@ -49,8 +51,10 @@ export async function receivePack(
     throwIfAborted(runtime.signal);
     requireCompleteRepository(store);
     const iterator = request.pack[Symbol.asyncIterator]();
+    ownStorage = false;
     const first = await iterator.next();
     if (first.done === true) {
+      ownStorage = true;
       throwIfAborted(runtime.signal);
       statuses = publishServerRefs(store, request.commands, metadata);
     } else {
@@ -63,6 +67,7 @@ export async function receivePack(
             pending = { packId, generation: pendingPackGeneration(store, packId) };
           },
           published(result) {
+            ownStorage = true;
             statuses = publishServerRefs(store, request.commands, metadata, result.packId);
             rejectUnpublishedPack(statuses);
           },
@@ -73,6 +78,8 @@ export async function receivePack(
   } catch (error) {
     if (!hasErrorCode(error, "ERECEIVEREJECTED")) {
       const code = errorCode(error);
+      if (ownStorage && code === "ECORRUPT") throw error;
+      if (code === "ENOTFOUND" && isRepositoryGone(store)) throw error;
       if (!["ECORRUPT", "EINVAL", "ENOTFOUND", "EUNSUPPORTED"].includes(code ?? "")) throw error;
       unpack = "invalid pack or incomplete object closure";
       statuses = request.commands.map(({ ref }) => ({ ref, error: "unpacker error" }));

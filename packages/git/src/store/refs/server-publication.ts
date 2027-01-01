@@ -1,5 +1,5 @@
 import { ZERO_OID } from "../../common/bytes.js";
-import { GitError } from "../../common/errors.js";
+import { GitError, hasErrorCode } from "../../common/errors.js";
 import { comparePaths, gitParentPath, isNestedPath } from "../../common/paths.js";
 import { int, oneOf, RowShape, text } from "../../common/rows.js";
 import type { ReceivePackCommand } from "../../protocol/receive-pack-types.js";
@@ -143,7 +143,13 @@ export function publishServerRefs(
   return withGitMutationGuard(store.db, () => {
     requireCompleteRepository(store);
     const resolved = commands.map((command) => resolveCommand(store, command));
-    validateCompleteClosure(store, roots(store, resolved, packId));
+    try {
+      validateCompleteClosure(store, roots(store, resolved, packId));
+    } catch (error) {
+      // Here the pushed objects are the suspect; any other ECORRUPT is our own storage.
+      if (packId === undefined || !hasErrorCode(error, "ECORRUPT")) throw error;
+      throw new GitError("EINVAL", "pushed objects are malformed", { cause: error });
+    }
     const groups = aliasedGroups(resolved);
     const attached = attachedDestinations(
       store,

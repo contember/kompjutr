@@ -108,9 +108,11 @@ export function stageCandidates(
         mapped.set(row.path, oid);
       }
     }
+    const mutations = sharedRepoStoreMutations(repo.store);
+    mutations.objectTableOwned().freshen([...mapped.values()]);
     // Every candidate carries a stat read in this operation; re-scanning up to it costs O(tree).
     const hashes = hashExactWorktreePaths(repo, worktree, unresolved);
-    sharedRepoStoreMutations(repo.store).upsertBlobIdsOwned(
+    mutations.upsertBlobIdsOwned(
       [...hashes.values()].flatMap((hashed) => {
         const contentId = hashed.stat.contentId;
         return contentId === null ? [] : [{ contentId, oid: hashed.oid }];

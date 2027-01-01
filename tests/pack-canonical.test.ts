@@ -221,7 +221,7 @@ describe("derived canonical pack copies", () => {
         .filter(([sql]) => sql.includes("git_pack_entries"))
         .map(([sql, ...bindings]) => [sql, bindings]),
     );
-    expect(queries.size).toBe(16);
+    expect(queries.size).toBe(17);
     vi.restoreAllMocks();
     for (const [sql, bindings] of queries) {
       const plan = db

@@ -5,7 +5,7 @@ import type { SharedRepoStore } from "../../store/index.js";
 import { requireCompleteRepository } from "../../store/transfer/lifetime.js";
 import { discoverServer } from "./discovery.js";
 import { receivePack } from "./receive.js";
-import type { GitServerOptions, ServerRuntime } from "./runtime.js";
+import { type GitServerOptions, isRepositoryGone, type ServerRuntime } from "./runtime.js";
 import { uploadPack } from "./upload.js";
 
 const NO_CACHE = {
@@ -55,6 +55,7 @@ async function* requestBody(request: Request): AsyncGenerator<Uint8Array> {
 function responseBody(
   source: Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
   signal: AbortSignal,
+  report: (error: unknown) => Promise<void>,
 ): ReadableStream<Uint8Array> {
   const iterator =
     Symbol.asyncIterator in source ? source[Symbol.asyncIterator]() : source[Symbol.iterator]();
@@ -93,6 +94,7 @@ function responseBody(
           if (!finished) {
             finished = true;
             stream.error(error);
+            void report(error);
           }
           await close();
         }
@@ -110,8 +112,9 @@ function result(
   source: Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
   contentType: string,
   signal: AbortSignal,
+  report: (error: unknown) => Promise<void>,
 ): Response {
-  return new Response(responseBody(source, signal), {
+  return new Response(responseBody(source, signal, report), {
     headers: { ...NO_CACHE, "Content-Type": contentType },
   });
 }
@@ -121,6 +124,15 @@ export async function serveGitRequest(
   options: GitServerOptions,
   request: Request,
 ): Promise<Response> {
+  const report = async (error: unknown): Promise<void> => {
+    try {
+      await options.onError?.(error, request);
+    } catch {
+      // A failing observer must not change what the Git client gets.
+    }
+  };
+  // ECORRUPT is the client's fault only while its request is parsed.
+  let parsing = false;
   try {
     const url = new URL(request.url);
     const discovery = url.pathname === "/info/refs";
@@ -142,12 +154,14 @@ export async function serveGitRequest(
     }
     throwIfAborted(request.signal);
     requireCompleteRepository(store);
-    if (discovery)
+    if (discovery) {
       return result(
         discoverServer(store, service),
         `application/x-${service}-advertisement`,
         request.signal,
+        report,
       );
+    }
     if (
       request.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase() !==
       `application/x-${service}-request`
@@ -159,28 +173,35 @@ export async function serveGitRequest(
       signal: request.signal,
     };
     const body = requestBody(request);
-    const output =
-      service === "git-receive-pack"
-        ? await receivePack(
-            store,
-            await parseReceivePackRequest(body, {
-              maxPackBytes: options.maxPackBytes,
-              signal: request.signal,
-            }),
-            runtime,
-          )
-        : await uploadPack(store, await parseUploadPackRequest(body, request.signal), runtime);
-    return result(output, `application/x-${service}-result`, request.signal);
+    let output: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
+    parsing = true;
+    if (service === "git-receive-pack") {
+      const received = await parseReceivePackRequest(body, {
+        maxPackBytes: options.maxPackBytes,
+        signal: request.signal,
+      });
+      parsing = false;
+      output = await receivePack(store, received, runtime);
+    } else {
+      const wanted = await parseUploadPackRequest(body, request.signal);
+      parsing = false;
+      output = await uploadPack(store, wanted, runtime);
+    }
+    return result(output, `application/x-${service}-result`, request.signal, report);
   } catch (error) {
     const code = errorCode(error);
     if (code === "E2BIG") return failure(413, "Git request exceeds a storage or metadata limit");
     if (code === "EBUSY" || code === "ESTALE")
       return failure(409, "Git repository operation conflicts with another request");
     if (code === "EABORTED") return failure(400, "Git request was aborted");
-    if (code === "ENOTFOUND")
-      return failure(404, "Git repository or requested object is unavailable");
-    if (["EBADREQUEST", "ECORRUPT", "EINVAL", "EINVALIDREF", "EUNSUPPORTED"].includes(code ?? ""))
+    if (code === "ENOTFOUND" && isRepositoryGone(store))
+      return failure(404, "Git repository is unavailable");
+    if (
+      ["EBADREQUEST", "EINVAL", "EINVALIDREF", "EUNSUPPORTED"].includes(code ?? "") ||
+      (code === "ECORRUPT" && parsing)
+    )
       return failure(400, "Invalid or unsupported Git request");
+    void report(error);
     return failure(500, "Git server operation failed");
   }
 }
@@ -195,4 +216,6 @@ export function validateServerOptions(store: SharedRepoStore, options: GitServer
     throw new GitError("EINVAL", "now must be a function");
   if (options.yieldNow !== undefined && typeof options.yieldNow !== "function")
     throw new GitError("EINVAL", "yieldNow must be a function");
+  if (options.onError !== undefined && typeof options.onError !== "function")
+    throw new GitError("EINVAL", "onError must be a function");
 }

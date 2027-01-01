@@ -13,6 +13,7 @@ import { checkoutTree } from "../packages/git/src/ops/checkout/checkout.js";
 import type { GitContext } from "../packages/git/src/ops/core/context.js";
 import type { Repository } from "../packages/git/src/ops/repository/repository.js";
 import { add, lsFiles, reset, rm } from "../packages/git/src/ops/staging/staging.js";
+import type { IndexStore } from "../packages/git/src/store/index.js";
 import { GitFixture } from "./helpers/git.js";
 import { importFixture } from "./helpers/import.js";
 import { makeRepo, type TestRepository, writeWorkFile } from "./helpers/workspace.js";
@@ -559,6 +560,112 @@ describe("add", () => {
     fixture.git("add", "-f", "x.log");
     expect(indexLines(workspace.repo)).toEqual(gitIndexLines(fixture));
   });
+
+  it("stages what is tracked in an ignored directory and nothing else there", () => {
+    const fixture = newFixture();
+    const workspace = makeRepo("/");
+    for (const path of ["out/deep/kept.txt", "out/gone.txt", "out/other/x.txt", "src/a.txt"]) {
+      writeBoth(workspace, fixture, path, "one\n");
+    }
+    add(workspace.repo, workspace.worktree, { paths: ["out/deep", "out/gone.txt"] });
+    fixture.git("add", "out/deep", "out/gone.txt");
+    writeBoth(workspace, fixture, ".gitignore", "out/\nbuild\n!build/keep.txt\n");
+    writeBoth(workspace, fixture, "build/keep.txt", "no\n");
+    writeBoth(workspace, fixture, "out/deep/kept.txt", "two\n");
+    workspace.worktree.unlink("/out/gone.txt");
+    fixture.remove("out/gone.txt");
+
+    // Nested roots take the full scan, as a scratch index does.
+    add(workspace.repo, workspace.worktree, { paths: [], all: true, excludeRoots: ["/none"] });
+    fixture.git("add", "-A");
+    expect(indexLines(workspace.repo)).toEqual(gitIndexLines(fixture));
+  });
+
+  it("does not count the files of an ignored directory against the scan limit", () => {
+    const workspace = makeRepo("/");
+    writeWorkFile(workspace, "/.gitignore", "node_modules\n");
+    writeWorkFile(workspace, "/a.txt", "a\n");
+    const bytes = utf8.encode("x");
+    workspace.worktree.writeFiles(
+      Array.from({ length: 50_001 }, (_, index) => ({ path: `/node_modules/${index}`, bytes })),
+    );
+    const options = { excludeRoots: ["/none"] };
+    // A walk in path order meets this one only after the ignored directory.
+    writeWorkFile(workspace, "/src/z.ts", "z\n");
+    add(workspace.repo, workspace.worktree, { ...options, paths: ["*.ts"] });
+    expect(lsFiles(workspace.repo)).toEqual(["src/z.ts"]);
+    expect(() =>
+      add(workspace.repo, workspace.worktree, { ...options, paths: ["node_modules/*"] }),
+    ).toThrow(expect.objectContaining({ code: "EPATHSPEC" }));
+    add(workspace.repo, workspace.worktree, { ...options, paths: [], all: true });
+    const update = { ...options, paths: [], all: true, trackedOnly: true, force: true };
+    add(workspace.repo, workspace.worktree, update);
+    expect(lsFiles(workspace.repo)).toEqual([".gitignore", "a.txt", "src/z.ts"]);
+    expect(() =>
+      add(workspace.repo, workspace.worktree, { ...options, paths: [], all: true, force: true }),
+    ).toThrow(expect.objectContaining({ code: "E2BIG" }));
+  });
+
+  it("stages tracked paths without reading ignore rules it does not need", () => {
+    const workspace = makeRepo("/");
+    writeWorkFile(workspace, "/d/a.txt", "a\n");
+    const options = { excludeRoots: ["/none"] };
+    add(workspace.repo, workspace.worktree, { ...options, paths: [], all: true });
+    const rules = Array.from({ length: 9000 }, (_, index) => `x${index}`).join("\n");
+    writeWorkFile(workspace, "/.gitignore", rules);
+    writeWorkFile(workspace, "/new/b.bin", "b\n");
+    const update = { ...options, paths: [], all: true, trackedOnly: true };
+    for (const change of [
+      update,
+      { ...update, force: true },
+      { ...options, paths: ["d"] },
+      { ...options, paths: ["*.txt"] },
+    ]) {
+      const before = indexLines(workspace.repo);
+      writeWorkFile(workspace, "/d/a.txt", `${before.join()}\n`);
+      add(workspace.repo, workspace.worktree, change);
+      expect(indexLines(workspace.repo)).not.toEqual(before);
+      expect(lsFiles(workspace.repo)).toEqual(["d/a.txt"]);
+    }
+  });
+
+  it.each(["checkout", "scratch"])(
+    "finds tracked directories past the bounded set by a range seek: %s index",
+    (kind) => {
+      const workspace = makeRepo("/");
+      const { repo, worktree } = workspace;
+      // "-", "." and "!" sort before "/", "0" right after it.
+      const kept = ["a!/x", "a-b/x", "a.b/x", "a/b/c", "a0/x"];
+      for (const path of kept) writeWorkFile(workspace, `/${path}`, "new\n");
+      writeWorkFile(workspace, "/a/b0/x", "untracked\n");
+      writeWorkFile(workspace, "/aa/x", "untracked\n");
+      writeWorkFile(workspace, "/.gitignore", "a*/\n");
+      const oid = repo.store.write("blob", utf8.encode("old\n"));
+      const gone = Array.from({ length: 50_001 }, (_, index) => `gone/${index}/x`);
+      const entries = [...kept, ...gone].sort(comparePaths).map((path) => ({
+        ...{ path, stage: 0, mode: 0o100644, oid },
+        ...{ size: null, mtime: null, ino: null },
+      }));
+      const db = repo.store.db;
+      const iterate = db.iterate.bind(db);
+      let seek: { query: string; bindings: Parameters<typeof db.iterate>[1][] } | undefined;
+      db.iterate = (query, ...bindings) => {
+        if (query.includes("entry.path < ?")) seek = { query, bindings };
+        return iterate(query, ...bindings);
+      };
+      const stage = (index: IndexStore): string[] => {
+        index.indexReplace(entries);
+        add(repo, worktree, { paths: [], all: true, excludeRoots: ["/none"] }, undefined, index);
+        return [...index.indexScan()].flatMap((entry) => (entry.oid === oid ? [] : [entry.path]));
+      };
+      const staged =
+        kind === "checkout" ? stage(repo.checkout) : repo.store.withScratchIndex("probe", stage);
+      expect(staged).toEqual([".gitignore", ...kept]);
+      if (seek === undefined) throw new Error("the index was not asked for a directory");
+      const plan = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${seek.query}`, ...seek.bindings);
+      expect(plan.map((row) => row.detail).join()).toMatch(/path>\? AND path<\?/);
+    },
+  );
 
   it("reports a pathspec that matches nothing", () => {
     const workspace = makeRepo("/");

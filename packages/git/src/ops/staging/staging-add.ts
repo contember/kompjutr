@@ -1,9 +1,15 @@
-import { GitError, PathspecNotFoundError } from "../../common/errors.js";
-import { comparePaths, isExcluded, joinPath, relativeExcludeRoots } from "../../common/paths.js";
+import { GitError, hasErrorCode, PathspecNotFoundError } from "../../common/errors.js";
+import {
+  comparePaths,
+  gitParentPath,
+  isExcluded,
+  joinPath,
+  relativeExcludeRoots,
+} from "../../common/paths.js";
 import { joinSorted } from "../../common/streams.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { applyIndexOwned } from "../../store/checkout/checkout.js";
-import { type IndexEntry, type IndexStore, indexScanOwned } from "../../store/index.js";
+import { type IndexScanOptions, type IndexStore, indexScanOwned } from "../../store/index.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import type { Worktree } from "../worktree/worktree.js";
@@ -118,6 +124,33 @@ function runAdd(
     worktreeRows: 0,
   };
   const force = options.force === true;
+  let loadedIgnores = preloadedIgnores;
+  const ignores = (): IgnoreMatcher => {
+    loadedIgnores ??= loadIgnoreMatcher(worktree, repo.root, {
+      excludeRoots: options.excludeRoots,
+    });
+    return loadedIgnores;
+  };
+  const trackedOnly = all && options.trackedOnly === true;
+  let isTracked: ((path: string) => boolean) | undefined;
+  let ignoresFail = false;
+  // Git enters neither an ignored directory nor, for `-u`, an untracked one, unless the
+  // index holds a path below it.
+  const skipsDirectory = (path: string): boolean => {
+    isTracked ??= trackedDirectories(index);
+    if (isTracked(path)) return false;
+    if (trackedOnly) return true;
+    if (ignoresFail) return false;
+    try {
+      return ignores().ignores(path, true);
+    } catch (error) {
+      // Rules past their limits fail the add only once a file needs them.
+      if (!hasErrorCode(error, "E2BIG")) throw error;
+      ignoresFail = true;
+      return false;
+    }
+  };
+  const pruneDirectory = force && !trackedOnly ? undefined : skipsDirectory;
   let pathspec: CompiledPathspecMatcher | undefined;
   pathspec = all ? undefined : compilePathspecs(specs);
   if (!all && pathspec !== undefined) {
@@ -141,12 +174,12 @@ function runAdd(
         force,
         index,
         limits,
-        preloadedIgnores,
+        ignores,
       );
       return;
     }
     assertNoSymlinkLeadingPath(repo, worktree, specs);
-    assertPathspecsMatch(repo, worktree, specs, index, options.excludeRoots);
+    assertPathspecsMatch(repo, worktree, specs, index, options.excludeRoots, pruneDirectory);
   }
 
   // A forced add needs ignored files the tracker may never have recorded.
@@ -166,7 +199,7 @@ function runAdd(
         force,
         index,
         limits,
-        preloadedIgnores,
+        ignores,
       );
       return;
     }
@@ -176,6 +209,7 @@ function runAdd(
     pathspec,
     excludeRoots: options.excludeRoots,
     includeIgnored: true,
+    pruneDirectory,
     maxScanRows: ADD_MAX_ROWS_PER_STREAM,
   });
   applyAdd(
@@ -190,7 +224,7 @@ function runAdd(
     force,
     index,
     limits,
-    preloadedIgnores,
+    ignores,
   );
 }
 
@@ -203,14 +237,9 @@ function applyAdd(
   force: boolean,
   index: IndexStore,
   limits: AddOperationLimits,
-  preloadedIgnores?: IgnoreMatcher,
+  ignores: () => IgnoreMatcher,
 ): void {
-  let ignores = preloadedIgnores;
-  const isIgnored = (path: string): boolean => {
-    if (force) return false;
-    ignores ??= loadIgnoreMatcher(worktree, repo.root, { excludeRoots: options.excludeRoots });
-    return ignores.ignores(path, false);
-  };
+  const isIgnored = (path: string): boolean => !force && ignores().ignores(path, false);
   const excluded = relativeExcludeRoots(repo.root, options.excludeRoots);
   const trackedOnly = options.all === true && options.trackedOnly === true;
   const pending: StageCandidateBatch = {
@@ -354,6 +383,7 @@ function assertPathspecsMatch(
   specs: string[],
   index: IndexStore,
   excludeRoots: readonly string[] | undefined,
+  pruneDirectory: ((path: string) => boolean) | undefined,
 ): void {
   const globSpecs = specs.filter(hasGlobSyntax);
   const globMatches = new Map<string, boolean>();
@@ -379,6 +409,7 @@ function assertPathspecsMatch(
       for (const entry of walkWorktreeEntriesStream(worktree, repo.root, {
         excludeRoots: excludeRoots === undefined ? undefined : [...excludeRoots],
         includeIgnored: true,
+        pruneDirectory,
         maxScanRows: ADD_MAX_ROWS_PER_STREAM,
       })) {
         check(entry.path);
@@ -399,14 +430,41 @@ function assertPathspecsMatch(
     const absolute = joinPath(repo.root, spec);
     const stat = worktree.stat(absolute);
     if (stat !== null) continue;
-    const entries = indexScanOwned(index, { prefix: spec, pageSize: 1 });
-    let tracked: IteratorResult<IndexEntry>;
-    try {
-      tracked = entries.next();
-    } finally {
-      entries.return?.();
-    }
-    if (tracked.done !== true) continue;
+    if (isTrackedPrefix(index, spec)) continue;
     throw new PathspecNotFoundError(spec);
+  }
+}
+
+/** A test for directories that hold a tracked path; it asks the index past the bounded set. */
+function trackedDirectories(index: IndexStore): (path: string) => boolean {
+  const directories = new Set<string>();
+  for (const { path } of indexScanOwned(index)) {
+    let parent = gitParentPath(path);
+    while (parent !== "" && !directories.has(parent)) {
+      if (directories.size >= ADD_MAX_ROWS_PER_STREAM)
+        return (path) => isTrackedDirectory(index, path);
+      directories.add(parent);
+      parent = gitParentPath(parent);
+    }
+  }
+  return (path) => directories.has(path);
+}
+
+/** Whether the index holds a path below this one; the scan starts past siblings such as `a-b`. */
+function isTrackedDirectory(index: IndexStore, path: string): boolean {
+  return hasIndexRow(index, { prefix: path, after: { path: `${path}/`, stage: 3 }, pageSize: 1 });
+}
+
+/** Whether the index holds the path, or one below it. */
+function isTrackedPrefix(index: IndexStore, path: string): boolean {
+  return hasIndexRow(index, { prefix: path, pageSize: 1 });
+}
+
+function hasIndexRow(index: IndexStore, options: IndexScanOptions): boolean {
+  const entries = indexScanOwned(index, options);
+  try {
+    return entries.next().done !== true;
+  } finally {
+    entries.return?.();
   }
 }

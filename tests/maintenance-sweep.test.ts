@@ -273,6 +273,40 @@ describe("maintenance sweep", () => {
     },
   );
 
+  it.each(["object", "stream", "batch", "packed object", "packed batch"] as const)(
+    "keeps an old unreachable object written again until something names it: %s",
+    async (variant) => {
+      const db = new TestDatabase();
+      const { checkout, store } = open(db);
+      const data = utf8.encode("written, forgotten, written again\n");
+      const oid = hashObject("blob", data);
+      const packed = variant.startsWith("packed");
+      if (packed) await store.packs.ingest(slices(fullPack([{ type: "blob", data }]), 17));
+      else store.write("blob", data);
+      const other = store.write("blob", utf8.encode("forgotten for good\n"));
+      const nowMs = GC_GRACE_MS + 10;
+      seedRun(db, checkout.repoId, "loose");
+      db.run(
+        `INSERT INTO git_loose_gc_candidates (repo_id, oid, unreachable_since_ms)
+         SELECT repo_id, oid, 1 FROM git_objects`,
+      );
+      db.run(
+        `INSERT INTO git_pack_gc_candidates (repo_id, pack_id, unreachable_since_ms)
+         SELECT repo_id, pack_id, 1 FROM git_pack_meta`,
+      );
+
+      if (variant.endsWith("object")) store.write("blob", data);
+      else if (variant === "stream") store.writeStream("blob", data.length, () => [data]);
+      else store.writeObjects((batch) => batch.write("blob", data));
+      advanceToPhase(db, store.shared, nowMs, "finish");
+
+      expect(store.read(oid)?.data).toEqual(data);
+      expect(store.read(other)).toBeNull();
+      const table = packed ? "git_pack_gc_candidates" : "git_loose_gc_candidates";
+      expect(db.scalar(`SELECT unreachable_since_ms FROM ${table}`)).toBe(nowMs);
+    },
+  );
+
   it("converges loose candidates behind an OID cursor, preserves first age, and resumes cold", () => {
     const db = new TestDatabase();
     const { checkout, store } = open(db);
@@ -515,6 +549,8 @@ describe("maintenance sweep", () => {
     ).toBeUndefined();
     expect(candidateAge(db, "git_pack_gc_candidates", checkout.repoId, later.packId)).toBe(100);
     db.run("UPDATE git_maintenance_runs SET phase = 'packs' WHERE repo_id = ?", checkout.repoId);
+    // Written again, the object protects its canonical holder only.
+    store.write("blob", data);
     expect(advance(db, store.shared, 100 + GC_GRACE_MS)).toMatchObject({ reclaimedPacks: 1 });
     expect(store.packs.lookup(oid)?.packId).toBe(first.packId);
     expect(store.read(oid)?.data).toEqual(data);

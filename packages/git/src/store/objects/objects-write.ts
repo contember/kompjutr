@@ -9,6 +9,7 @@ import { bumpRepositorySourceGeneration } from "../core/source-generation.js";
 import { insertCommitCaches, prepareCommitCache } from "../trees/commits.js";
 import { ensureTreeClosure } from "../trees/tree-closure.js";
 import { indexSeededTreeSource } from "../trees/tree-index.js";
+import { freshenObjects } from "./objects-freshen.js";
 import { fulfillLoosePromises } from "./objects-promises.js";
 import { hasObject } from "./objects-query.js";
 import {
@@ -29,6 +30,7 @@ export function writeObject(
   const commitEntry =
     type === "commit" ? prepareCommitCache({ repoId: context.repoId, oid, data }) : undefined;
   if (hasObject(context, oid)) {
+    freshenObjects(context, [oid]);
     if (commitEntry !== undefined) {
       requireCommitCacheWrites(insertCommitCaches(context.db, [commitEntry]), 1);
     }
@@ -108,6 +110,7 @@ export function writeObjectStream(
       ? undefined
       : prepareCommitCache({ repoId: context.repoId, oid, data: commitData });
   if (hasObject(context, oid)) {
+    freshenObjects(context, [oid]);
     if (commitEntry !== undefined) {
       requireCommitCacheWrites(insertCommitCaches(context.db, [commitEntry]), 1);
     }
