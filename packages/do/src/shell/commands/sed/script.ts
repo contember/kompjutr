@@ -4,7 +4,7 @@
 // and file commands are refused by name. Diagnostics follow GNU's `-e expression #N, char M:`.
 
 import { compilePatternSet, PatternError } from "../search/regex.js";
-import { patternBytes, scriptBytes } from "./byte-text.js";
+import { patternBytes, replacementBytes } from "./byte-text.js";
 
 /** The escapes GNU sed converts in `a`, `i`, and `c` text. */
 const TEXT_ESCAPES = new Map([
@@ -266,7 +266,7 @@ class ScriptParser {
       pattern: this.#regex(pattern, ignoreCase),
       replacement: {
         text: replacementParts(replacement),
-        bytes: replacementParts(scriptBytes(replacement)),
+        bytes: replacementParts(replacementBytes(replacement)),
       },
       global,
       occurrence,
@@ -357,7 +357,13 @@ class ScriptParser {
       text: this.#compile(body, ignoreCase, at),
       bytes: () => {
         // `s`: `.` matches a carriage return and a newline too, as in GNU sed.
-        bytes ??= this.#compile(patternBytes(body), ignoreCase, at, "s");
+        try {
+          bytes ??= this.#compile(patternBytes(body), ignoreCase, at, "s");
+        } catch (error) {
+          if (!(error instanceof SedScriptError)) throw error;
+          // The compiler's message quotes characters the script does not have.
+          this.#fail(`no form of /${body}/ for a line that is not valid UTF-8`, at);
+        }
         return bytes;
       },
     };

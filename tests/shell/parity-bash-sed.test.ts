@@ -139,6 +139,9 @@ describe.skipIf(!REAL_BASH)("sed matches GNU sed", () => {
     "sed '4s/�/x/;4s/^.//' l.txt",
     "sed '1s/ /\\n/;1s/$/|/' l.txt",
     "sed '1s/k*/x/g;3s/[^_]*/x/2' l.txt",
+    "sed -i '1s/\\xe8/\\xc8/' l.txt; cat l.txt",
+    "sed '1s/\\d232/[\\d200\\o350\\x41\\x26\\x5c1\\d38\\r\\a\\f\\v\\cA\\c\\\\]/' l.txt",
+    "sed '1s/[\\o350\\d200]/&\\xg\\d/g;1s/\\d112/X/;3s/\\r/R/;3s/[\\r\\x4b]/K/' l.txt",
   ])("edits a line that is not UTF-8 byte by byte: %j", async (source) => {
     agreeWithBash(await compareWithBash(source, { tree: { "l.txt": LEGACY } }));
   });
@@ -209,7 +212,9 @@ describe("sed refusals", () => {
     for (const flag of ["-i", ""]) {
       const run = await shell.run(`sed ${flag} 's/[\\xe0-é]*a/X/' f.txt`);
       expect(run.exitCode).toBe(1);
-      expect(run.stderr).toMatch(/^sed: -e expression #1, char \d+: invalid pattern/);
+      expect(run.stderr).toMatch(
+        /^sed: -e expression #1, char \d+: no form of \/\[\\xe0-é]\*a\/ for a line/,
+      );
     }
     expect(fs.readFile("/repo/f.txt")).toEqual(bytes);
   });

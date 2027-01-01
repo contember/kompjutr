@@ -35,12 +35,41 @@ export function scriptBytes(script: string): string {
   return bytesToText(encode(script));
 }
 
-/** `scriptBytes` of a pattern, where `\xHH` above 0x7f also names a byte. */
+/** `scriptBytes` of a pattern, with GNU's character escapes read as the bytes they name. */
 export function patternBytes(pattern: string): string {
-  return scriptBytes(pattern).replace(
-    /\\(?:x([89a-fA-F][0-9a-fA-F])|[\s\S])/g,
-    (written: string, hex: string | undefined) =>
-      hex === undefined ? written : String.fromCharCode(byteCode(Number.parseInt(hex, 16))),
+  return convertEscapes(pattern, (byte) =>
+    byte < 0x80 ? `\\x${byte.toString(16).padStart(2, "0")}` : String.fromCharCode(byteCode(byte)),
+  );
+}
+
+/** The same for a replacement, where an escaped `&` or `\` is the character itself. */
+export function replacementBytes(replacement: string): string {
+  return convertEscapes(replacement, (byte) => {
+    const char = String.fromCharCode(byteCode(byte));
+    return char === "&" || char === "\\" ? `\\${char}` : char;
+  });
+}
+
+const ESCAPE =
+  /\\(?:x([0-9a-fA-F]{1,2})|d([0-9]{1,3})|o([0-7]{1,3})|c(\\\\|[^\\])|([afrv])|[\s\S])/g;
+const CONTROLS = new Map([
+  ["a", 0x07],
+  ["f", 0x0c],
+  ["r", 0x0d],
+  ["v", 0x0b],
+]);
+
+function convertEscapes(script: string, write: (byte: number) => string): string {
+  return scriptBytes(script).replace(
+    ESCAPE,
+    (written: string, hex?: string, decimal?: string, octal?: string, key?: string, name = "") => {
+      let byte = CONTROLS.get(name);
+      if (hex !== undefined) byte = Number.parseInt(hex, 16);
+      else if (decimal !== undefined) byte = Number.parseInt(decimal, 10);
+      else if (octal !== undefined) byte = Number.parseInt(octal, 8);
+      else if (key !== undefined) byte = key.toUpperCase().charCodeAt(0) ^ 0x40;
+      return byte === undefined ? written : write(byte & 0xff);
+    },
   );
 }
 
