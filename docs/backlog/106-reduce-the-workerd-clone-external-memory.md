@@ -49,6 +49,93 @@ measurement says whether the clone fits the production isolate.
   ranges for sparse cache misses. These changes were qualified against the
   bare server workload; they do not remeasure the Next.js live-set gate below.
 
+## Native inflate for packed reads: measured, not adopted
+
+Packed reads know the compressed length of an entry, so they could call
+`inflateSync` without `info`. The reused pako decoder (`PrefixInflater`) stays,
+because native output piles up on the workerd version this repo pins.
+
+**Method.** A scratch worker inflated packed entries in one synchronous request,
+in a fresh local workerd per run, at `59ec5d1`. External memory is the highest
+value the V8 GC trace reported during the run and includes 33 MiB of test data.
+RSS is the added peak. RSS decides the large-entry rows, because a run without
+a GC leaves no trace sample.
+
+The 300-byte streams are 1,000 generated texts. The other inputs are the
+30,753 entries of the Next.js fixture's pack with at most 1 MiB of compressed
+data. Only 428 of them inflate to 16–64 KiB (12 MiB in total) and 169 to 64 KiB
+or more (58 MiB in total), so the counts below repeat them: the 7,500 inflates
+are about 44 passes over the same 169 entries, far more than one read of that
+pack.
+
+| workerd | Case | Runs | pako (today) | Native with `info` | Native without `info` |
+| --- | --- | ---: | --- | --- | --- |
+| 1.20260820.1 (pinned) | 200k inflates of 300 B, external | 3 | 39 MiB | 1,684 MiB | 37 MiB |
+| 1.20260820.1 (pinned) | 92k inflates, all sizes, external | 3 | 78 MiB | 977 MiB | 124 MiB |
+| 1.20260820.1 (pinned) | 40k inflates to 16–64 KiB, external | 1 | 67 MiB | — | 391 MiB |
+| 1.20260820.1 (pinned) | 2,500 inflates to ≥64 KiB, RSS | 3 | 28 MiB | — | 838 MiB, no GC |
+| 1.20260820.1 (pinned) | 7,500 inflates to ≥64 KiB, RSS | 1 | 42 MiB | — | 2,629 MiB, no GC |
+| 1.20261229.1 | 7,500 inflates to ≥64 KiB, external | 1 | 36 MiB | — | 37 MiB |
+
+**Why it piles up.** There are two separate causes:
+
+- With `info`, the native zlib state lives in a stream object until V8 collects
+  that object. Closing the stream does not free it.
+- Without `info`, the state is freed on return, but the discarded outputs wait
+  for a GC. From 64 KiB up no GC ran, so every output stayed until the
+  synchronous request ended. At 16–64 KiB GCs ran, but too rarely to keep the
+  peak low. A forced GC afterwards freed the outputs, so this is uncollected
+  garbage, not a leak. Why V8 does not start a GC is not established.
+  The 300-byte microbenchmark above could not show this.
+
+On 1.20261229.1 neither grows without bound, although `info` still peaked at
+80 MiB on the mixed entries. One run per version puts the `info` change
+between 1.20261007.1 and 1.20261010.1, and the large-output change between
+1.20261115.1 and 1.20261120.1.
+
+**What it would gain.** Median of three runs, mean time per entry over the 92k
+mixed entries:
+
+| Decoder | 1.20260820.1 | 1.20261229.1 | Refuses trailing input |
+| --- | ---: | ---: | --- |
+| pako (today) | 27.8 µs | 26.2 µs | yes |
+| Native without `info` | 11.1 µs | 15.2 µs | no |
+| Native, output's Adler-32 first found in the last 4 input bytes | 15.5 µs | 19.7 µs | yes; pako decides when the check fails |
+| Native twice, the second time without the last byte¹ | 30.6 µs | 38.1 µs | yes |
+| One reused native stream | 9.9 µs | 9.0 µs | yes |
+
+¹ From a separate series, where pako took 28.5 and 24.8 µs.
+
+The last column comes from a small probe with one trailing byte and with a
+second stream, not from the repository's tests.
+
+- A prototype without the trailing-input check cut a cold read of every object
+  in the Next.js pack from about 1.7 s to 1.1 s. Depth-1 clone CPU went from
+  8.72 to 8.53 s with overlapping ranges, so a clone gains nothing measurable.
+- The same prototype did not raise the clone's memory on the pinned workerd:
+  the peak V8 used + external was 169 MiB (161–171) with pako and 171 MiB
+  (160–196) with native, three runs each. That peak is a lower bound and can
+  miss garbage that no GC saw. The decision therefore rests on the risk of many
+  large reads in one request, not on an observed clone regression.
+- The reused stream kept memory near pako's (97 MiB external on the mixed
+  entries, 33 MiB RSS on 7,500 large inflates). It needs the undocumented
+  `node:zlib` fields `_handle` and `_writeState`.
+
+**Not tested: production.** Every number is from local workerd. Neither the
+workerd version in production nor its behaviour there was checked, nor whether
+the 128 MB limit would be reached before a GC.
+
+**Before a retry**, all of these must hold:
+
+1. The pinned and the oldest supported workerd are at least 1.20261120.1.
+2. A Worker in production survives thousands of large native inflates in one
+   request.
+3. Trailing input is still refused (`tests/pack-complete-input-inflate.test.ts`)
+   without spending the gain.
+4. Packed reads are clearly faster and the live set below does not grow.
+   Measure entries of 64 KiB and more, and measure during the run, not only after a
+   forced GC.
+
 ## Live set (heap probe, `25d6c6e`)
 
 The gate's peak adds heap used *before* a GC, so it counts garbage. A probe
