@@ -109,6 +109,54 @@ describe.skipIf(!REAL_BASH)("sed matches GNU sed", () => {
     await compare(source);
   });
 
+  // Windows-1250, one line of UTF-8, and no final newline.
+  const LEGACY = Uint8Array.from([
+    ...[0x70, 0xf8, 0xed, 0x6b, 0x6f, 0x70, 0x20, 0xe8, 0x20, 0xc8, 0x0a],
+    ...[0x6f, 0x6e, 0x65, 0x20, 0xc4, 0x8d, 0x0a],
+    ...[0xe8, 0xa0, 0x5f, 0x4b, 0x00, 0xff, 0x0d, 0x0a],
+    ...[0xf0, 0x9f, 0x92, 0x20, 0xef, 0xbf, 0xbd, 0x2d, 0xe8],
+  ]);
+
+  it.each([
+    "sed -i 's/one/two/' l.txt; cat l.txt",
+    "sed -i 's/kop/KOP/' l.txt; cat l.txt",
+    "sed 's/nothing/x/' l.txt > out; cat out",
+    "cat l.txt | sed -n 'p;$='",
+    "sed '1s/ .*/&&/' l.txt",
+    "sed '1s/p\\(..\\)k/[\\1]/' l.txt",
+    "sed '1s/p...k/x/' l.txt",
+    "sed -E '1s/[^ -~]+/<&>/g' l.txt",
+    "sed '1s/k/č💡/' l.txt",
+    "sed -E 's/\\xe8|č/X/g' l.txt",
+    "sed '1s/[\\xe0-\\xff]/X/g' l.txt",
+    "sed '1s/\\xe8/X/I' l.txt",
+    "sed '/\\xf8/d' l.txt",
+    "sed '3s/\\s/X/g;3s/\\w/W/g' l.txt",
+    "sed '3s/[[:space:]]/X/;3s/[^[:alpha:]]/Y/g' l.txt",
+    "sed '3s/K.*/x/' l.txt",
+    "sed '4s/.\\-//' l.txt",
+    "sed '4s/\\-./x/;4a č' l.txt",
+    "sed '4s/�/x/;4s/^.//' l.txt",
+    "sed '1s/ /\\n/;1s/$/|/' l.txt",
+    "sed '1s/k*/x/g;3s/[^_]*/x/2' l.txt",
+    "sed -i '1s/\\xe8/\\xc8/' l.txt; cat l.txt",
+    "sed '1sxkxb\\x41x;1sapab\\aa;1srprb\\rr' l.txt",
+    "sed '1s/\\d232/[\\d200\\o350\\x41\\x26\\x5c1\\d38\\r\\a\\f\\v\\cA\\c\\\\]/' l.txt",
+    "sed '1s/[\\o350\\d200]/&\\xg\\d/g;1s/\\d112/X/;3s/\\r/R/;3s/[\\r\\x4b]/K/' l.txt",
+  ])("edits a line that is not UTF-8 byte by byte: %j", async (source) => {
+    agreeWithBash(await compareWithBash(source, { tree: { "l.txt": LEGACY } }));
+  });
+
+  it("reads a character split between two chunks as text", async () => {
+    const long = new Uint8Array(600 * 1024).fill(0x61);
+    long.set([0xc4, 0x8d], 512 * 1024 - 1);
+    long.set([0xe8], long.length - 1);
+    const tree = { "bytes.txt": long, "text.txt": long.slice(0, -1) };
+    for (const name of Object.keys(tree)) {
+      agreeWithBash(await compareWithBash(`sed 's/č/x/;s/a.$/b/' ${name}`, { tree }));
+    }
+  });
+
   it.each([
     "sed 's/o/0/' f.txt missing",
     "sed 'k' f.txt",
@@ -146,5 +194,29 @@ describe("sed refusals", () => {
     const shell = createShell({ fs, cwd: "/repo" });
     await shell.run("sed -i 1q f.txt");
     expect((await shell.run("cat f.txt")).stdout).toBe("one\n");
+  });
+
+  // GNU sed refuses the first class as a reversed range; here it always meant `\d`, `-`, `a`, `-`, `z`.
+  it("keeps what a pattern means on UTF-8 text", async () => {
+    const fs = createFilesystem(new TestDatabase(), { now: () => 0 });
+    fs.writeFiles([{ path: "/repo/f.txt", bytes: encoder.encode("[abc-z9A\n💡-é\n") }]);
+    const shell = createShell({ fs, cwd: "/repo" });
+    expect((await shell.run("sed 's/[\\d-a-z]/X/g' f.txt")).stdout).toBe("[XbcXXXA\n💡Xé\n");
+    expect((await shell.run("sed 's/^./X/' f.txt")).stdout).toBe("Xabc-z9A\nX-é\n");
+  });
+
+  it("fails without a write when a pattern has no form for bytes", async () => {
+    const bytes = Uint8Array.from([0x61, 0x0a, 0x61, 0xe8, 0x0a]);
+    const fs = createFilesystem(new TestDatabase(), { now: () => 0 });
+    fs.writeFiles([{ path: "/repo/f.txt", bytes }]);
+    const shell = createShell({ fs, cwd: "/repo" });
+    for (const flag of ["-i", ""]) {
+      const run = await shell.run(`sed ${flag} 's/[\\xe0-é]*a/X/' f.txt`);
+      expect(run.exitCode).toBe(1);
+      expect(run.stderr).toMatch(
+        /^sed: -e expression #1, char \d+: no form of \/\[\\xe0-é]\*a\/ for a line/,
+      );
+    }
+    expect(fs.readFile("/repo/f.txt")).toEqual(bytes);
   });
 });

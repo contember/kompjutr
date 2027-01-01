@@ -1,10 +1,11 @@
 // `sed` over stdin or files as one stream, or with `-i` over each file in
 // place. Lines are decoded one at a time; `$` needs one line of lookahead.
+// A line that is not valid UTF-8 is edited byte by byte (`byte-text.ts`).
 // `-i` holds a file's output against the retained budget and publishes it
 // once, so a failed script leaves the file unchanged.
 
 import type { Stat } from "../../../fs/types.js";
-import { type ByteStream, concat, decode, empty, encode, NEWLINE } from "../../exec/bytes.js";
+import { type ByteStream, concat, empty, encode, NEWLINE } from "../../exec/bytes.js";
 import {
   type Command,
   type CommandContext,
@@ -17,11 +18,23 @@ import { isFilesystemError } from "../../exec/redirections.js";
 import { parseFlags, UsageError } from "../flags.js";
 import { IS_A_DIRECTORY, NOT_A_DIRECTORY, openForRead } from "../operand.js";
 import { streamFile } from "../read.js";
-import { type Address, parseScripts, type SedCommand, SedScriptError } from "./script.js";
+import { bytesToText, decodeExact, textToBytes } from "./byte-text.js";
+import {
+  type Address,
+  parseScripts,
+  type SedCommand,
+  type SedPattern,
+  SedScriptError,
+} from "./script.js";
 
-interface Record {
+interface Line {
   readonly text: string;
+  /** Whether the line is not valid UTF-8, and `text` has a character for each byte. */
+  readonly binary: boolean;
   readonly terminated: boolean;
+}
+
+interface Record extends Line {
   readonly last: boolean;
 }
 
@@ -83,7 +96,7 @@ export const sed: Command = async (context) => {
           ? streamFile(context, path, entry.size, "sed input")
           : readable(operand);
       if (source === null) continue;
-      const run = new Run(commands, quiet, context.fs.retained);
+      const run = new Run(commands, quiet, context);
       const held: Uint8Array[] = [];
       const releases: Array<() => void> = [];
       try {
@@ -91,6 +104,7 @@ export const sed: Command = async (context) => {
           releases.push(context.fs.retained.retain(chunk.length, "sed -i output"));
           held.push(chunk);
         }
+        if (run.failed) return result(empty(), 1);
         // GNU sed puts a new file in place, which leaves hard links and a link's target alone.
         if (isShared(entry)) {
           replaceFile(context.fs, path, held, context.fs.statTarget(path)?.mode ?? null);
@@ -103,7 +117,7 @@ export const sed: Command = async (context) => {
     return result(empty(), status);
   }
 
-  const run = new Run(commands, quiet, context.fs.retained);
+  const run = new Run(commands, quiet, context);
   const stdin = context.stdin;
   // Opened one at a time, in order, so a missing file is reported where it falls.
   const inputs = (function* (): Generator<ByteStream, void, undefined> {
@@ -122,7 +136,7 @@ export const sed: Command = async (context) => {
       : run.execute(records(inputs, context.fs.retained));
   return {
     stdout: stream,
-    status: () => run.quitStatus ?? status,
+    status: () => (run.failed ? 1 : (run.quitStatus ?? status)),
     truncated: () => false,
   };
 };
@@ -147,6 +161,7 @@ interface Cycle {
   readonly last: boolean;
   /** Whether the input line had a newline; the pattern space is written the same way. */
   readonly terminated: boolean;
+  readonly binary: boolean;
   pattern: string;
   printed: boolean;
   readonly appended: string[];
@@ -164,6 +179,8 @@ interface RangeState {
 
 class Run {
   quitStatus: number | null = null;
+  /** Whether a pattern that compiles for text did not for a line of bytes. */
+  failed = false;
   readonly #ranges = new Map<SedCommand, RangeState>();
   // A last line without a newline is written without one; any later output
   // supplies it first, as GNU sed does.
@@ -172,27 +189,33 @@ class Run {
   constructor(
     private readonly commands: readonly SedCommand[],
     private readonly quiet: boolean,
-    private readonly retained: RetainedBudget,
+    private readonly context: CommandContext,
   ) {}
 
   async *execute(input: AsyncGenerator<Record, void, undefined>): ByteStream {
     let number = 0;
     for await (const record of input) {
       number++;
-      const release = this.retained.retain(record.text.length * 2, "sed pattern space");
+      const release = this.context.fs.retained.retain(record.text.length * 2, "sed pattern space");
       try {
         const cycle: Cycle = {
           number,
           last: record.last,
           terminated: record.terminated,
+          binary: record.binary,
           pattern: record.text,
           printed: !this.quiet,
           appended: [],
         };
         const outcome = yield* this.#apply(this.commands, cycle);
-        if (cycle.printed) yield this.#write(cycle.pattern, cycle.terminated);
+        if (cycle.printed) yield this.#writePattern(cycle);
         for (const text of cycle.appended) yield this.#write(text, true);
         if (outcome === "quit") return;
+      } catch (error) {
+        if (!(error instanceof SedScriptError)) throw error;
+        this.context.warn(error.message);
+        this.failed = true;
+        return;
       } finally {
         release();
       }
@@ -208,14 +231,14 @@ class Run {
       const action = command.action;
       switch (action.kind) {
         case "s": {
-          const replaced = substitute(cycle.pattern, action);
+          const replaced = substitute(cycle, action);
           if (replaced === null) break;
           cycle.pattern = replaced;
-          if (action.print) yield this.#write(cycle.pattern, cycle.terminated);
+          if (action.print) yield this.#writePattern(cycle);
           break;
         }
         case "p":
-          yield this.#write(cycle.pattern, cycle.terminated);
+          yield this.#writePattern(cycle);
           break;
         case "=":
           yield this.#write(String(cycle.number), true);
@@ -249,8 +272,12 @@ class Run {
     return "next";
   }
 
-  #write(text: string, terminated: boolean): Uint8Array {
-    const bytes = encode(`${this.#owed ? "\n" : ""}${text}${terminated ? "\n" : ""}`);
+  #writePattern({ pattern, binary, terminated }: Cycle): Uint8Array {
+    return this.#write(pattern, terminated, binary ? textToBytes : encode);
+  }
+
+  #write(text: string, terminated: boolean, toBytes = encode): Uint8Array {
+    const bytes = toBytes(`${this.#owed ? "\n" : ""}${text}${terminated ? "\n" : ""}`);
     this.#owed = !terminated;
     return bytes;
   }
@@ -308,26 +335,37 @@ function matches(address: Address, cycle: Cycle): boolean {
     case "last":
       return cycle.last;
     case "regex":
-      return address.pattern.test(cycle.pattern);
+      return patternFor(address.pattern, cycle).test(cycle.pattern);
   }
+}
+
+function patternFor(pattern: SedPattern, cycle: Cycle): RegExp {
+  return cycle.binary ? pattern.bytes() : pattern.text;
 }
 
 /** The pattern space after `s`, or null when nothing matched the chosen occurrences. */
 function substitute(
-  pattern: string,
+  cycle: Cycle,
   action: Extract<SedCommand["action"], { readonly kind: "s" }>,
 ): string | null {
-  const regex = new RegExp(action.pattern.source, `${action.pattern.flags}g`);
+  const pattern = patternFor(action.pattern, cycle);
+  const replacement = cycle.binary ? action.replacement.bytes : action.replacement.text;
+  const regex = new RegExp(pattern.source, `${pattern.flags}g`);
   let seen = 0;
   let replaced = false;
-  const result = pattern.replace(regex, (...args: unknown[]) => {
+  let end = -1;
+  const result = cycle.pattern.replace(regex, (...args: unknown[]) => {
     const match = typeof args[0] === "string" ? args[0] : "";
+    const at = Number(args.at(-2));
+    // GNU sed takes no empty match right after another; lines of text do not follow it yet.
+    if (cycle.binary && match === "" && at === end) return match;
+    end = at + match.length;
     seen++;
     if (seen < action.occurrence || (seen > action.occurrence && !action.global)) return match;
     replaced = true;
     const groups = args.slice(0, -2);
     let out = "";
-    for (const part of action.replacement) {
+    for (const part of replacement) {
       if (part.kind === "text") out += part.value;
       else {
         const group = groups[part.index];
@@ -348,15 +386,16 @@ async function* records(
   sources: Iterable<ByteStream>,
   retained: RetainedBudget,
 ): AsyncGenerator<Record, void, undefined> {
-  let pending: { text: string; terminated: boolean } | null = null;
+  let pending: Line | null = null;
   let partial: Uint8Array[] = [];
   let partialRelease: Array<() => void> = [];
-  const take = (tail: Uint8Array, terminated: boolean): { text: string; terminated: boolean } => {
+  const take = (tail: Uint8Array, terminated: boolean): Line => {
     const bytes = partial.length === 0 ? tail : concat([...partial, tail]);
     for (const release of partialRelease) release();
     partial = [];
     partialRelease = [];
-    return { text: decode(bytes), terminated };
+    const text = decodeExact(bytes);
+    return { text: text ?? bytesToText(bytes), binary: text === null, terminated };
   };
   for (const source of sources) {
     for await (const chunk of source) {
