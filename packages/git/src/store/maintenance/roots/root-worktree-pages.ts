@@ -47,18 +47,11 @@ export function rootsFromIndex(
             entry.stage, entry.mode, entry.oid
        FROM git_index entry
        JOIN git_checkouts checkout ON checkout.id = entry.checkout_id
-      WHERE checkout.repo_id = ? AND (
-        checkout.id > ? OR (
-          checkout.id = ? AND (
-            entry.path > ? COLLATE BINARY OR (entry.path = ? AND entry.stage > ?)
-          )
-        )
-      )
-      ORDER BY checkout.id, entry.path COLLATE BINARY, entry.stage LIMIT ?`,
+      WHERE checkout.repo_id = ?
+        AND (entry.checkout_id, entry.path, entry.stage) > (?, ?, ?)
+      ORDER BY entry.checkout_id, entry.path, entry.stage LIMIT ?`,
     repoId,
     checkoutId,
-    checkoutId,
-    path,
     path,
     stage,
     pageRows + 1,
