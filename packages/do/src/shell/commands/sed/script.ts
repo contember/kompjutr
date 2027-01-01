@@ -342,7 +342,9 @@ class ScriptParser {
       if (char === "\\") {
         const next = this.#take();
         if (next === "") this.#fail(unterminated);
-        text += next === delimiter && !keepEscapes ? next : `\\${next}`;
+        // Kept, `\x` after the delimiter `x` would start an escape of `replacementBytes`.
+        const plain = next === delimiter && (!keepEscapes || "acdforvx".includes(next));
+        text += plain ? next : `\\${next}`;
         continue;
       }
       text += char;

@@ -140,6 +140,7 @@ describe.skipIf(!REAL_BASH)("sed matches GNU sed", () => {
     "sed '1s/ /\\n/;1s/$/|/' l.txt",
     "sed '1s/k*/x/g;3s/[^_]*/x/2' l.txt",
     "sed -i '1s/\\xe8/\\xc8/' l.txt; cat l.txt",
+    "sed '1sxkxb\\x41x;1sapab\\aa;1srprb\\rr' l.txt",
     "sed '1s/\\d232/[\\d200\\o350\\x41\\x26\\x5c1\\d38\\r\\a\\f\\v\\cA\\c\\\\]/' l.txt",
     "sed '1s/[\\o350\\d200]/&\\xg\\d/g;1s/\\d112/X/;3s/\\r/R/;3s/[\\r\\x4b]/K/' l.txt",
   ])("edits a line that is not UTF-8 byte by byte: %j", async (source) => {
