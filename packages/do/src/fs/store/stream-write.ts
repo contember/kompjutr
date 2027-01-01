@@ -232,18 +232,16 @@ function writeChunks(
   let offset = start;
   let written = 0;
   let rev = guard?.rev ?? 0;
-  for (const chunk of chunks) {
-    if (!(chunk instanceof Uint8Array)) {
-      throw fsError("EINVAL", "redirect stream yielded a non-byte chunk");
-    }
-    written += chunk.length;
+  for (const chunk of Array.isArray(chunks) ? inBlocks(chunks, start ?? 0) : chunks) {
+    const bytes = requireBytes(chunk);
+    written += bytes.length;
     let at = 0;
-    while (offset !== null && at < chunk.length) {
-      const length = Math.min(CHUNK_SIZE - (offset % CHUNK_SIZE), chunk.length - at);
+    while (offset !== null && at < bytes.length) {
+      const length = Math.min(CHUNK_SIZE - (offset % CHUNK_SIZE), bytes.length - at);
       if (!Number.isSafeInteger(offset + length)) {
         throw fsError("EFBIG", "redirect target exceeds the safe file-size limit");
       }
-      const piece = chunk.subarray(at, at + length);
+      const piece = bytes.subarray(at, at + length);
       if (storePiece(db, inode, offset, piece, guard === undefined ? null : rev)) {
         offset += length;
         at += length;
@@ -256,6 +254,36 @@ function writeChunks(
     }
   }
   return { end: offset, written, rev };
+}
+
+/**
+ * Joins a list, whose chunks are often single lines, into pieces as large as stored
+ * chunks. Not for an iterator: its producer may look at the file between two chunks.
+ */
+function* inBlocks(chunks: readonly unknown[], start: number): Generator<Uint8Array> {
+  let left = 0;
+  for (const chunk of chunks) left += requireBytes(chunk).length;
+  let block = new Uint8Array(Math.min(left, CHUNK_SIZE - (start % CHUNK_SIZE)));
+  let filled = 0;
+  for (const chunk of chunks) {
+    const bytes = requireBytes(chunk);
+    for (let at = 0; at < bytes.length; ) {
+      const part = bytes.subarray(at, at + block.length - filled);
+      block.set(part, filled);
+      filled += part.length;
+      at += part.length;
+      if (filled < block.length) continue;
+      yield block;
+      left -= filled;
+      block = new Uint8Array(Math.min(left, CHUNK_SIZE));
+      filled = 0;
+    }
+  }
+}
+
+function requireBytes(chunk: unknown): Uint8Array {
+  if (chunk instanceof Uint8Array) return chunk;
+  throw fsError("EINVAL", "redirect stream yielded a non-byte chunk");
 }
 
 /** Returns false, storing nothing, when the file ends elsewhere or `rev` has passed. */

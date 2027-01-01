@@ -612,7 +612,8 @@ with the GNU tools.
 Recursive copy discovers bounded pages and copies content inside SQLite; file
 bodies do not enter the isolate. `touch` performs one preflighted metadata-only
 mutation and preserves content identities. Redirect writes consume stream
-chunks inside one filesystem transaction. Copy, touch, and each redirect bump
+chunks inside one filesystem transaction. Output that is complete before the
+write, a list of chunks, is stored in blocks of up to 512 KiB, not per chunk. Copy, touch, and each redirect bump
 one logical filesystem revision per mutating call.
 
 ## Limits and results
