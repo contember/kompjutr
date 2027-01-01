@@ -176,6 +176,9 @@ export async function applyKompjutr(engine: Engine, op: Op): Promise<Outcome> {
       if (pulled.strategy !== "merge") throw new Error("merge pull selected rebase");
       return merged(pulled.result);
     }
+    case "status":
+      await git.status();
+      return CLEAN;
     case "maintenance":
       await git.maintenance({});
       return CLEAN;

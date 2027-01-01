@@ -20,6 +20,8 @@ export type Op =
   | { op: "commit"; message: string; amend?: boolean; allowEmpty?: boolean; all?: boolean }
   | { op: "reset"; ref?: string; hard?: boolean; paths?: string[] }
   | { op: "clean"; directories?: boolean }
+  /** Reseals kompjutr's index tracker; the comparison's own status is undone. */
+  | { op: "status" }
   // -- refs
   | { op: "branch"; name: string; startPoint?: string; force?: boolean }
   | { op: "branchDelete"; name: string; force?: boolean }

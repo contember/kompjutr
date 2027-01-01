@@ -26,8 +26,8 @@ export interface Engine {
   move(from: string, to: string): void;
   read(): DiskEntry[];
   /**
-   * Run a comparison read without its side effect: status reseals the index tracker, so
-   * the op after it would never meet the marks the op before it left.
+   * Run a comparison read and put the index tracker back: status reseals it, so the op
+   * after it would never meet the marks the op before it left. Blob ids it cached stay.
    */
   observe<T>(read: () => Promise<T>): Promise<T>;
   /** A new process or Durable Object instance over the same storage. */

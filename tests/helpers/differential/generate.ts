@@ -143,6 +143,7 @@ export class Generator {
       [14, () => this.#commit()],
       [3, () => this.#reset(view)],
       [1, () => ({ op: "clean", ...(r.chance(0.5) ? { directories: true } : {}) })],
+      [4, () => ({ op: "status" })],
       [5, () => ({ op: "branch", name: r.pick(BRANCHES), ...this.#maybeStart(view) })],
       [
         2,
