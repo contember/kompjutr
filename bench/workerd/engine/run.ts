@@ -21,16 +21,18 @@ import { Miniflare, type StructuredLogsHandler } from "miniflare";
 import { startGitServer } from "../../../tests/helpers/http-backend.js";
 import { FIXTURES, type FixtureName } from "../../fixtures.js";
 import { GC_TRACE_V8_FLAGS, GcTrace, lineBufferedRuntimeEnv } from "../gc-trace.js";
-import { resetPeakRss, statusBytes, workerdPid } from "../proc-memory.js";
+import { resetPeakRss, statusBytes, workerdCgroup, workerdPid } from "../proc-memory.js";
 import { git, prepareOrigin } from "./origin.js";
 import { CpuProfiler } from "./profile.js";
-import { type Step, scenario } from "./scenario.js";
+import { type Sources, type Step, scenario } from "./scenario.js";
+import { verifyHistory } from "./verify.js";
 
 const SIZES: Record<string, FixtureName> = { small: "express", medium: "eslint", large: "nextjs" };
 const GROUP_FILES = 10;
 const IGNORED_FILES = 2_000;
 const TRACE_TIMEOUT_MS = 10_000;
 const USAGE = `usage: bench:workerd:engine <small|medium|large> [--rounds=N] [--out=file.jsonl]
+       N measured rounds, a multiple of 4, half of them cold (default 4)
        [--profile=directory]   write a CPU profile per command; its times are not comparable`;
 
 type Post = (path: string, body: object) => Promise<object>;
@@ -143,8 +145,8 @@ const [size = "", ...flags] = process.argv.slice(2);
 const fixtureName = SIZES[size];
 const flag = (name: string): string | undefined =>
   flags.find((entry) => entry.startsWith(`--${name}=`))?.slice(name.length + 3);
-const rounds = Number(flag("rounds") ?? 6);
-if (fixtureName === undefined || !Number.isSafeInteger(rounds) || rounds < 2) {
+const rounds = Number(flag("rounds") ?? 4);
+if (fixtureName === undefined || !Number.isSafeInteger(rounds) || rounds < 4 || rounds % 4 !== 0) {
   throw new Error(USAGE);
 }
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -174,6 +176,8 @@ try {
     commit: revision(["rev-parse", "HEAD"]),
     packagesChanged: revision(["status", "--porcelain", "--", "packages"]) !== "",
     workerd: installedVersion("workerd"),
+    profiled: profiles !== undefined,
+    memoryMaxBytes: workerdCgroup(pid).memoryMaxBytes,
     allowedCpus: /Cpus_allowed_list:\s*(\S+)/.exec(readFileSync("/proc/self/status", "utf8"))?.[1],
     startedAt: new Date().toISOString(),
   };
@@ -181,14 +185,15 @@ try {
 
   // Interleaved groups, so each is spread over the whole tree.
   const group = (offset: number) => origin.sample.filter((_, at) => at % 3 === offset);
-  const steps = scenario({
+  const sources: Sources = {
     url: server.url,
     work: group(0),
     incoming: group(1),
     topic: group(2),
     rounds,
     ignoredFiles: IGNORED_FILES,
-  });
+  };
+  const mains = [git(origin.bare, ["rev-parse", "refs/heads/main"])];
   let nowMs = 1_580_000_000_000;
   let markers = 0;
   const collect = async (): Promise<void> => {
@@ -197,9 +202,6 @@ try {
   };
   const measure = async (step: Step, id: string): Promise<void> => {
     if (step.cold === true) await runtime.evict();
-    if (step.cold === true && step.operation.op !== "construct") {
-      await post("/step", { operation: { op: "construct" }, nowMs });
-    }
     await collect();
     const baselineRss = statusBytes(pid, "VmRSS");
     resetPeakRss(pid);
@@ -210,7 +212,8 @@ try {
     const wallMs = performance.now() - started;
     const peakRss = statusBytes(pid, "VmHWM");
     if (profiles !== undefined) {
-      const name = `${step.cold === true ? "cold" : "warm"}-${id.replace(/[^a-z0-9]+/gi, "-")}`;
+      const state = step.cold === true ? "cold" : "warm";
+      const name = `${state}-${step.round ?? 0}-${id.replace(/[^a-z0-9]+/gi, "-")}`;
       await profiler?.stop(join(profiles, `${name}.cpuprofile`));
     }
     await collect();
@@ -218,9 +221,11 @@ try {
     const line = {
       id,
       cold: step.cold === true,
+      round: step.round ?? null,
       wallMs: Math.round(wallMs * 10) / 10,
       ...result,
       requests: server.requests.length - requests,
+      v8BaselineBytes: v8.baseline.usedBytes + v8.baseline.externalBytes,
       v8PeakBytes: v8.peakUsedPlusExternalBytes,
       addedPeakRssBytes: Math.max(0, peakRss - baselineRss),
     };
@@ -230,20 +235,23 @@ try {
       `${step.cold === true ? "cold" : "warm"} ${id.padEnd(28)} ${wallMs.toFixed(1).padStart(9)} ms\n`,
     );
   };
-  for (const step of steps) {
+  for (const step of scenario(sources)) {
     nowMs += 1_000;
-    if (step.upstream !== undefined) origin.writer.commit([step.upstream]);
+    if (step.upstream !== undefined) {
+      origin.writer.commit([step.upstream]);
+      mains.push(git(origin.bare, ["rev-parse", "refs/heads/main"]));
+    }
     if (step.id === undefined) await post("/step", { operation: step.operation, nowMs });
     else await measure(step, step.id);
   }
 
-  // Native Git must read what the engine pushed, and the worktree must equal it.
-  git(origin.bare, ["fsck", "--strict", "--no-dangling"]);
+  const history = verifyHistory(origin.bare, temporary, sources, mains);
   const verified = await post("/verify", {});
   const expected = {
-    head: git(origin.bare, ["rev-parse", "refs/heads/work"]),
-    tree: git(origin.bare, ["rev-parse", "refs/heads/work^{tree}"]),
-    worktreeTree: git(origin.bare, ["rev-parse", "refs/heads/work^{tree}"]),
+    head: history.work,
+    main: mains.at(-1),
+    tree: history.workTree,
+    worktreeTree: history.workTree,
     trackedFiles: origin.trackedFiles,
     changes: 0,
   };

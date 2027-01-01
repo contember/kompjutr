@@ -1,6 +1,7 @@
 // The commands the sweep measures, in the order one Durable Object runs them. Every
-// round repeats the same work on new content, so rounds are comparable: even rounds
-// evict the object before each measured command, odd rounds keep it warm.
+// round repeats the same work on new content. Rows still grow from round to round, so
+// one warm-up round runs unmeasured and the rest go cold, warm, warm, cold: both states
+// then sit at the same average age. A cold command runs in a freshly evicted object.
 
 import type { FileEdit, Operation } from "./protocol.js";
 
@@ -13,6 +14,7 @@ export interface Step {
   /** Rounds share the id; the report takes the median. Absent for unmeasured setup. */
   id?: string;
   cold?: boolean;
+  round?: number;
   /** Runs against the origin in Node before the step. */
   upstream?: FileEdit[];
   operation: Operation;
@@ -24,6 +26,7 @@ export interface Sources {
   work: readonly SourceFile[];
   incoming: readonly SourceFile[];
   topic: readonly SourceFile[];
+  /** Measured rounds, a multiple of four. */
   rounds: number;
   ignoredFiles: number;
 }
@@ -32,23 +35,42 @@ function edits(files: readonly SourceFile[], marker: string): FileEdit[] {
   return files.map(({ path, text }) => ({ path, text: `${text}\n// ${marker}\n` }));
 }
 
+/** What round `at` commits on `work` and on its topic branch. */
+export function roundEdits(sources: Sources, at: number): { work: FileEdit[]; topic: FileEdit[] } {
+  return {
+    work: edits(sources.work, `work ${at}`),
+    topic: edits(sources.topic, `topic ${at}`),
+  };
+}
+
+export function topicBranch(at: number): string {
+  return `topic-${at}`;
+}
+
 function round(sources: Sources, at: number): Step[] {
-  const cold = at % 2 === 0;
+  const warmUp = at === 0;
+  const cold = at % 4 < 2;
+  const committed = roundEdits(sources, at);
   const steps: Step[] = [];
   const setup = (operation: Operation): void => {
     steps.push({ operation });
   };
   const measure = (id: string, operation: Operation, upstream?: FileEdit[]): void => {
-    steps.push({ id, cold, operation, ...(upstream === undefined ? {} : { upstream }) });
+    steps.push({
+      ...(warmUp ? {} : { id, cold, round: at }),
+      operation,
+      ...(upstream === undefined ? {} : { upstream }),
+    });
   };
   const count = sources.work.length;
   const first = sources.work.slice(0, 1);
-  const topic = `topic-${at}`;
+  const topic = topicBranch(at);
   const root = `/sessions/s${at}`;
 
+  measure("status after a merge", { op: "status", expect: 0 });
   measure("status clean", { op: "status", expect: 0 });
   measure("log -n 20", { op: "log", depth: 20 });
-  setup({ op: "write", files: edits(sources.work, `work ${at}`) });
+  setup({ op: "write", files: committed.work });
   measure("status, 10 changed", { op: "status", expect: count });
   measure("diff, 10 changed", { op: "diff", expect: count });
   measure("diff summary, 10 changed", { op: "diffSummary", expect: count });
@@ -63,10 +85,11 @@ function round(sources: Sources, at: number): Step[] {
   measure("reset --hard, 10 changed", { op: "resetHard" });
   measure("switch branch", { op: "checkout", ref: "main" });
   measure("new branch", { op: "newBranch", name: topic });
-  setup({ op: "write", files: edits(sources.topic, `topic ${at}`) });
+  setup({ op: "write", files: committed.topic });
   setup({ op: "addAll" });
   setup({ op: "commit", message: `topic ${at}` });
   measure("worktree add", { op: "worktreeAdd", root, branch: `session-${at}` });
+  if (warmUp) setup({ op: "verifyWorktree", root, ref: "origin/main" });
   measure("worktree remove", { op: "worktreeRemove", root });
   measure("fetch, 10 changed", { op: "fetch" }, edits(sources.incoming, `incoming ${at}`));
   measure("fetch, nothing new", { op: "fetch" });
@@ -81,15 +104,25 @@ function round(sources: Sources, at: number): Step[] {
 
 export function scenario(sources: Sources): Step[] {
   const ignored: Operation = { op: "status", expect: 0 };
+  const all = Array.from({ length: sources.rounds + 1 }, (_, at) => at);
   return [
     { id: "new database", cold: true, operation: { op: "construct" } },
     { id: "clone", cold: true, operation: { op: "clone", url: sources.url, depth: null } },
     { operation: { op: "newBranch", name: "work" } },
-    ...Array.from({ length: sources.rounds }, (_, at) => round(sources, at)).flat(),
-    { operation: { op: "push", branch: "work" } },
+    ...all.flatMap((at) => round(sources, at)),
+    ...["work", ...all.map(topicBranch)].map(
+      (branch): Step => ({ operation: { op: "push", branch } }),
+    ),
     { operation: { op: "unpack", root: "/repo/node_modules/pkg", files: sources.ignoredFiles } },
-    { id: "status, ignored files added", cold: true, operation: ignored },
-    { id: "status, ignored files added", cold: false, operation: ignored },
+    { id: "status, first after 2,000 ignored files", cold: true, operation: ignored },
+    ...[true, false, false, true].map(
+      (cold, at): Step => ({
+        id: "status, 2,000 ignored files",
+        cold,
+        round: at + 1,
+        operation: ignored,
+      }),
+    ),
     { id: "maintenance", cold: true, operation: { op: "maintenance" } },
     { id: "maintenance, nothing new", cold: false, operation: { op: "maintenance" } },
   ];

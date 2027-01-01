@@ -23,10 +23,15 @@ const GIT_ENV = {
   LC_ALL: "C",
 };
 
-export function git(dir: string, args: string[], input = ""): string {
+export function git(
+  dir: string,
+  args: string[],
+  input = "",
+  environment: Record<string, string> = {},
+): string {
   return execFileSync("git", args, {
     cwd: dir,
-    env: GIT_ENV,
+    env: { ...GIT_ENV, ...environment },
     input,
     encoding: "utf8",
     maxBuffer: 1 << 28,

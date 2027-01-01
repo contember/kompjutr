@@ -9,13 +9,18 @@ const FIELDS = [
   "rowsWritten",
   "statements",
   "requests",
+  "calls",
+  "v8BaselineBytes",
   "v8PeakBytes",
+  "addedPeakRssBytes",
   "databaseBytes",
 ] as const;
 type Field = (typeof FIELDS)[number];
 type Medians = Record<Field, number>;
 
 const MIB = 1024 * 1024;
+/** Two runs that differ in any of these do not measure the same thing. */
+const SAME = ["size", "fixture", "trackedFiles", "rounds", "workerd", "profiled", "memoryMaxBytes"];
 
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((left, right) => left - right);
@@ -24,14 +29,16 @@ function median(values: readonly number[]): number {
   return sorted.length % 2 === 1 ? upper : ((sorted[middle - 1] ?? 0) + upper) / 2;
 }
 
-function load(file: string): { header: string; rows: Map<string, Medians> } {
+function load(file: string): { header: object; rows: Map<string, Medians> } {
   const samples = new Map<string, Record<Field, number[]>>();
-  let header = "";
+  let header: object | undefined;
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (line === "") continue;
     const record: unknown = JSON.parse(line);
     if (typeof record !== "object" || record === null) throw new Error(`${file}: invalid line`);
-    if ("header" in record) header = JSON.stringify(record.header);
+    if ("header" in record && typeof record.header === "object" && record.header !== null) {
+      header = record.header;
+    }
     if (!("id" in record)) continue;
     const key = `${String(record.id)} | ${Reflect.get(record, "cold") === true ? "cold" : "warm"}`;
     const entry = samples.get(key) ?? {
@@ -40,12 +47,16 @@ function load(file: string): { header: string; rows: Map<string, Medians> } {
       rowsWritten: [],
       statements: [],
       requests: [],
+      calls: [],
+      v8BaselineBytes: [],
       v8PeakBytes: [],
+      addedPeakRssBytes: [],
       databaseBytes: [],
     };
     for (const field of FIELDS) entry[field].push(Number(Reflect.get(record, field)));
     samples.set(key, entry);
   }
+  if (header === undefined) throw new Error(`${file} has no header`);
   const rows = new Map<string, Medians>();
   for (const [key, entry] of samples) {
     rows.set(key, {
@@ -54,8 +65,11 @@ function load(file: string): { header: string; rows: Map<string, Medians> } {
       rowsWritten: median(entry.rowsWritten),
       statements: median(entry.statements),
       requests: median(entry.requests),
+      calls: median(entry.calls),
+      v8BaselineBytes: median(entry.v8BaselineBytes),
       // A peak is the highest one seen, not the middle one.
       v8PeakBytes: Math.max(...entry.v8PeakBytes),
+      addedPeakRssBytes: Math.max(...entry.addedPeakRssBytes),
       databaseBytes: median(entry.databaseBytes),
     });
   }
@@ -73,7 +87,10 @@ function cells(row: Medians): string[] {
     number(row.rowsWritten),
     number(row.statements),
     number(row.requests),
+    number(row.calls),
+    (row.v8BaselineBytes / MIB).toFixed(0),
     (row.v8PeakBytes / MIB).toFixed(0),
+    (row.addedPeakRssBytes / MIB).toFixed(0),
     (row.databaseBytes / MIB).toFixed(1),
   ];
 }
@@ -82,9 +99,24 @@ const [first, second] = process.argv.slice(2);
 if (first === undefined) throw new Error("usage: report.ts <run.jsonl> [<after.jsonl>]");
 const before = load(first);
 const after = second === undefined ? undefined : load(second);
-const heads = ["ms", "rows read", "rows written", "SQL", "HTTP", "V8 peak MiB", "DB MiB"];
-const lines = [`<!-- ${before.header} -->`];
-if (after !== undefined) lines.push(`<!-- ${after.header} -->`);
+for (const key of after === undefined ? [] : SAME) {
+  const [left, right] = [before, after].map((run) => Reflect.get(run?.header ?? {}, key));
+  if (left !== right) throw new Error(`runs differ in ${key}: ${left} and ${right}`);
+}
+const heads = [
+  "ms",
+  "rows read",
+  "rows written",
+  "SQL",
+  "HTTP",
+  "calls",
+  "V8 before MiB",
+  "V8 peak MiB",
+  "added RSS MiB",
+  "DB MiB",
+];
+const lines = [`<!-- ${JSON.stringify(before.header)} -->`];
+if (after !== undefined) lines.push(`<!-- ${JSON.stringify(after.header)} -->`);
 lines.push(`| Command | State | ${heads.join(" | ")} |`);
 lines.push(`| --- | --- |${heads.map(() => " ---: |").join("")}`);
 for (const [key, row] of before.rows) {

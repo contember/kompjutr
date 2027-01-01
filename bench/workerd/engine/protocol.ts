@@ -27,6 +27,8 @@ export type Operation =
   | { op: "resetHard" }
   | { op: "worktreeAdd"; root: string; branch: string }
   | { op: "worktreeRemove"; root: string }
+  /** Re-hashes every file below `root` and compares the tree with `ref`. */
+  | { op: "verifyWorktree"; root: string; ref: string }
   | { op: "merge"; theirs: string; fastForwardOnly: boolean }
   | { op: "rebase"; upstream: string }
   | { op: "maintenance" };
@@ -45,6 +47,7 @@ export interface StepResult extends Totals {
 
 export interface VerifyResult {
   head: string;
+  main: string;
   tree: string;
   worktreeTree: string;
   trackedFiles: number;

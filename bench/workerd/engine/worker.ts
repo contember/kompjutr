@@ -69,7 +69,7 @@ export class EngineBench {
 
   async #step({ operation, nowMs }: StepRequest): Promise<StepResult> {
     this.#now = nowMs;
-    if (operation.op !== "construct") void this.#open();
+    // Before the workspace opens, so a cold command pays for its reopening.
     this.#storage.sql.reset();
     const calls = await this.#run(operation);
     return {
@@ -201,6 +201,12 @@ export class EngineBench {
       case "worktreeRemove":
         await git.worktreeRemove({ dir, root: operation.root });
         return 1;
+      case "verifyWorktree": {
+        const wanted = await git.revParse({ dir, ref: `${operation.ref}^{tree}` });
+        const actual = await this.#hashWorktree(operation.root);
+        if (actual !== wanted) throw new Error(`${operation.root} is ${actual}, not ${wanted}`);
+        return 1;
+      }
       case "merge":
         await git.merge({
           dir,
@@ -219,16 +225,22 @@ export class EngineBench {
     }
   }
 
-  async #verify(): Promise<VerifyResult> {
+  async #hashWorktree(dir: string): Promise<string> {
     const git = this.#open().git;
-    const head = await git.revParse({ dir: DIR, ref: "HEAD" });
-    const worktreeTree = await git.withScratchIndex({ dir: DIR, name: "verify" }, (index) => {
+    const head = await git.revParse({ dir, ref: "HEAD" });
+    return git.withScratchIndex({ dir, name: "verify" }, (index) => {
       index.readTree({ tree: head });
       index.add({ paths: ["."], all: true });
       return index.writeTree();
     });
+  }
+
+  async #verify(): Promise<VerifyResult> {
+    const git = this.#open().git;
+    const worktreeTree = await this.#hashWorktree(DIR);
     return {
-      head,
+      head: await git.revParse({ dir: DIR, ref: "HEAD" }),
+      main: await git.revParse({ dir: DIR, ref: "refs/heads/main" }),
       tree: await git.revParse({ dir: DIR, ref: "HEAD^{tree}" }),
       worktreeTree,
       trackedFiles: (await git.lsFiles({ dir: DIR })).length,

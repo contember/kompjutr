@@ -29,10 +29,13 @@ the whole upstream history with `filter: blob:none` from a bare clone cached at
 `bench/.fixtures/nextjs-history.git`, verifies a clean worktree, and reports
 the V8 peak without gating it. `workerd/engine/` runs every Git command of the
 client API in one Durable Object, on a small, medium or large fixture with 200
-generated commits. Even rounds evict the object before each command, odd rounds
-keep it warm. It reports billed rows, SQL, wall time seen from outside, V8 peak,
-HTTP requests and database size, gates nothing, and ends with native Git
-checking the pushed branch. `--profile=<dir>` also writes a CPU profile per
+generated commits. After an unmeasured warm-up round, rounds go cold, warm, warm,
+cold; a cold command runs in a just evicted object and includes reopening the
+workspace. It reports billed rows, SQL, wall time seen from outside, V8 peak,
+added RSS, HTTP requests and database size, gates nothing, and ends with native
+Git building every expected commit itself and comparing it with the pushed one.
+The report refuses two runs of different size, rounds, workerd or memory limit.
+`--profile=<dir>` also writes a CPU profile per
 command; its times are not comparable. `--live-set` forces three GCs every statement
 (every two in full history) and gates the highest live heap + external memory
 for either history; the forced GCs make its wall time and organic peak
