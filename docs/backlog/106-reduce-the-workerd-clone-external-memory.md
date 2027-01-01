@@ -63,9 +63,10 @@ a GC leaves no trace sample.
 
 The 300-byte streams are 1,000 generated texts. The other inputs are the
 30,753 entries of the Next.js fixture's pack with at most 1 MiB of compressed
-data. Only 428 of them inflate to 16–64 KiB and 169 to 64 KiB or more (about
-58 MiB together), so the counts below repeat them: the 7,500 inflates are about
-44 passes over the same 169 entries, far more than one read of that pack.
+data. Only 428 of them inflate to 16–64 KiB (12 MiB in total) and 169 to 64 KiB
+or more (58 MiB in total), so the counts below repeat them: the 7,500 inflates
+are about 44 passes over the same 169 entries, far more than one read of that
+pack.
 
 | workerd | Case | Runs | pako (today) | Native with `info` | Native without `info` |
 | --- | --- | ---: | --- | --- | --- |
