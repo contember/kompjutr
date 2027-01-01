@@ -132,6 +132,33 @@ describe("Filesystem.writeFileStream", () => {
     expect(chunkWrites()).toBe(4);
   });
 
+  it("refuses a list with something else than bytes, and keeps the file", () => {
+    const { fs } = open();
+    fs.writeFile("/file", ENCODER.encode("old"));
+    const before = fs.rev();
+    const chunks: Uint8Array[] = JSON.parse('["text"]');
+
+    expect(() => fs.writeFileStream("/file", [ENCODER.encode("new"), ...chunks])).toThrowError(
+      expect.objectContaining({ code: "EINVAL" }),
+    );
+    expect(DECODER.decode(fs.readFile("/file"))).toBe("old");
+    expect(fs.rev()).toBe(before);
+  });
+
+  it("stores nothing of a list written to an opened file that is gone", () => {
+    const { db, fs } = open();
+    const inode = fs.writeFileStream("/file", [ENCODER.encode("one")]);
+    fs.unlink("/file");
+    const before = fs.rev();
+
+    const lines = ["two\n", "three\n"].map((line) => ENCODER.encode(line));
+    expect(fs.writeFileStream("/file", lines, { append: true, inode })).toBe(inode);
+
+    expect(fs.exists("/file")).toBe(false);
+    expect(fs.rev()).toBe(before);
+    expect(db.scalar("SELECT count(*) FROM fs_chunks WHERE inode = ?", inode)).toBe(0);
+  });
+
   it("overwrites through a hardlink and clears content identity", () => {
     const { fs } = open();
     fs.writeFiles([
