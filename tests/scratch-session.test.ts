@@ -2,6 +2,9 @@
 // without storing index rows, and every use that makes it store them.
 
 import { afterEach, describe, expect, it } from "vitest";
+import { serializeTree } from "../packages/git/src/common/objects.js";
+import { Repository } from "../packages/git/src/ops/repository/repository.js";
+import { SqliteGitDatabase } from "../packages/git/src/store/index.js";
 import { createEngine, type Engine } from "./helpers/differential/engine.js";
 import type { Op } from "./helpers/differential/ops.js";
 import { expectAgreement } from "./helpers/differential/run.js";
@@ -78,8 +81,9 @@ describe("scratch index session", () => {
       [write("a.txt", "staged\n"), { op: "addAll" }, write("a.txt", "a\n")],
     ],
     ["a path dropped from the index only", [{ op: "rm", paths: ["a.txt"], cached: true }]],
+    // A status seals the tracker again, which a new `.gitignore` unseals.
   ])("writes git's tree over %s", async (_name, change) => {
-    await expectAgreement({ start: "init", ops: [...BASE, ...change, ...SNAPSHOT] });
+    await expectAgreement({ start: "init", ops: [...BASE, ...change, { op: "status" }, ...SNAPSHOT] });
   });
 
   it("stores no index row for a snapshot and reads only what changed", async () => {
@@ -121,6 +125,43 @@ describe("scratch index session", () => {
       expect(scratchRows(engine)).toBe(0);
     });
     expect(candidates()).toBe(0);
+  });
+
+  it("leaves a tree that is not HEAD's to the full write", async () => {
+    const engine = await repository(50);
+    await engine.git.status();
+    const snapshot = (tree: string): Promise<string> =>
+      engine.git.withScratchIndex({ name: "s" }, (index) => {
+        index.readTree({ tree });
+        index.add({ paths: [], all: true });
+        return index.writeTree();
+      });
+    const older = engine.database.scalar<number>("SELECT max(rowid) FROM git_objects");
+    const detached = await snapshot("HEAD");
+    const candidates = (): unknown =>
+      engine.database.scalar("SELECT count(*) FROM git_loose_gc_candidates");
+    engine.database.run(
+      `INSERT INTO git_loose_gc_candidates (repo_id, oid, unreachable_since_ms)
+       SELECT repo_id, oid, 0 FROM git_objects WHERE type = 'tree' AND rowid > ?`,
+      older,
+    );
+    // The snapshot's own root and its `d1`.
+    expect(candidates()).toBe(2);
+    expect(await snapshot(detached)).toBe(detached);
+    expect(candidates()).toBe(0);
+
+    const database = new SqliteGitDatabase(engine.database);
+    const checkout = database.findCheckout("/") ?? expect.fail("no checkout");
+    const missing = new Repository(database.openCheckout(checkout)).store.write(
+      "tree",
+      serializeTree([{ mode: "100644", name: "a", oid: "1".repeat(40) }]),
+    );
+    await expect(
+      engine.git.withScratchIndex({ name: "s" }, (index) => {
+        index.readTree({ tree: missing });
+        return index.writeTree();
+      }),
+    ).rejects.toMatchObject({ code: "ENOTFOUND" });
   });
 
   it("gives the same tree once the rows are stored", async () => {

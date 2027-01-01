@@ -1,6 +1,6 @@
 // One scratch index as its caller sees it. Most callers load a tree, add the whole
-// worktree and write the result, which only needs the paths the index tracker names;
-// the index rows are then never stored. Any other use stores them first.
+// worktree and write the result. Over HEAD's tree that only needs the paths the index
+// tracker names, and the index rows are never stored. Any other use stores them first.
 
 import { ObjectNotFoundError } from "../../common/errors.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
@@ -43,6 +43,13 @@ export class ScratchIndexSession {
         return;
       }
       const tree = treeOf(this.repo, this.repo.revParse(options.tree));
+      // Maintenance keeps HEAD's objects and a commit trusts them. Of any other tree the
+      // full write checks every object and restarts its grace period.
+      if (tree !== this.repo.headTree()) {
+        this.#pending = null;
+        readTreeOwned(this.repo, this.context.worktree, options, this.index);
+        return;
+      }
       this.#pending = { tree, changes: new Map() };
     });
   }

@@ -336,9 +336,11 @@ A whole-tree `add()` (`.`, `all`, or tracked-only) over a complete tracker
 takes the same sparse candidate window as status: dirty paths plus the
 baseline-to-HEAD tree diff. Forced adds, excluded nested repositories, an
 unavailable tracker, and window overflow use the full scan. A scratch index that
-loads a tree, adds the whole worktree and writes the result takes the same window
-against that tree, stores no index rows and rebuilds only the changed
-directories; any other use of it stores the rows and uses the full scan.
+loads HEAD's tree, adds the whole worktree and writes the result takes the same
+window, stores no index rows and rebuilds only the changed directories. It then
+checks only the changed entries for missing objects, and the row and entry limits
+of `readTree()` and `writeTree()` do not apply. Any other tree or use of the
+scratch index stores the rows and uses the full scan.
 `add()` never reseals the tracker. Initial checkout stores each written file's
 inode, mtime, and revision in the index, so the first add after a clone hashes
 nothing; ordinary checkout and the local drive store NULL stat data.

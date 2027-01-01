@@ -306,10 +306,19 @@ function readSnapshotDirectories(
     parts.push(JSON.stringify({ i: ordinal, k: source.sourceKey }));
   }
   if (parts.length === 0) return { available: true, directories };
+  const wanted = `[${parts.join(",")}]`;
+  // Summed first: the ordered read below sorts every entry before it returns one.
+  const total = db.scalar<number>(
+    `SELECT total(source.entry_count) FROM json_each(?) wanted
+       JOIN git_tree_sources source ON source.source_key = json_extract(wanted.value, '$.k')`,
+    wanted,
+  );
+  if (total === undefined || total > MAX_DIRECTORY_ENTRIES) {
+    return { available: false, directories: [] };
+  }
 
-  let retained = 0;
   const seen = new Map<number, number>();
-  for (const raw of db.iterate(SNAPSHOT_ENTRIES_SQL, `[${parts.join(",")}]`)) {
+  for (const raw of db.iterate(SNAPSHOT_ENTRIES_SQL, wanted)) {
     const row = SNAPSHOT_ENTRY_ROW.decode(raw);
     const expectedOid = oids[row.wanted_ordinal];
     const source = typeof expectedOid === "string" ? sources.get(expectedOid) : undefined;
@@ -342,7 +351,6 @@ function readSnapshotDirectories(
     ) {
       throw new CorruptError("commit tree snapshot entry is malformed");
     }
-    if (++retained > MAX_DIRECTORY_ENTRIES) return { available: false, directories: [] };
     directories[row.wanted_ordinal]?.entries.push({ mode: row.mode, name: row.name, oid: row.oid });
     seen.set(row.wanted_ordinal, expectedOrdinal + 1);
   }
