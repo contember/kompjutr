@@ -144,7 +144,8 @@ export function stageCandidates(
         continue;
       }
       if (row.conflicted) sink.remove(row.path);
-      sink.put(update);
+      if (row.existing === undefined) sink.putReplacing(update);
+      else sink.put(update);
     }
   } finally {
     candidates.rows.length = 0;

@@ -1,4 +1,4 @@
-import { linkSync } from "node:fs";
+import { linkSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SqlDatabase } from "../packages/do/src/db/db.js";
@@ -11,6 +11,7 @@ import { createSqliteSparseCapability } from "../packages/git/src/do-fs/index.js
 import { IGNORE_LIMITS } from "../packages/git/src/ignore/index.js";
 import { checkoutTree } from "../packages/git/src/ops/checkout/checkout.js";
 import type { GitContext } from "../packages/git/src/ops/core/context.js";
+import { checkout } from "../packages/git/src/ops/refs/refs.js";
 import type { Repository } from "../packages/git/src/ops/repository/repository.js";
 import { add, lsFiles, reset, rm } from "../packages/git/src/ops/staging/staging.js";
 import type { IndexStore } from "../packages/git/src/store/index.js";
@@ -666,6 +667,123 @@ describe("add", () => {
       expect(plan.map((row) => row.detail).join()).toMatch(/path>\? AND path<\?/);
     },
   );
+
+  it.each([
+    ["a directory becomes a file", ["a/b/x", "a/c"], "a", ["?", "a", "a*", ""]],
+    ["a file becomes a directory", ["a"], "a/b/c", ["a/b", "a/b/c", "a/*", "*c", "a", ""]],
+  ])("replaces what a tree cannot hold beside a new path: %s", (_name, tracked, next, specs) => {
+    for (const kind of ["checkout", "scratch"]) {
+      for (const spec of specs) {
+        const fixture = newFixture();
+        const workspace = makeRepo("/");
+        const { repo, worktree, context } = workspace;
+        for (const path of [...tracked, "a!", "a-b", "a0", "z"]) {
+          writeBoth(workspace, fixture, path, "old\n");
+        }
+        add(repo, worktree, { paths: [], all: true });
+        fixture.git("add", "-A");
+        worktree.rm("/a", { recursive: true });
+        rmSync(join(fixture.dir, "a"), { recursive: true });
+        writeBoth(workspace, fixture, next, "new\n");
+        fixture.git("add", "--", spec === "" ? "." : spec);
+        const expected = gitIndexLines(fixture);
+        if (kind === "checkout") {
+          add(repo, worktree, { paths: [spec === "" ? "." : spec] }, context);
+          expect(indexLines(repo), spec).toEqual(expected);
+          continue;
+        }
+        const paths = repo.store.withScratchIndex("probe", (scratch) => {
+          scratch.indexReplace(repo.checkout.indexScan());
+          add(repo, worktree, { paths: [spec === "" ? "." : spec] }, undefined, scratch);
+          return [...scratch.indexScan()].map((entry) => entry.path);
+        });
+        expect(paths, spec).toEqual(expected.map((line) => line.split("\t")[1]));
+      }
+    }
+  });
+
+  it.each([
+    ["a", ["a/b", "a/c"], "?"],
+    ["a/b", ["a"], "*b"],
+  ])(
+    "resets %s over a staged entry that a tree cannot hold beside it",
+    async (head, staged, glob) => {
+      const fixture = newFixture();
+      fixture.write(head, "head\n");
+      fixture.commit("head");
+      const workspace = makeRepo("/");
+      await importFixture(fixture, workspace.repo.checkout);
+      const { repo, worktree, context } = workspace;
+      fixture.git("rm", "-rq", "--cached", ".");
+      rmSync(join(fixture.dir, "a"), { recursive: true });
+      for (const path of staged) writeBoth(workspace, fixture, path, "new\n");
+      add(repo, worktree, { paths: [], all: true });
+      fixture.git("add", "-A");
+      reset(context, repo, worktree, { paths: [glob] });
+      fixture.git("reset", "-q", "--", glob);
+      expect(indexLines(repo)).toEqual(gitIndexLines(fixture));
+    },
+  );
+
+  it.each([
+    ["a", "a/b"],
+    ["a/b", "a"],
+  ])("checks out %s over a staged %s", async (head, staged) => {
+    const fixture = newFixture();
+    fixture.write(head, "head\n");
+    fixture.write("a-b", "head\n");
+    fixture.commit("head");
+    const workspace = makeRepo("/");
+    await importFixture(fixture, workspace.repo.checkout);
+    const { repo, worktree, context } = workspace;
+    rmSync(join(fixture.dir, "a"), { recursive: true });
+    writeBoth(workspace, fixture, "a-b", "head\n");
+    writeBoth(workspace, fixture, staged, "new\n");
+    add(repo, worktree, { paths: [], all: true });
+    fixture.git("add", "-A");
+    checkout(context, repo, worktree, { ref: "HEAD", paths: [head] });
+    fixture.git("checkout", "HEAD", "--", head);
+    expect(indexLines(repo)).toEqual(gitIndexLines(fixture));
+  });
+
+  it("resets an unmerged path to its one entry of HEAD", async () => {
+    const fixture = newFixture();
+    fixture.write("a", "head\n");
+    fixture.commit("head");
+    const workspace = makeRepo("/");
+    await importFixture(fixture, workspace.repo.checkout);
+    const { repo, worktree, context } = workspace;
+    const oid = repo.store.write("blob", utf8.encode("side\n"));
+    repo.checkout.indexReplace(
+      [1, 2, 3].map((stage) => ({
+        ...{ path: "a", stage, mode: 0o100644, oid },
+        ...{ size: null, mtime: null, ino: null },
+      })),
+    );
+    reset(context, repo, worktree, { paths: ["a"] });
+    expect(indexLines(repo)).toEqual(gitIndexLines(fixture));
+  });
+
+  it("keeps the unmerged stages of a file whose path gets a directory", () => {
+    const fixture = newFixture();
+    const workspace = makeRepo("/");
+    const oid = workspace.repo.store.write("blob", utf8.encode("side\n"));
+    fixture.write("side", "side\n");
+    fixture.git("hash-object", "-w", "side");
+    fixture.remove("side");
+    const stages = [1, 2].map((stage) => `100644 ${oid} ${stage}\ta`);
+    fixture.gitInput(`${stages.join("\n")}\n`, "update-index", "--index-info");
+    workspace.repo.checkout.indexReplace(
+      [1, 2].map((stage) => ({
+        ...{ path: "a", stage, mode: 0o100644, oid },
+        ...{ size: null, mtime: null, ino: null },
+      })),
+    );
+    writeBoth(workspace, fixture, "a/b", "new\n");
+    add(workspace.repo, workspace.worktree, { paths: ["a/b"] }, workspace.context);
+    fixture.git("add", "a/b");
+    expect(indexLines(workspace.repo)).toEqual(gitIndexLines(fixture));
+  });
 
   it("reports a pathspec that matches nothing", () => {
     const workspace = makeRepo("/");

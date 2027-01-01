@@ -1,7 +1,7 @@
 import type { SqlDatabase } from "@kompjutr/sqlite";
 import { isOid } from "../../common/bytes.js";
 import { CorruptError, GitError } from "../../common/errors.js";
-import { isCanonicalGitPath } from "../../common/paths.js";
+import { gitParentPath, isCanonicalGitPath } from "../../common/paths.js";
 import {
   int,
   nullable,
@@ -49,6 +49,7 @@ const PERSISTED_INDEX_ORDINAL = new WeakMap<object, number>();
 
 export interface BufferedIndexMutation {
   kind: "p" | "r";
+  replaces: boolean;
   json: string;
   bytes: number;
 }
@@ -56,6 +57,7 @@ export interface BufferedIndexMutation {
 export function serializeIndexMutation(
   item: IndexEntry | string,
   sequence: number,
+  replaces = false,
 ): BufferedIndexMutation {
   const kind = typeof item === "string" ? "r" : "p";
   const json = JSON.stringify(
@@ -72,9 +74,18 @@ export function serializeIndexMutation(
           t: item.mtime,
           i: item.ino,
           r: item.rev ?? null,
+          ...(replaces ? { a: parentPaths(item.path) } : {}),
         },
   );
-  return { kind, json, bytes: utf8ByteLength(json) };
+  return { kind, replaces, json, bytes: utf8ByteLength(json) };
+}
+
+function parentPaths(path: string): string[] {
+  const parents: string[] = [];
+  for (let parent = gitParentPath(path); parent !== ""; parent = gitParentPath(parent)) {
+    parents.push(parent);
+  }
+  return parents;
 }
 
 export class IndexMutationBuffer {
@@ -86,15 +97,15 @@ export class IndexMutationBuffer {
     private readonly apply: (pending: readonly BufferedIndexMutation[]) => void,
   ) {}
 
-  add(item: IndexEntry | string): void {
-    let mutation = serializeIndexMutation(item, this.#pending.length);
+  add(item: IndexEntry | string, replaces = false): void {
+    let mutation = serializeIndexMutation(item, this.#pending.length, replaces);
     const separator = this.#pending.length === 0 ? 0 : 1;
     if (
       this.#pending.length > 0 &&
       this.#bytes + separator + mutation.bytes > INDEX_MUTATION_JSON_FLUSH_BYTES
     ) {
       this.flush();
-      mutation = serializeIndexMutation(item, 0);
+      mutation = serializeIndexMutation(item, 0, replaces);
     }
     this.#bytes += (this.#pending.length === 0 ? 0 : 1) + mutation.bytes;
     this.#pending.push(mutation);
