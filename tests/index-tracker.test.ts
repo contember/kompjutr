@@ -426,6 +426,36 @@ describe("index tracker", () => {
     expect(dirty(db, 1)).toHaveLength(2);
   });
 
+  it("does not write a mark that is already set", () => {
+    const db = setup();
+    addRepository(db, 1, "/repo");
+    addFile(db, "/repo/a", 50);
+    db.run("CREATE TABLE mark_writes (flags INTEGER NOT NULL)");
+    for (const event of ["INSERT", "UPDATE"]) {
+      db.run(`CREATE TRIGGER mark_${event} AFTER ${event} ON git_index_dirty BEGIN
+        INSERT INTO mark_writes (flags) VALUES (NEW.flags);
+      END`);
+    }
+    const writes = (): number[] =>
+      db.all<{ flags: number }>("SELECT flags FROM mark_writes").map(({ flags }) => flags);
+    seal(db, 1);
+
+    db.run("UPDATE fs_nodes SET mtime = 2 WHERE inode = 50");
+    db.run("INSERT INTO fs_chunks (inode, idx, bytes) VALUES (50, 0, x'01')");
+    db.run("UPDATE fs_chunks SET bytes = x'02' WHERE inode = 50 AND idx = 0");
+    expect(writes()).toEqual([WORKTREE_DIRTY]);
+
+    db.run(
+      `INSERT INTO git_index (checkout_id, path, stage, mode, oid, size, mtime, ino, rev)
+       VALUES (1, 'a', 0, 33188, ?, 1, 1, 1, 1)`,
+      TREE,
+    );
+    db.run("UPDATE git_index SET mtime = 2 WHERE checkout_id = 1 AND path = 'a'");
+    db.run("DELETE FROM git_index WHERE checkout_id = 1 AND path = 'a'");
+    expect(writes()).toEqual([WORKTREE_DIRTY, INDEX_DIRTY | WORKTREE_DIRTY]);
+    expect(dirty(db, 1)).toEqual([{ path: "a", flags: INDEX_DIRTY | WORKTREE_DIRTY }]);
+  });
+
   it("invalidates on root and ignore-file mutations", () => {
     const db = setup();
     addRepository(db, 1, "/repo");

@@ -5,6 +5,9 @@ export const INDEX_DIRTY = 1;
 export const WORKTREE_DIRTY = 2;
 export const TRACKER_FORMAT = 1;
 
+/** workerd bills an update that changes nothing, and a batch marks one path many times. */
+const NEW_MARK = "flags <> flags | excluded.flags";
+
 function invalidPathSql(path: string): string {
   return `typeof(${path}) <> 'text'
     OR ${path} = ''
@@ -77,7 +80,7 @@ function worktreeJournal(paths: string): string {
                 WHERE state.checkout_id = owners.checkout_id AND state.complete = 1
              )
           ON CONFLICT (checkout_id, path) DO UPDATE
-          SET flags = flags | excluded.flags;`;
+          SET flags = flags | excluded.flags WHERE ${NEW_MARK};`;
 }
 
 function indexUpsert(row: "OLD" | "NEW", flags: number): string {
@@ -95,7 +98,7 @@ function indexUpsert(row: "OLD" | "NEW", flags: number): string {
                 WHERE state.checkout_id = ${row}.checkout_id AND state.complete = 1
              )
           ON CONFLICT (checkout_id, path) DO UPDATE
-          SET flags = flags | excluded.flags;`;
+          SET flags = flags | excluded.flags WHERE ${NEW_MARK};`;
 }
 
 const INDEX_SEMANTIC_CHANGE = `OLD.checkout_id IS NOT NEW.checkout_id
