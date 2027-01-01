@@ -81,6 +81,10 @@ export abstract class SharedRepoObjectStore extends SharedRepoCore {
     return this.promisorTable().promisedMissingDetails(oids);
   }
 
+  hasPromisedBlobs(): boolean {
+    return this.promisorTable().any();
+  }
+
   promisedBlobCount(): number {
     return this.promisorTable().count();
   }

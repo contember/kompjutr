@@ -216,6 +216,13 @@ export class PromisorTable {
     return missing;
   }
 
+  any(): boolean {
+    return (
+      this.db.one("SELECT 1 FROM git_promised_blobs WHERE repo_id = ? LIMIT 1", this.repoId) !==
+      undefined
+    );
+  }
+
   count(): number {
     const count = this.db.scalar<unknown>(
       "SELECT count(*) FROM git_promised_blobs WHERE repo_id = ?",

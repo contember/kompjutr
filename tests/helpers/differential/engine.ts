@@ -16,6 +16,8 @@ export type EngineKind = "local" | "durable-object";
 
 /** One kompjutr repository at `/` and the edits a user makes beside it. */
 export interface Engine {
+  /** Rows SQLite returned since the start; only the Durable Object composition counts. */
+  rowsReturned(): number;
   readonly git: Git;
   readonly database: SqlDatabase;
   readonly worktree: Worktree;
@@ -59,6 +61,9 @@ function localEngine(): Engine {
     throw error;
   }
   return {
+    rowsReturned() {
+      throw new Error("the local composition does not count rows");
+    },
     get git() {
       return workspace.git;
     },
@@ -118,6 +123,7 @@ function durableObjectEngine(): Engine {
     return `/${path}`;
   };
   return {
+    rowsReturned: () => storage.rowCount,
     get git() {
       return workspace.git;
     },

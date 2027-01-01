@@ -5,6 +5,7 @@ import { repositoryMutations } from "../repository/repository.js";
 import { GitError } from "../../common/errors.js";
 import type { ProjectedMergeEntry } from "../../store/operations/integration-workspace/descriptors.js";
 import { withIntegrationWorkspaceOwned } from "../../store/operations/integration-workspace/workspace.js";
+import { trySparseCheckout } from "../checkout/sparse-checkout-operation.js";
 import type { GitContext, GitIdentity } from "../core/context.js";
 import { requireJournalIdentity, requireJournalMessage } from "../core/journal-input.js";
 import type { MergeResult } from "../core/kinds.js";
@@ -221,6 +222,27 @@ function mergeInTransaction(
     requireBoundedIntegrationIndex(repo);
     requireCleanIntegrationIndex(repo, currentTree, "merge");
   }
+  const moveBranch = (): MergeResult => {
+    repositoryMutations(repo).mutateRefsOwned(
+      {
+        expected: { name: head.ref, target: head.oid },
+        puts: [{ name: head.ref, target: incomingOid }],
+      },
+      operationRefLogMetadata(context, repo, mergeReason(behavior.origin, "fast-forward"), {
+        identity: options.committer ?? options.author,
+        env: options.env,
+      }),
+    );
+    return { oid: incomingOid, fastForward: true };
+  };
+  if (isFastForward) {
+    const kept = trySparseCheckout(context, repo, worktree, nextTree, true);
+    if (kept !== null) {
+      const moved = moveBranch();
+      context.indexTracker?.reseal(repo.checkout.checkoutId, nextTree, kept);
+      return moved;
+    }
+  }
   return withIntegrationWorkspaceOwned(repo.store, (workspace) => {
     const baseTree = isFastForward
       ? currentTree
@@ -277,24 +299,10 @@ function mergeInTransaction(
       outcome === "clean" ? null : { kind: "merge", ...mergeMetadata, phase: outcome },
     );
     if (isFastForward) {
-      repositoryMutations(repo).mutateRefsOwned(
-        {
-          expected: { name: head.ref, target: head.oid },
-          puts: [{ name: head.ref, target: incomingOid }],
-        },
-        operationRefLogMetadata(
-          context,
-          repo,
-          mergeReason(mergeMetadata.mergeOrigin, "fast-forward"),
-          {
-            identity: options.committer ?? options.author,
-            env: options.env,
-          },
-        ),
-      );
+      const moved = moveBranch();
       // A failed optional advance leaves a baseline mismatch, which forces the safe full path.
       context.indexTracker?.advanceBaseline(repo.checkout.checkoutId, nextTree);
-      return { oid: incomingOid, fastForward: true };
+      return moved;
     }
     requireBoundedIntegrationIndex(repo);
     if (outcome === "conflicted") {

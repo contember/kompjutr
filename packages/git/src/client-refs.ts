@@ -18,7 +18,7 @@ import {
   branch as branchOp,
   branchRename as branchRenameOp,
   checkoutCommit,
-  checkout as checkoutOp,
+  checkoutExcluding,
   tagDelete as tagDeleteOp,
   tagList as tagListOp,
   tag as tagOp,
@@ -44,7 +44,7 @@ type RefMethods = Pick<
 >;
 
 export function createGitClientRefMethods(services: GitClientServices): RefMethods {
-  const { context, at, mutate } = services;
+  const { context, at, excludeRoots, mutate } = services;
   return {
     async branch(input) {
       mutate(() => {
@@ -99,7 +99,7 @@ export function createGitClientRefMethods(services: GitClientServices): RefMetho
             `checkout target ${input.ref} changed during blob hydration`,
           );
         }
-        checkoutOp(context, repo, context.worktree, input);
+        checkoutExcluding(context, repo, context.worktree, input, excludeRoots(repo));
       });
     },
     async remoteAdd(input) {

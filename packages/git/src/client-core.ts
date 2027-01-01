@@ -1,5 +1,5 @@
 import type { GitClientServices } from "./client-services.js";
-import type { Git, GitLsFilesOptions } from "./client-types.js";
+import type { Git, GitLsFilesOptions, GitResetOptions } from "./client-types.js";
 import { GitError, promisedObjectOids } from "./common/errors.js";
 import type { GitContext } from "./ops/core/context.js";
 import { recoverRefOwned as recoverRefOp, reflog as reflogOp } from "./ops/core/ref-log.js";
@@ -178,18 +178,7 @@ export function createGitClientCoreMethods(services: GitClientServices): CoreMet
       });
     },
     async reset(input = {}) {
-      const repo = at(input.dir);
-      await withPromisorHydratedMutation(context, repo, () => {
-        if (input.hard === true) {
-          repo.store.db.transactionSync(() => {
-            resetOp(context, repo, context.worktree, input);
-            checkoutStoreMutations(repo.checkout).clearOperationStateOwned();
-          });
-          return;
-        }
-        repo.checkout.requireNoOperationState();
-        resetOp(context, repo, context.worktree, input);
-      });
+      await resetClient(services, input);
     },
     async commit(input) {
       return mutate(() => {
@@ -299,4 +288,24 @@ function publicStatusEntry(row: StatusDetail): import("./ops/core/kinds.js").Sta
     };
   }
   return { path: row.path, index: row.index, worktree: row.worktree };
+}
+
+async function resetClient(services: GitClientServices, input: GitResetOptions): Promise<void> {
+  const { context, at, excludeRoots } = services;
+  const repo = at(input.dir);
+  await withPromisorHydratedMutation(context, repo, () => {
+    const options = {
+      ...input,
+      excludeRoots: [...(input.excludeRoots ?? []), ...excludeRoots(repo)],
+    };
+    if (input.hard === true) {
+      repo.store.db.transactionSync(() => {
+        resetOp(context, repo, context.worktree, options);
+        checkoutStoreMutations(repo.checkout).clearOperationStateOwned();
+      });
+      return;
+    }
+    repo.checkout.requireNoOperationState();
+    resetOp(context, repo, context.worktree, options);
+  });
 }

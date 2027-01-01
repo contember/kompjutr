@@ -8,7 +8,7 @@ import {
 } from "../../store/index.js";
 import { advanceRebaseOwned } from "../../store/operations/operation-journal.js";
 import { checkoutTreeExcluding } from "../checkout/checkout.js";
-import { trySparseCleanCheckout } from "../checkout/sparse-checkout-operation.js";
+import { trySparseCheckout } from "../checkout/sparse-checkout-operation.js";
 import type { GitContext, GitIdentity } from "../core/context.js";
 import { operationNotActive, type RebaseStateMetadata } from "../core/operation-state.js";
 import {
@@ -142,7 +142,7 @@ export function materializeTree(
   if (
     trackedClean &&
     exclusions.absolute.length === 0 &&
-    trySparseCleanCheckout(context, repo, worktree, targetTree)
+    trySparseCheckout(context, repo, worktree, targetTree, false) !== null
   ) {
     return;
   }

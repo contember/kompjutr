@@ -1,9 +1,11 @@
 import { GitError } from "../../common/errors.js";
+import { isCanonicalGitPath } from "../../common/paths.js";
 import { checkRefText, hasCanonicalRefSyntax } from "../../common/ref-name.js";
 import { mutateRefsOwned } from "../../store/refs/refs.js";
 import { checkoutTreeExcluding } from "../checkout/checkout.js";
 import { isInitialCheckoutFallback, tryInitialCheckout } from "../checkout/initial-checkout.js";
-import { trySparseCleanCheckout } from "../checkout/sparse-checkout-operation.js";
+import { trySparseCheckout } from "../checkout/sparse-checkout-operation.js";
+import { trySparsePathRestore } from "../checkout/sparse-restore.js";
 import type { GitContext } from "../core/context.js";
 import { requireSharedMutationScope } from "../core/mutation-scope.js";
 import { operationRefLogMetadata } from "../core/ref-log.js";
@@ -12,6 +14,7 @@ import { type Repository, resolveHeadOwned } from "../repository/repository.js";
 import { treeStream } from "../tree/tree-stream.js";
 import type { Worktree } from "../worktree/worktree.js";
 import { compilePathspecs, requirePathspecsMatched } from "../worktree/worktree-io.js";
+import { hasGlobSyntax } from "../worktree/worktree-io-pathspec.js";
 import { branch } from "./refs-branches.js";
 import {
   type CarryFindings,
@@ -98,7 +101,15 @@ function checkoutInternal(
   if (paths !== undefined) {
     const tree = treeOf(repo, checkoutCommit(repo, options.ref));
     // Git matches a path checkout's pathspecs against the source tree alone.
-    requirePathspecsMatched(paths, [treeStream(repo, tree)]);
+    if (!paths.every((path) => namesTreePath(repo, tree, path))) {
+      requirePathspecsMatched(paths, [treeStream(repo, tree)]);
+    }
+    if (excludeRoots.length === 0) {
+      const restored = repo.store.db.transactionSync(() =>
+        trySparsePathRestore(context, repo, worktree, tree, paths),
+      );
+      if (restored) return;
+    }
     requirePathCheckoutAllowed(repo, worktree, tree, paths, options.force === true, excludeRoots);
     // Path checkout restores named targets without pruning absent ones.
     checkoutTreeExcluding(repo, worktree, tree, excludeRoots, {
@@ -124,10 +135,13 @@ function checkoutInternal(
         return;
       }
       const tracker = context.indexTracker;
-      if (tracker !== undefined && excludeRoots.length === 0) {
-        if (trySparseCleanCheckout(context, repo, worktree, tree)) {
+      const force = options.force === true;
+      // The full checkout writes the whole tree over an empty index.
+      if (tracker !== undefined && excludeRoots.length === 0 && (force || hasIndexEntries(repo))) {
+        const kept = trySparseCheckout(context, repo, worktree, tree, !force);
+        if (kept !== null) {
           moveHead(context, repo, head);
-          tracker.reseal(repo.checkout.checkoutId, tree, []);
+          tracker.reseal(repo.checkout.checkoutId, tree, kept);
           return;
         }
       }
@@ -139,6 +153,12 @@ function checkoutInternal(
       checkoutLegacy(context, repo, worktree, options, tree, head, excludeRoots);
     });
   }
+}
+
+/** Whether a plain pathspec names a file or directory of the tree, read without a tree walk. */
+function namesTreePath(repo: Repository, tree: string, path: string): boolean {
+  if (hasGlobSyntax(path) || !isCanonicalGitPath(path)) return false;
+  return repo.resolveTreePath(tree, path) !== null;
 }
 
 function checkoutLegacy(
