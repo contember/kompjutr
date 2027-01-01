@@ -83,7 +83,10 @@ describe("scratch index session", () => {
     ["a path dropped from the index only", [{ op: "rm", paths: ["a.txt"], cached: true }]],
     // A status seals the tracker again, which a new `.gitignore` unseals.
   ])("writes git's tree over %s", async (_name, change) => {
-    await expectAgreement({ start: "init", ops: [...BASE, ...change, { op: "status" }, ...SNAPSHOT] });
+    await expectAgreement({
+      start: "init",
+      ops: [...BASE, ...change, { op: "status" }, ...SNAPSHOT],
+    });
   });
 
   it("stores no index row for a snapshot and reads only what changed", async () => {
