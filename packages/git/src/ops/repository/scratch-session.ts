@@ -43,9 +43,11 @@ export class ScratchIndexSession {
         return;
       }
       const tree = treeOf(this.repo, this.repo.revParse(options.tree));
-      // Maintenance keeps HEAD's objects and a commit trusts them. Of any other tree the
-      // full write checks every object and restarts its grace period.
-      if (tree !== this.repo.headTree()) {
+      // A commit trusts HEAD's objects, and maintenance keeps them unless HEAD just moved to
+      // one it counts down on. Any other tree gets the full write, which checks the entries
+      // and freshens the trees.
+      const objects = sharedRepoStoreMutations(this.repo.store).objectTableOwned();
+      if (tree !== this.repo.headTree() || objects.awaitsCollection(tree)) {
         this.#pending = null;
         readTreeOwned(this.repo, this.context.worktree, options, this.index);
         return;
@@ -118,13 +120,7 @@ export class ScratchIndexSession {
     const source = this.context.treeDirectories;
     if (pending === null || source === undefined) return null;
     const { store } = this.repo;
-    if (pending.changes.size === 0) {
-      // Named without being written, so its grace period restarts here.
-      store.db.transactionSync(() =>
-        sharedRepoStoreMutations(store).objectTableOwned().freshen([pending.tree]),
-      );
-      return pending.tree;
-    }
+    if (pending.changes.size === 0) return pending.tree;
     const paths = [...pending.changes.keys()];
     const index = [...pending.changes.values()].filter((entry) => entry !== null);
     const read = source.read({ repoId: store.repoId, treeOid: pending.tree, paths });

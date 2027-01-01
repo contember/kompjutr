@@ -244,7 +244,7 @@ describe("trusted ordinary read policy", () => {
       "sparse selection": 7,
       "sparse tree resolution": 1,
       "sparse workspace": 4,
-      "sparse snapshot": 5,
+      "sparse snapshot": 6,
       "loose-object payload": 1,
       "maintenance roots": 8,
     });

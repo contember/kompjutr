@@ -107,7 +107,7 @@ describe("scratch index session", () => {
     expect(await cost(4_000)).toBeLessThan(small + 500);
   });
 
-  it("restarts the grace period of an unchanged tree", async () => {
+  it("leaves HEAD's tree to the full write while maintenance counts down on it", async () => {
     const engine = await repository(50);
     await engine.git.add({ paths: [], all: true });
     await engine.git.commit({ message: "two" });
@@ -125,7 +125,7 @@ describe("scratch index session", () => {
       index.readTree({ tree: "HEAD" });
       index.add({ paths: [], all: true });
       expect(index.writeTree()).toBe(head);
-      expect(scratchRows(engine)).toBe(0);
+      expect(scratchRows(engine)).toBe(50);
     });
     expect(candidates()).toBe(0);
   });
