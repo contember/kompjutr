@@ -23,13 +23,15 @@ import { FIXTURES, type FixtureName } from "../../fixtures.js";
 import { GC_TRACE_V8_FLAGS, GcTrace, lineBufferedRuntimeEnv } from "../gc-trace.js";
 import { resetPeakRss, statusBytes, workerdPid } from "../proc-memory.js";
 import { git, prepareOrigin } from "./origin.js";
+import { CpuProfiler } from "./profile.js";
 import { type Step, scenario } from "./scenario.js";
 
 const SIZES: Record<string, FixtureName> = { small: "express", medium: "eslint", large: "nextjs" };
 const GROUP_FILES = 10;
 const IGNORED_FILES = 2_000;
 const TRACE_TIMEOUT_MS = 10_000;
-const USAGE = "usage: bench:workerd:engine <small|medium|large> [--rounds=N] [--out=file.jsonl]";
+const USAGE = `usage: bench:workerd:engine <small|medium|large> [--rounds=N] [--out=file.jsonl]
+       [--profile=directory]   write a CPU profile per command; its times are not comparable`;
 
 type Post = (path: string, body: object) => Promise<object>;
 
@@ -38,6 +40,7 @@ interface Runtime {
   evict(): Promise<void>;
   trace: GcTrace;
   pid: number;
+  profiler: CpuProfiler | undefined;
 }
 
 async function call(target: unknown, method: string, args: unknown[]): Promise<unknown> {
@@ -57,7 +60,10 @@ function installedVersion(name: string): string {
   return String(version);
 }
 
-async function startRuntime(directory: string): Promise<Runtime & { dispose(): Promise<void> }> {
+async function startRuntime(
+  directory: string,
+  profile: boolean,
+): Promise<Runtime & { dispose(): Promise<void> }> {
   const bundle = join(directory, "worker.mjs");
   await build({
     entryPoints: [join(dirname(fileURLToPath(import.meta.url)), "worker.ts")],
@@ -77,6 +83,7 @@ async function startRuntime(directory: string): Promise<Runtime & { dispose(): P
   };
   const miniflare = new Miniflare({
     resourcePersistencePath: join(directory, "state"),
+    ...(profile ? { inspectorPort: 0 } : {}),
     handleStructuredLogs: routeLog,
     unsafeRuntimeEnv: lineBufferedRuntimeEnv(),
     workers: [
@@ -102,6 +109,9 @@ async function startRuntime(directory: string): Promise<Runtime & { dispose(): P
   await miniflare.ready;
   const namespace: unknown = await miniflare.getDurableObjectNamespace("BENCH");
   let stub = await call(namespace, "getByName", ["engine"]);
+  const profiler = profile
+    ? await CpuProfiler.connect(await miniflare.getInspectorURL(), "bench")
+    : undefined;
   const post: Post = async (path, body) => {
     const init = { method: "POST", body: JSON.stringify(body) };
     const response = await call(stub, "fetch", [`http://bench${path}`, init]);
@@ -121,7 +131,11 @@ async function startRuntime(directory: string): Promise<Runtime & { dispose(): P
       await post("/evict", {}).catch(() => undefined);
       stub = await call(namespace, "getByName", ["engine"]);
     },
-    dispose: () => miniflare.dispose(),
+    profiler,
+    dispose: async () => {
+      profiler?.close();
+      await miniflare.dispose();
+    },
   };
 }
 
@@ -135,6 +149,8 @@ if (fixtureName === undefined || !Number.isSafeInteger(rounds) || rounds < 2) {
 }
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const out = flag("out") ?? join(root, "bench", "results", `engine-${size}.jsonl`);
+const profiles = flag("profile");
+if (profiles !== undefined) mkdirSync(profiles, { recursive: true });
 const temporary = mkdtempSync(join(tmpdir(), "kompjutr-engine-"));
 let close: (() => Promise<void>) | undefined;
 let dispose: (() => Promise<void>) | undefined;
@@ -143,9 +159,9 @@ try {
   const origin = prepareOrigin(FIXTURES[fixtureName], temporary, 3 * GROUP_FILES);
   const server = await startGitServer(origin.bare);
   close = server.close;
-  const runtime = await startRuntime(temporary);
+  const runtime = await startRuntime(temporary, profiles !== undefined);
   dispose = runtime.dispose;
-  const { post, trace, pid } = runtime;
+  const { post, trace, pid, profiler } = runtime;
 
   mkdirSync(dirname(out), { recursive: true });
   const revision = (args: string[]): string =>
@@ -188,10 +204,15 @@ try {
     const baselineRss = statusBytes(pid, "VmRSS");
     resetPeakRss(pid);
     const requests = server.requests.length;
+    await profiler?.start();
     const started = performance.now();
     const result = await post("/step", { operation: step.operation, nowMs });
     const wallMs = performance.now() - started;
     const peakRss = statusBytes(pid, "VmHWM");
+    if (profiles !== undefined) {
+      const name = `${step.cold === true ? "cold" : "warm"}-${id.replace(/[^a-z0-9]+/gi, "-")}`;
+      await profiler?.stop(join(profiles, `${name}.cpuprofile`));
+    }
     await collect();
     const v8 = trace.attributeBetweenMarkers(markers - 1, markers, { allowForcedOnly: true });
     const line = {
