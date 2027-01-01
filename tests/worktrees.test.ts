@@ -266,6 +266,41 @@ describe("worktree add", () => {
     expect(runs).toBe(2);
   });
 
+  it("keeps a gitlink in the first commit of a new worktree", async () => {
+    const workspace = new Workspace({
+      storage: new SqliteTestStorage(),
+      git: createGit(),
+      defaultGitIdentity: IDENTITY,
+    });
+    const { git, filesystem } = workspace;
+    await git.init();
+    filesystem.writeFile("/a.txt", utf8.encode("a\n"));
+    await git.add({ paths: [], all: true });
+    await git.commit({ message: "one" });
+    const database = new SqliteGitDatabase(workspace.db);
+    const checkout = database.findCheckout("/") ?? expect.fail("no checkout");
+    const repo = new Repository(database.openCheckout(checkout));
+    const { store } = repo;
+    const tree = store.write(
+      "tree",
+      serializeTree([
+        { mode: MODE_FILE, name: "a.txt", oid: await git.revParse({ ref: "HEAD:a.txt" }) },
+        { mode: "160000", name: "sub", oid: "1".repeat(40) },
+      ]),
+    );
+    const startPoint = store.write(
+      "commit",
+      serializeCommit({ tree, parent: [], author: PERSON, committer: PERSON, message: "sub\n" }),
+    );
+    await git.worktreeAdd({ root: "/linked", target: { kind: "detached", startPoint } });
+    filesystem.writeFile("/linked/a.txt", utf8.encode("edited\n"));
+    await git.add({ dir: "/linked", paths: ["a.txt"] });
+    await git.commit({ dir: "/linked", message: "two" });
+    const committed = await git.revParse({ dir: "/linked", ref: "HEAD^{tree}" });
+    expect(committed).not.toBe(tree);
+    expect(repo.resolveTreePath(committed, "sub")?.oid).toBe("1".repeat(40));
+  });
+
   it("enforces branch existence, grammar, and attached ownership including unborn refs", () => {
     const workspace = makeRepo("/");
     const commit = writeCommit(workspace, "start\n");
