@@ -412,6 +412,11 @@ All worktree-changing forms preserve registered nested repository roots. The
 argv runner resolves pathspecs from `cwd`; path checkout updates index and
 worktree, while restore is worktree-only. An explicit restore source removes a
 selected tracked worktree path that is absent from that source.
+
+Checkout, restore, reset, merge, cherry-pick, revert, and rebase put a new file
+in place of a tracked one that has more than one hard link, as Git does. Its
+other names keep the old content.
+
 Checkout, merge, cherry-pick, and rebase replace ignored untracked files and
 directories when writing tracked paths, as Git does. Non-ignored untracked
 content and tracked changes that would be overwritten still block the operation.

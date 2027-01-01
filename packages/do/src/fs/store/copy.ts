@@ -9,6 +9,7 @@ import type { CopyOptions, EntryType, RealPath } from "../types.js";
 import { type Existing, type Planned, planEntries, type Source } from "./copy-plan.js";
 import { allocateInodes, bumpRev } from "./meta.js";
 import { recordSubtreeChanges } from "./subtree.js";
+import { settleReplacedInodes } from "./write/replaced-inodes.js";
 import { jsonBatches, utf8Length } from "./write/write-batches.js";
 
 const DEFAULT_COPY_BUDGET = 1_500_000;
@@ -124,20 +125,6 @@ SELECT json_extract(j.value, '$.p'),
   FROM json_each(?) j
  WHERE true
 ON CONFLICT(path) DO UPDATE SET inode = excluded.inode`;
-
-const RELINK_OLD = `UPDATE fs_nodes
-   SET nlink = (SELECT count(*) FROM fs_paths p WHERE p.inode = fs_nodes.inode),
-       rev = ?
- WHERE inode IN (SELECT value FROM json_each(?))
-   AND EXISTS (SELECT 1 FROM fs_paths p WHERE p.inode = fs_nodes.inode)`;
-
-const DELETE_OLD_CHUNKS = `DELETE FROM fs_chunks
- WHERE inode IN (SELECT value FROM json_each(?))
-   AND NOT EXISTS (SELECT 1 FROM fs_paths p WHERE p.inode = fs_chunks.inode)`;
-
-const DELETE_OLD_NODES = `DELETE FROM fs_nodes
- WHERE inode IN (SELECT value FROM json_each(?))
-   AND NOT EXISTS (SELECT 1 FROM fs_paths p WHERE p.inode = fs_nodes.inode)`;
 
 function isSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value);
@@ -406,18 +393,7 @@ function publish(
       changedInPlace: overwritten.map((entry) => entry.destination),
     });
 
-    const oldInodes = [
-      ...new Set(
-        replaced
-          .map((entry) => entry.previousInode)
-          .filter((inode): inode is number => inode !== null),
-      ),
-    ];
-    if (oldInodes.length > 0) {
-      const encoded = JSON.stringify(oldInodes);
-      db.run(RELINK_OLD, rev, encoded);
-      db.run(DELETE_OLD_CHUNKS, encoded);
-      db.run(DELETE_OLD_NODES, encoded);
-    }
+    const oldInodes = replaced.flatMap((entry) => entry.previousInode ?? []);
+    settleReplacedInodes(db, oldInodes, rev);
   });
 }

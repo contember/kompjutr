@@ -1,7 +1,7 @@
 // The filesystem slice the git core consumes. It stays synchronous because
 // every hot path runs inside one Durable Object turn.
 
-import type { Dirent, EntryType, GitDrive, Stat } from "@kompjutr/drive";
+import type { Dirent, EntryType, GitDrive, Stat, WriteEntry } from "@kompjutr/drive";
 
 export type WorktreeEntryType = EntryType;
 export type WorktreeStat = Stat;
@@ -34,6 +34,11 @@ export type Worktree = Pick<
   | "makeDirectories"
   | "removeFiles"
 >;
+
+/** Write tracked files the way Git does: a new file each, so an untracked hard link keeps its content. */
+export function replaceFiles(worktree: Worktree, entries: readonly WriteEntry[]): void {
+  worktree.writeFiles(entries, { replace: true });
+}
 
 /** The git tree mode for a working-tree entry. */
 export function gitModeFor(stat: WorktreeStat): string {

@@ -11,7 +11,7 @@ import {
 } from "../../store/index.js";
 import type { Repository } from "../repository/repository.js";
 import { type TargetEntry, treeStream } from "../tree/tree-stream.js";
-import { fileModeFor, gitModeFor, type Worktree } from "../worktree/worktree.js";
+import { fileModeFor, gitModeFor, replaceFiles, type Worktree } from "../worktree/worktree.js";
 import { indexMatchesStat, type WorktreePath } from "../worktree/worktree-io.js";
 import type { CheckoutInternalOptions, CheckoutOptions } from "./checkout-types.js";
 import { type CheckoutWriteBudget, flushCheckoutWrites } from "./checkout-writes.js";
@@ -205,7 +205,7 @@ export function writeEntry(repo: Repository, worktree: Worktree, entry: TargetEn
   const absolute = joinPath(repo.root, entry.path);
   const data = repo.readBlob(entry.oid);
   if (entry.mode === "120000") {
-    worktree.writeFiles([
+    replaceFiles(worktree, [
       {
         path: absolute,
         target: new TextDecoder().decode(data),
@@ -213,7 +213,7 @@ export function writeEntry(repo: Repository, worktree: Worktree, entry: TargetEn
       },
     ]);
   } else {
-    worktree.writeFiles([
+    replaceFiles(worktree, [
       {
         path: absolute,
         bytes: data,

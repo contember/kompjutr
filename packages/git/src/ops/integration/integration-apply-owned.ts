@@ -21,7 +21,7 @@ import { requireSharedMutationScope } from "../core/mutation-scope.js";
 import type { OperationStateMetadata } from "../core/operation-state.js";
 import { operationStepsForState } from "../core/operation-state.js";
 import type { Repository } from "../repository/repository.js";
-import { fileModeFor, type Worktree } from "../worktree/worktree.js";
+import { fileModeFor, replaceFiles, type Worktree } from "../worktree/worktree.js";
 import { walkWorktreeEntriesStream } from "../worktree/worktree-io.js";
 import { applyIndex } from "./apply/apply-index.js";
 import { EmptiedDirectories } from "./apply/apply-prune.js";
@@ -151,7 +151,7 @@ function materialize(
         );
       }
       if (writes.length === 0) throw new CorruptError("merge output read made no progress");
-      worktree.writeFiles(writes);
+      replaceFiles(worktree, writes);
       start += writes.length;
     }
   }
