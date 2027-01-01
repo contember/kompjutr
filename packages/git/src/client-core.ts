@@ -180,15 +180,19 @@ export function createGitClientCoreMethods(services: GitClientServices): CoreMet
     async reset(input = {}) {
       const repo = at(input.dir);
       await withPromisorHydratedMutation(context, repo, () => {
+        const options = {
+          ...input,
+          excludeRoots: [...(input.excludeRoots ?? []), ...excludeRoots(repo)],
+        };
         if (input.hard === true) {
           repo.store.db.transactionSync(() => {
-            resetOp(context, repo, context.worktree, input);
+            resetOp(context, repo, context.worktree, options);
             checkoutStoreMutations(repo.checkout).clearOperationStateOwned();
           });
           return;
         }
         repo.checkout.requireNoOperationState();
-        resetOp(context, repo, context.worktree, input);
+        resetOp(context, repo, context.worktree, options);
       });
     },
     async commit(input) {
