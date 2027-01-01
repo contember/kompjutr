@@ -202,6 +202,8 @@ try {
   };
   const measure = async (step: Step, id: string): Promise<void> => {
     if (step.cold === true) await runtime.evict();
+    // One collection does not release everything unmeasured work and an eviction leave.
+    await collect();
     await collect();
     const baselineRss = statusBytes(pid, "VmRSS");
     resetPeakRss(pid);

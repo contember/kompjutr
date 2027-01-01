@@ -81,6 +81,7 @@ function round(sources: Sources, at: number): Step[] {
   measure("push", { op: "push", branch: "work" });
   setup({ op: "write", files: edits(first, `restore ${at}`) });
   measure("restore 1 file", { op: "checkout", ref: "HEAD", paths: first.map(({ path }) => path) });
+  if (warmUp) setup({ op: "status", expect: 0 });
   setup({ op: "write", files: edits(sources.work, `reset ${at}`) });
   measure("reset --hard, 10 changed", { op: "resetHard" });
   measure("switch branch", { op: "checkout", ref: "main" });

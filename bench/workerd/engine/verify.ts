@@ -1,11 +1,14 @@
 // Builds with native Git, from the edits alone, every commit the engine should have made,
-// and compares it with what the engine pushed.
+// and compares tree, parents, author and subject with what the engine pushed.
 
 import { join } from "node:path";
 
 import { git } from "./origin.js";
 import type { FileEdit } from "./protocol.js";
 import { roundEdits, type Sources, topicBranch } from "./scenario.js";
+
+// The client's own default; Git would name the remote-tracking branch.
+const MERGE_SUBJECT = "Merge branch 'origin/main'";
 
 /** `mains[0]` is the cloned commit, `mains[n + 1]` what round `n` fetched. */
 export function verifyHistory(
@@ -33,9 +36,15 @@ export function verifyHistory(
     git(bare, ["update-index", "-z", "--index-info"], entries.join(""), index);
     return git(bare, ["write-tree"], "", index);
   };
-  const check = (commit: string, what: string, tree: string, parents: string[]): void => {
-    const actual = git(bare, ["show", "-s", "--format=%T %P", commit]);
-    const expected = [tree, ...parents].join(" ");
+  const check = (
+    commit: string,
+    what: string,
+    tree: string,
+    parents: string[],
+    subject: string,
+  ): void => {
+    const actual = git(bare, ["show", "-s", "--format=%T %P %an <%ae> %s", commit]);
+    const expected = [tree, ...parents, "Bench <bench@example.com>", subject].join(" ");
     if (actual !== expected) throw new Error(`${what} is ${actual}, native Git has ${expected}`);
   };
 
@@ -45,13 +54,12 @@ export function verifyHistory(
   for (let at = sources.rounds; at >= 0; at--) {
     const edits = roundEdits(sources, at);
     const upstream = main(at + 1);
-    check(`refs/heads/${topicBranch(at)}`, `rebase ${at}`, treeOf(upstream, edits.topic), [
-      upstream,
-    ]);
+    const rebased = treeOf(upstream, edits.topic);
+    check(`refs/heads/${topicBranch(at)}`, `rebase ${at}`, rebased, [upstream], `topic ${at}`);
     const commit = resolve(`${tip}^1`);
-    check(tip, `merge ${at}`, treeOf(upstream, edits.work), [commit, upstream]);
+    check(tip, `merge ${at}`, treeOf(upstream, edits.work), [commit, upstream], MERGE_SUBJECT);
     const previous = resolve(`${commit}^1`);
-    check(commit, `commit ${at}`, treeOf(main(at), edits.work), [previous]);
+    check(commit, `commit ${at}`, treeOf(main(at), edits.work), [previous], `work ${at}`);
     tip = previous;
   }
   if (tip !== main(0)) throw new Error(`work starts at ${tip}, not at the cloned ${main(0)}`);

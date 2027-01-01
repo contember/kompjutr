@@ -32,12 +32,22 @@ function median(values: readonly number[]): number {
 function load(file: string): { header: object; rows: Map<string, Medians> } {
   const samples = new Map<string, Record<Field, number[]>>();
   let header: object | undefined;
+  let verified = false;
   for (const line of readFileSync(file, "utf8").split("\n")) {
     if (line === "") continue;
     const record: unknown = JSON.parse(line);
     if (typeof record !== "object" || record === null) throw new Error(`${file}: invalid line`);
     if ("header" in record && typeof record.header === "object" && record.header !== null) {
       header = record.header;
+    }
+    // run.ts writes this line last, once native Git agreed or just before it fails.
+    if ("verified" in record && "expected" in record) {
+      const { verified: actual, expected } = record;
+      if (typeof actual === "object" && typeof expected === "object" && expected !== null) {
+        verified = Object.entries(expected).every(
+          ([key, value]) => Reflect.get(actual ?? {}, key) === value,
+        );
+      }
     }
     if (!("id" in record)) continue;
     const key = `${String(record.id)} | ${Reflect.get(record, "cold") === true ? "cold" : "warm"}`;
@@ -57,6 +67,7 @@ function load(file: string): { header: object; rows: Map<string, Medians> } {
     samples.set(key, entry);
   }
   if (header === undefined) throw new Error(`${file} has no header`);
+  if (!verified) throw new Error(`${file} did not finish or native Git disagreed`);
   const rows = new Map<string, Medians>();
   for (const [key, entry] of samples) {
     rows.set(key, {
@@ -102,6 +113,9 @@ const after = second === undefined ? undefined : load(second);
 for (const key of after === undefined ? [] : SAME) {
   const [left, right] = [before, after].map((run) => Reflect.get(run?.header ?? {}, key));
   if (left !== right) throw new Error(`runs differ in ${key}: ${left} and ${right}`);
+}
+if (after !== undefined && [...before.rows.keys()].join() !== [...after.rows.keys()].join()) {
+  throw new Error("runs measured different commands");
 }
 const heads = [
   "ms",
