@@ -57,6 +57,8 @@ it("keeps status exact when it replaces the triggers of a released version", asy
 
   const changed = " M a.txt\n?? new.txt\n";
   const upgraded = open(storage);
+  void upgraded.git;
+  expect(readIndexTrackerState(db, WORK)).toEqual({ available: false });
   expect(await git(upgraded, "status --porcelain")).toBe(changed);
   expect(readIndexTrackerState(db, WORK)).toEqual({ available: true, baselineTreeOid: tree });
   expect([...iterateIndexTrackerDirty(db, WORK)]).toEqual(marks);
