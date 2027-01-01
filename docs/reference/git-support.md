@@ -343,9 +343,9 @@ of `readTree()` and `writeTree()` do not apply. Any other tree or use of the
 scratch index stores the rows and uses the full scan. While maintenance counts
 down on unreachable objects, loading HEAD's tree restarts the grace period of
 those it names.
-`add()` never reseals the tracker. Initial checkout stores each written file's
-inode, mtime, and revision in the index, so the first add after a clone hashes
-nothing; ordinary checkout and the local drive store NULL stat data.
+`add()` never reseals the tracker. Initial checkout and `worktreeAdd()` store each
+written file's inode, mtime, and revision in the index, so the first add after them
+hashes nothing; any other checkout and the local drive store NULL stat data.
 
 ### `git add` — `add()`
 

@@ -1,14 +1,17 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { createInitialWorktreeWriter } from "../packages/do/src/fs/store/initial-write.js";
 import { Workspace } from "../packages/do/src/runtime/workspace.js";
 import { createGit, type Git } from "../packages/git/src/client.js";
 import { utf8 } from "../packages/git/src/common/bytes.js";
+import { GitError } from "../packages/git/src/common/errors.js";
 import { MODE_FILE, serializeCommit, serializeTree } from "../packages/git/src/common/objects.js";
 import type { ReplayStateMetadata } from "../packages/git/src/ops/core/operation-state.js";
 import { operationRefLogMetadata } from "../packages/git/src/ops/core/ref-log.js";
 import { branchDelete } from "../packages/git/src/ops/refs/refs.js";
 import { Repository } from "../packages/git/src/ops/repository/repository.js";
+import { statusStream } from "../packages/git/src/ops/status/status.js";
 import {
   worktreeAdd,
   worktreeList,
@@ -215,6 +218,52 @@ describe("worktree add", () => {
       newRaw: "ref: refs/heads/current",
       reason: "checkout",
     });
+  });
+
+  it("creates the files in one insert-only pass and falls back past its capacity", () => {
+    const workspace = makeRepo("/");
+    seedMain(workspace);
+    const writer = createInitialWorktreeWriter(
+      workspace.database.db,
+      Date.now,
+      (database) => database === workspace.database,
+    );
+    let refuse = false;
+    let runs = 0;
+    workspace.context.initialWorktree = {
+      supportsDatabase: (database) => writer.supportsDatabase(database),
+      tryRun: (root, body, afterClose) =>
+        writer.tryRun(
+          root,
+          (session) => {
+            runs++;
+            const value = body(session);
+            if (refuse) throw new GitError("E2BIG", "injected capacity refusal");
+            return value;
+          },
+          afterClose,
+        ),
+    };
+    const unstatted = (root: string): unknown =>
+      workspace.database.db.scalar(
+        `SELECT count(*) FROM git_index
+          WHERE ino IS NULL AND checkout_id = (SELECT id FROM git_checkouts WHERE root = ?)`,
+        root,
+      );
+    for (const root of ["/direct", "/fallback"]) {
+      refuse = root === "/fallback";
+      worktreeAdd(workspace.context, workspace.repo, { root, target: { kind: "detached" } });
+      expect(workspace.worktree.readFile(`${root}/file.txt`)).toEqual(utf8.encode("base\n"));
+      const linked = new Repository(
+        workspace.database.openCheckout(
+          workspace.database.checkoutAt(root) ?? expect.fail("no checkout"),
+        ),
+      );
+      expect([...statusStream(linked, workspace.worktree)]).toEqual([]);
+      // Only the insert-only pass records what the first add would otherwise hash again.
+      expect(unstatted(root)).toBe(refuse ? 1 : 0);
+    }
+    expect(runs).toBe(2);
   });
 
   it("enforces branch existence, grammar, and attached ownership including unborn refs", () => {

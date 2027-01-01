@@ -8,6 +8,7 @@ import {
 import { type CheckoutRow, type CheckoutStore, listCheckoutsOwned } from "../../store/index.js";
 import { mutateRefsOwned } from "../../store/refs/refs.js";
 import { checkoutTree } from "../checkout/checkout.js";
+import { isInitialCheckoutFallback, tryInitialCheckout } from "../checkout/initial-checkout.js";
 import type { GitContext } from "../core/context.js";
 import { requireSharedDatabaseScope, requireSharedMutationScope } from "../core/mutation-scope.js";
 import { operationRefLogMetadata } from "../core/ref-log.js";
@@ -154,11 +155,26 @@ function initializeCheckout(
       throw new CorruptError("worktree HEAD publication made no change");
     }
   }
+  if (tryCreateOnlyCheckout(context, target, plan.treeOid)) return undefined;
   checkoutTree(target, context.worktree, plan.treeOid);
   if (context.indexTracker?.reseal(checkout.checkoutId, plan.treeOid, []) === false) {
     throw new CorruptError("worktree index tracker could not reseal the created checkout");
   }
   return undefined;
+}
+
+/** The root is empty and the index new, so every row is an insert, as in a clone. */
+function tryCreateOnlyCheckout(context: GitContext, target: Repository, treeOid: string): boolean {
+  try {
+    return tryInitialCheckout(context, target, treeOid, {
+      requireSharedDatabase: true,
+      fallbackOnCapacity: true,
+    });
+  } catch (error) {
+    // The writer's own transaction has rolled its rows back.
+    if (isInitialCheckoutFallback(error)) return false;
+    throw error;
+  }
 }
 
 function info(row: CheckoutRow, state: WorktreeRootState): WorktreeInfo {
