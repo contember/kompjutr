@@ -597,6 +597,8 @@ describe("add", () => {
       add(workspace.repo, workspace.worktree, { ...options, paths: ["node_modules/*"] }),
     ).toThrow(expect.objectContaining({ code: "EPATHSPEC" }));
     add(workspace.repo, workspace.worktree, { ...options, paths: [], all: true });
+    const update = { ...options, paths: [], all: true, trackedOnly: true, force: true };
+    add(workspace.repo, workspace.worktree, update);
     expect(lsFiles(workspace.repo)).toEqual([".gitignore", "a.txt", "src/z.ts"]);
     expect(() =>
       add(workspace.repo, workspace.worktree, { ...options, paths: [], all: true, force: true }),
@@ -610,9 +612,14 @@ describe("add", () => {
     add(workspace.repo, workspace.worktree, { ...options, paths: [], all: true });
     const rules = Array.from({ length: 9000 }, (_, index) => `x${index}`).join("\n");
     writeWorkFile(workspace, "/.gitignore", rules);
-    writeWorkFile(workspace, "/new/b.txt", "b\n");
+    writeWorkFile(workspace, "/new/b.bin", "b\n");
     const update = { ...options, paths: [], all: true, trackedOnly: true };
-    for (const change of [update, { ...options, paths: ["d"] }]) {
+    for (const change of [
+      update,
+      { ...update, force: true },
+      { ...options, paths: ["d"] },
+      { ...options, paths: ["*.txt"] },
+    ]) {
       const before = indexLines(workspace.repo);
       writeWorkFile(workspace, "/d/a.txt", `${before.join()}\n`);
       add(workspace.repo, workspace.worktree, change);

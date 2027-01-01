@@ -1,4 +1,4 @@
-import { GitError, PathspecNotFoundError } from "../../common/errors.js";
+import { GitError, hasErrorCode, PathspecNotFoundError } from "../../common/errors.js";
 import {
   comparePaths,
   gitParentPath,
@@ -131,15 +131,26 @@ function runAdd(
     });
     return loadedIgnores;
   };
-  let loadedDirectories: ReadonlySet<string> | undefined;
+  const trackedOnly = all && options.trackedOnly === true;
+  let isTracked: ((path: string) => boolean) | undefined;
+  let ignoresFail = false;
   // Git enters neither an ignored directory nor, for `-u`, an untracked one, unless the
-  // index holds a path below it. Checked first, as reading the ignore rules can fail.
+  // index holds a path below it.
   const skipsDirectory = (path: string): boolean => {
-    loadedDirectories ??= trackedDirectories(index);
-    if (loadedDirectories.has(path)) return false;
-    return (all && options.trackedOnly === true) || ignores().ignores(path, true);
+    isTracked ??= trackedDirectories(index);
+    if (isTracked(path)) return false;
+    if (trackedOnly) return true;
+    if (ignoresFail) return false;
+    try {
+      return ignores().ignores(path, true);
+    } catch (error) {
+      // Rules past their limits fail the add only once a file needs them.
+      if (!hasErrorCode(error, "E2BIG")) throw error;
+      ignoresFail = true;
+      return false;
+    }
   };
-  const pruneDirectory = force ? undefined : skipsDirectory;
+  const pruneDirectory = force && !trackedOnly ? undefined : skipsDirectory;
   let pathspec: CompiledPathspecMatcher | undefined;
   pathspec = all ? undefined : compilePathspecs(specs);
   if (!all && pathspec !== undefined) {
@@ -424,16 +435,19 @@ function assertPathspecsMatch(
   }
 }
 
-function trackedDirectories(index: IndexStore): ReadonlySet<string> {
+/** A test for directories that hold a tracked path; it asks the index past the bounded set. */
+function trackedDirectories(index: IndexStore): (path: string) => boolean {
   const directories = new Set<string>();
   for (const { path } of indexScanOwned(index)) {
     let parent = gitParentPath(path);
     while (parent !== "" && !directories.has(parent)) {
+      if (directories.size >= ADD_MAX_ROWS_PER_STREAM)
+        return (path) => isTrackedPrefix(index, path);
       directories.add(parent);
       parent = gitParentPath(parent);
     }
   }
-  return directories;
+  return (path) => directories.has(path);
 }
 
 /** Whether the index holds the path, or one below it. */

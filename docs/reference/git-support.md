@@ -338,7 +338,7 @@ nothing; ordinary checkout and the local drive store NULL stat data.
 The full scan reads at most 50,000 worktree rows, directories included, and
 fails with `E2BIG` past that. An ignored directory with no tracked path below it
 counts as one row, unless `force` is set; with `trackedOnly` any directory without
-tracked paths does. A glob that matches only files in such a directory fails with
+tracked paths does, `force` or not. A glob that matches only files in such a directory fails with
 `EPATHSPEC`, as in Git.
 
 | Git | kompjutr | |
