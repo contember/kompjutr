@@ -228,7 +228,7 @@ describe("maintenance roots", () => {
           [],
         );
       },
-      "SELECT oid, expected_type FROM ( SELECT original_head_oid AS oid",
+      "SELECT oid, expected_type FROM ( SELECT * FROM ( SELECT original_head_oid AS oid",
     );
     expect(operationQueries).not.toContain(
       "SELECT kind, original_head_ref, original_head_oid, phase",

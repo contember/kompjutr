@@ -21,38 +21,43 @@ export function operationRootPage(
     throw new GitError("EINVAL", "operation root page limit must be between 1 and 256");
   }
   const roots: ExpectedOperationObject[] = [];
+  // Two groups of five: workerd refuses a compound SELECT of more than five terms.
   for (const raw of db.iterate(
     `SELECT oid, expected_type FROM (
-       SELECT original_head_oid AS oid, 'commit' AS expected_type, 0 AS family, 0 AS ordinal
-         FROM git_operation_state WHERE checkout_id = ?
+       SELECT * FROM (
+         SELECT original_head_oid AS oid, 'commit' AS expected_type, 0 AS family, 0 AS ordinal
+           FROM git_operation_state WHERE checkout_id = ?
+         UNION ALL
+         SELECT current_parent_oid, 'commit', 0, 1 FROM git_operation_state
+           WHERE checkout_id = ? AND current_parent_oid IS NOT NULL
+         UNION ALL
+         SELECT incoming_parent_oid, 'commit', 0, 2 FROM git_operation_state
+           WHERE checkout_id = ? AND incoming_parent_oid IS NOT NULL
+         UNION ALL
+         SELECT upstream_oid, 'commit', 0, 3 FROM git_operation_state
+           WHERE checkout_id = ? AND upstream_oid IS NOT NULL
+         UNION ALL
+         SELECT base_oid, 'commit', 0, 4 FROM git_operation_state
+           WHERE checkout_id = ? AND base_oid IS NOT NULL
+       )
        UNION ALL
-       SELECT current_parent_oid, 'commit', 0, 1 FROM git_operation_state
-         WHERE checkout_id = ? AND current_parent_oid IS NOT NULL
-       UNION ALL
-       SELECT incoming_parent_oid, 'commit', 0, 2 FROM git_operation_state
-         WHERE checkout_id = ? AND incoming_parent_oid IS NOT NULL
-       UNION ALL
-       SELECT upstream_oid, 'commit', 0, 3 FROM git_operation_state
-         WHERE checkout_id = ? AND upstream_oid IS NOT NULL
-       UNION ALL
-       SELECT base_oid, 'commit', 0, 4 FROM git_operation_state
-         WHERE checkout_id = ? AND base_oid IS NOT NULL
-       UNION ALL
-       SELECT source_oid, 'commit', 1, ordinal * 3 FROM git_operation_steps
-         WHERE checkout_id = ?
-       UNION ALL
-       SELECT selected_parent_oid, 'commit', 1, ordinal * 3 + 1 FROM git_operation_steps
-         WHERE checkout_id = ? AND selected_parent_oid IS NOT NULL
-       UNION ALL
-       SELECT result_oid, 'commit', 1, ordinal * 3 + 2 FROM git_operation_steps
-         WHERE checkout_id = ? AND result_oid IS NOT NULL
-       UNION ALL
-       SELECT index_oid, CASE WHEN index_mode = 57344 THEN 'commit' ELSE 'blob' END,
-              2, ordinal * 2
-         FROM git_operation_touched WHERE checkout_id = ? AND index_oid IS NOT NULL
-       UNION ALL
-       SELECT worktree_oid, 'blob', 2, ordinal * 2 + 1 FROM git_operation_touched
-         WHERE checkout_id = ? AND worktree_oid IS NOT NULL
+       SELECT * FROM (
+         SELECT source_oid AS oid, 'commit' AS expected_type, 1 AS family, ordinal * 3 AS ordinal
+           FROM git_operation_steps WHERE checkout_id = ?
+         UNION ALL
+         SELECT selected_parent_oid, 'commit', 1, ordinal * 3 + 1 FROM git_operation_steps
+           WHERE checkout_id = ? AND selected_parent_oid IS NOT NULL
+         UNION ALL
+         SELECT result_oid, 'commit', 1, ordinal * 3 + 2 FROM git_operation_steps
+           WHERE checkout_id = ? AND result_oid IS NOT NULL
+         UNION ALL
+         SELECT index_oid, CASE WHEN index_mode = 57344 THEN 'commit' ELSE 'blob' END,
+                2, ordinal * 2
+           FROM git_operation_touched WHERE checkout_id = ? AND index_oid IS NOT NULL
+         UNION ALL
+         SELECT worktree_oid, 'blob', 2, ordinal * 2 + 1 FROM git_operation_touched
+           WHERE checkout_id = ? AND worktree_oid IS NOT NULL
+       )
      ) ORDER BY family, ordinal LIMIT ? OFFSET ?`,
     checkoutId,
     checkoutId,
