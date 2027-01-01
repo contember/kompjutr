@@ -332,18 +332,41 @@ class ScriptParser {
     return String.fromCharCode(code);
   }
 
-  /** Text up to an unescaped delimiter; `\<delimiter>` stands for the delimiter. */
+  /**
+   * Text up to an unescaped delimiter; `\<delimiter>` stands for the delimiter. In a
+   * class that starts with `]` the backslash stays, as it is a member there.
+   */
   #delimited(delimiter: string, unterminated: string, keepEscapes = false): string {
     let text = "";
+    let classKind: "none" | "bracket first" | "other" = "none";
     for (;;) {
       const char = this.#take();
       if (char === "" || char === "\n") this.#fail(unterminated);
       if (char === delimiter) return text;
-      if (char === "\\") {
+      if (!keepEscapes && char === "[" && classKind === "none") {
+        classKind = "other";
+        const first = ["]", "^]"].find((start) => this.source.startsWith(start, this.#at));
+        text += char;
+        if (first !== undefined && delimiter !== "]") {
+          classKind = "bracket first";
+          text += first;
+          this.#at += first.length;
+        }
+        continue;
+      }
+      const member = classKind === "bracket first";
+      const name = member && char === "[" ? /^:[a-z]+:\]/.exec(this.source.slice(this.#at)) : null;
+      if (name !== null) {
+        text += char + name[0];
+        this.#at += name[0].length;
+        continue;
+      }
+      if (char === "]") classKind = "none";
+      if (char === "\\" && !(member && this.#peek() !== delimiter)) {
         const next = this.#take();
         if (next === "") this.#fail(unterminated);
         // Kept, `\x` after the delimiter `x` would start an escape of `replacementBytes`.
-        const plain = next === delimiter && (!keepEscapes || "acdforvx".includes(next));
+        const plain = next === delimiter && !member && (!keepEscapes || "acdforvx".includes(next));
         text += plain ? next : `\\${next}`;
         continue;
       }

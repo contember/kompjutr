@@ -3,7 +3,7 @@
 import { describe, it } from "vitest";
 import { agreeWithBash, compareWithBash, REAL_BASH } from "../helpers/shell-parity.js";
 
-const TREE = { "f.txt": "a]b[c\n^x-y\n[]\n]\nplain 1\n" };
+const TREE = { "f.txt": "a]b[c\n\\]$.*\\\\n/\n^x-y\n[]\n]\nplain 1\n" };
 
 describe.skipIf(!REAL_BASH)("a class that starts with ]", () => {
   it.each([
@@ -22,6 +22,13 @@ describe.skipIf(!REAL_BASH)("a class that starts with ]", () => {
     "[a[]b",
     "^[]a].",
     "[[:alpha:]][]]",
+    "\\[[^]]*\\]",
+    "[]$*.^[]",
+    "[]\\$*.^[]",
+    "[]\\]",
+    "[^]\\]",
+    "[]\\\\a]",
+    "[]\\-_]",
   ])("%s", async (pattern) => {
     for (const source of [
       `grep -n '${pattern}' f.txt`,
@@ -35,5 +42,14 @@ describe.skipIf(!REAL_BASH)("a class that starts with ]", () => {
     ]) {
       agreeWithBash(await compareWithBash(source, { tree: TREE }));
     }
+  });
+
+  it.each([
+    "sed 's/[]\\/$*.^[]/\\\\&/g' f.txt",
+    "sed 's|[]\\/$*.^[]|\\\\&|g' f.txt",
+    "sed -E 's/[]\\/$*.^[]/\\\\&/g' f.txt",
+    "sed 's/[^][:alpha:]\\/$]/X/g' f.txt",
+  ])("quotes special characters: %s", async (source) => {
+    agreeWithBash(await compareWithBash(source, { tree: TREE }));
   });
 });

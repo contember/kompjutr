@@ -152,19 +152,23 @@ function translateEre(pattern: string): string {
   return expandPosixClasses(pattern.replace(ERE_ATOM, escapeFirstBracket));
 }
 
-/** An escape, or a class that may start with `]`. */
-const ERE_ATOM = /\\[\s\S]|\[\^?\]?(?:\[:[a-z]+:\]|\\[\s\S]|[^\]\\])*\]/g;
+/** An escape; a class that starts with `]`; another class; an unclosed `[` with the rest. */
+const ERE_ATOM =
+  /\\[\s\S]|\[\^?\](?:\[:[a-z]+:\]|[^\]])*\]|\[(?:\[:[a-z]+:\]|\\[\s\S]|[^\]\\])*\]|\[[\s\S]*$/g;
 
 /**
  * POSIX takes a `]` placed first in a class as a member; JS ends the class there.
- * Another bare `[` in such a class is escaped as well, for `classEnd`.
+ * In such a class a backslash before punctuation is a member as well, as in the usual
+ * `[]\/$*.^[]`; before a letter or a digit it stays an escape, as in every other class.
  */
 function escapeFirstBracket(atom: string): string {
   const first = /^\[\^?(?=\][\s\S])/.exec(atom)?.[0];
   if (first === undefined) return atom;
   const rest = atom
     .slice(first.length + 1)
-    .replace(/\\[\s\S]|\[(?!:[a-z]+:\])/g, (part) => (part === "[" ? "\\[" : part));
+    .replace(/\\([^0-9A-Za-z])/g, (_pair, next: string) =>
+      next === "\\" ? "\\\\" : `\\\\${next}`,
+    );
   return `${first}\\]${rest}`;
 }
 
