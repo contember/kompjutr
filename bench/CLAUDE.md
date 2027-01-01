@@ -12,6 +12,8 @@ npm run bench:statements -- --check --nextjs <path>  # also gate a Next.js resul
 npm run bench:clone-storage  # SQLite bytes a clone costs, and where they go
 npm run bench:memory         # cgroup-backed bounded-memory evidence under cpu-lease
 npm run bench:memory -- --runtime-check  # focused lease/cgroup wiring witness
+npm run bench:workerd:engine -- medium  # every Git command in a Durable Object
+npm run bench:workerd:engine:report -- <before.jsonl> <after.jsonl>
 npm run bench:workerd:nextjs # clone in a SQLite Durable Object; V8 regression gate
 npm run bench:workerd:nextjs -- --history=full  # full-history blob:none clone
 npm run bench:workerd:nextjs -- --live-set      # gate the sampled live set
@@ -25,7 +27,16 @@ then rebases that commit onto a new `main` commit;
 `workerd/run.ts` clones Next.js at depth 1 by default. `--history=full` clones
 the whole upstream history with `filter: blob:none` from a bare clone cached at
 `bench/.fixtures/nextjs-history.git`, verifies a clean worktree, and reports
-the V8 peak without gating it. `--live-set` forces three GCs every statement
+the V8 peak without gating it. `workerd/engine/` runs every Git command of the
+client API in one Durable Object, on a small, medium or large fixture with 200
+generated commits. After an unmeasured warm-up round, rounds go cold, warm, warm,
+cold; a cold command runs in a just evicted object and includes reopening the
+workspace. It reports billed rows, SQL, wall time seen from outside, V8 peak,
+added RSS, HTTP requests and database size, gates nothing, and ends with native
+Git building every expected commit itself and comparing it with the pushed one.
+The report refuses two runs of different size, rounds, workerd or memory limit.
+`--profile=<dir>` also writes a CPU profile per
+command; its times are not comparable. `--live-set` forces three GCs every statement
 (every two in full history) and gates the highest live heap + external memory
 for either history; the forced GCs make its wall time and organic peak
 report-only. A run takes minutes.

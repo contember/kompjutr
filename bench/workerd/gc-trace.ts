@@ -156,7 +156,15 @@ export class GcTrace {
     });
   }
 
-  attributeBetweenMarkers(first: number, second: number): V8CloneAttribution {
+  /**
+   * A command too short for a GC of its own still has its closing forced GC, whose
+   * heap-before value is then the peak; `allowForcedOnly` accepts that.
+   */
+  attributeBetweenMarkers(
+    first: number,
+    second: number,
+    { allowForcedOnly = false }: { allowForcedOnly?: boolean } = {},
+  ): V8CloneAttribution {
     if (this.#rejected.length > 0) throw new Error(`invalid GC trace line: ${this.#rejected[0]}`);
     const startIndex = this.#forcedBeforeMarker(first);
     const endIndex = this.#forcedBeforeMarker(second);
@@ -167,7 +175,9 @@ export class GcTrace {
     const window = this.events.slice(startIndex + 1, endIndex + 1);
     const own = window.filter((event) => event.isolate === start.isolate);
     const organic = own.filter((event) => !event.forced);
-    if (organic.length === 0) throw new Error("the measured region holds no unforced GC event");
+    if (organic.length === 0 && !allowForcedOnly) {
+      throw new Error("the measured region holds no unforced GC event");
+    }
     let peakUsedBytes = 0;
     let peakCommittedBytes = 0;
     let peakExternalBytes = 0;
