@@ -1,3 +1,16 @@
+import { hasErrorCode } from "../../common/errors.js";
+import type { SharedRepoStore } from "../../store/index.js";
+
+/** Tells a repository removed under a request from an object missing in a live one. */
+export function isRepositoryGone(store: SharedRepoStore): boolean {
+  try {
+    store.defaultBranch();
+    return false;
+  } catch (error) {
+    return hasErrorCode(error, "ENOTFOUND");
+  }
+}
+
 export interface ServerRuntime {
   readonly now: () => number;
   readonly yieldNow: () => Promise<void>;

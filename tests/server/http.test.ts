@@ -176,7 +176,9 @@ describe("Git HTTP boundary", () => {
     ["an object of a served branch is missing", "upload", 500, "ENOTFOUND"],
     ["the completeness check is damaged", "discovery", 500, "ECORRUPT"],
     ["refs are damaged under a delete-only push", "delete", 500, "ECORRUPT"],
+    ["refs are damaged under a push with a pack", "push", 500, "ECORRUPT"],
     ["the repository is gone", "gone", 404, null],
+    ["the repository goes while a push arrives", "gone in push", 404, null],
   ] as const)("reports only its own damage: %s", async (_name, kind, status, code) => {
     const native = new GitFixture().init();
     const seen: unknown[] = [];
@@ -193,14 +195,22 @@ describe("Git HTTP boundary", () => {
       const command = { oldOid: ZERO_OID, newOid: oid, ref: "refs/heads/main" };
       const pushed = await server.fetch(pushRequest(pushBytes([command], native.packAll())));
       expect(await pushed.text()).toContain("unpack ok");
-      const discovery = new Request("https://git.test/info/refs?service=git-upload-pack");
-      let request = discovery;
+      let request = new Request("https://git.test/info/refs?service=git-upload-pack");
+      const removal = { oldOid: oid, newOid: ZERO_OID, ref: "refs/heads/main" };
       if (kind === "upload") {
         request = uploadRequest(oid);
         db.run("DELETE FROM git_pack_entries WHERE type = 'blob'");
       } else if (kind === "gone") store.revoke();
-      else {
-        const table = kind === "delete" ? "git_refs" : "git_shallow";
+      else if (kind === "gone in push") {
+        request = streamPushRequest({
+          pull(controller) {
+            store.revoke();
+            controller.enqueue(pushBytes([removal]));
+            controller.close();
+          },
+        });
+      } else {
+        const table = kind === "discovery" ? "git_shallow" : "git_refs";
         const one = db.one.bind(db);
         const scalar = db.scalar.bind(db);
         db.one = (query, ...bindings) => {
@@ -211,8 +221,11 @@ describe("Git HTTP boundary", () => {
           if (query.includes(table)) throw new CorruptError("injected damage");
           return scalar(query, ...bindings);
         };
-        const removal = { oldOid: oid, newOid: ZERO_OID, ref: "refs/heads/main" };
         if (kind === "delete") request = pushRequest(pushBytes([removal]));
+        if (kind === "push") {
+          const other = { ...command, ref: "refs/heads/other" };
+          request = pushRequest(pushBytes([other], native.packAll()));
+        }
       }
       expect((await server.fetch(request)).status).toBe(status);
       expect(seen).toEqual(code === null ? [] : [expect.objectContaining({ code })]);

@@ -5,7 +5,7 @@ import type { SharedRepoStore } from "../../store/index.js";
 import { requireCompleteRepository } from "../../store/transfer/lifetime.js";
 import { discoverServer } from "./discovery.js";
 import { receivePack } from "./receive.js";
-import type { GitServerOptions, ServerRuntime } from "./runtime.js";
+import { type GitServerOptions, isRepositoryGone, type ServerRuntime } from "./runtime.js";
 import { uploadPack } from "./upload.js";
 
 const NO_CACHE = {
@@ -131,15 +131,8 @@ export async function serveGitRequest(
       // A failing observer must not change what the Git client gets.
     }
   };
-  // ECORRUPT is the client's fault only while its request is parsed, and ENOTFOUND
-  // means a missing repository only until serving starts; later both are damage.
-  let stage: "opening" | "parsing" | "serving" = "opening";
-  const open = (): void => {
-    stage = "opening";
-    store.defaultBranch();
-    requireCompleteRepository(store);
-    stage = "serving";
-  };
+  // ECORRUPT is the client's fault only while its request is parsed.
+  let parsing = false;
   try {
     const url = new URL(request.url);
     const discovery = url.pathname === "/info/refs";
@@ -160,7 +153,7 @@ export async function serveGitRequest(
       return failure(415, "Unsupported Git request content encoding");
     }
     throwIfAborted(request.signal);
-    open();
+    requireCompleteRepository(store);
     if (discovery) {
       return result(
         discoverServer(store, service),
@@ -181,18 +174,17 @@ export async function serveGitRequest(
     };
     const body = requestBody(request);
     let output: Iterable<Uint8Array> | AsyncIterable<Uint8Array>;
-    stage = "parsing";
+    parsing = true;
     if (service === "git-receive-pack") {
       const received = await parseReceivePackRequest(body, {
         maxPackBytes: options.maxPackBytes,
         signal: request.signal,
       });
-      stage = "serving";
+      parsing = false;
       output = await receivePack(store, received, runtime);
     } else {
       const wanted = await parseUploadPackRequest(body, request.signal);
-      // The repository may have been removed while the body arrived.
-      open();
+      parsing = false;
       output = await uploadPack(store, wanted, runtime);
     }
     return result(output, `application/x-${service}-result`, request.signal, report);
@@ -202,11 +194,11 @@ export async function serveGitRequest(
     if (code === "EBUSY" || code === "ESTALE")
       return failure(409, "Git repository operation conflicts with another request");
     if (code === "EABORTED") return failure(400, "Git request was aborted");
-    if (code === "ENOTFOUND" && stage === "opening")
+    if (code === "ENOTFOUND" && isRepositoryGone(store))
       return failure(404, "Git repository is unavailable");
     if (
       ["EBADREQUEST", "EINVAL", "EINVALIDREF", "EUNSUPPORTED"].includes(code ?? "") ||
-      (code === "ECORRUPT" && stage === "parsing")
+      (code === "ECORRUPT" && parsing)
     )
       return failure(400, "Invalid or unsupported Git request");
     void report(error);

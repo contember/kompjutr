@@ -12,7 +12,7 @@ import {
   rejectUnpublishedPack,
 } from "../../store/refs/server-publication.js";
 import { requireCompleteRepository } from "../../store/transfer/lifetime.js";
-import type { ServerRuntime } from "./runtime.js";
+import { isRepositoryGone, type ServerRuntime } from "./runtime.js";
 
 async function* replayFirst(
   first: Uint8Array,
@@ -67,6 +67,7 @@ export async function receivePack(
             pending = { packId, generation: pendingPackGeneration(store, packId) };
           },
           published(result) {
+            ownStorage = true;
             statuses = publishServerRefs(store, request.commands, metadata, result.packId);
             rejectUnpublishedPack(statuses);
           },
@@ -78,6 +79,7 @@ export async function receivePack(
     if (!hasErrorCode(error, "ERECEIVEREJECTED")) {
       const code = errorCode(error);
       if (ownStorage && code === "ECORRUPT") throw error;
+      if (code === "ENOTFOUND" && isRepositoryGone(store)) throw error;
       if (!["ECORRUPT", "EINVAL", "ENOTFOUND", "EUNSUPPORTED"].includes(code ?? "")) throw error;
       unpack = "invalid pack or incomplete object closure";
       statuses = request.commands.map(({ ref }) => ({ ref, error: "unpacker error" }));
