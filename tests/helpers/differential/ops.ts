@@ -60,8 +60,11 @@ export type Op =
 
 export type OpKind = Op["op"];
 
-/** How a world starts: an empty `init`, or a clone of a seeded origin. */
-export type WorldStart = "init" | "clone";
+/**
+ * How a world starts: an empty `init` with a sealed index tracker or, before the first
+ * status, without one; or a clone of a seeded origin.
+ */
+export type WorldStart = "init" | "init-unsealed" | "clone";
 
 export interface Scenario {
   start: WorldStart;

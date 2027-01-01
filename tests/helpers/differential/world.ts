@@ -77,7 +77,7 @@ export async function createWorld(
     } else {
       await engine.git.init();
       // `init` leaves the index tracker unsealed, and ops over one skip the sparse paths.
-      await engine.git.status();
+      if (start === "init") await engine.git.status();
       mirror.init("main");
     }
     // kompjutr's integrations detect no renames, a documented difference.

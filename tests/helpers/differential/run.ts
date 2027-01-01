@@ -107,7 +107,8 @@ export async function play(scenario: Scenario): Promise<Divergence | null> {
 }
 
 export function startFor(seed: number): WorldStart {
-  return seed % 3 === 0 ? "clone" : "init";
+  if (seed % 3 === 0) return "clone";
+  return seed % 6 === 1 ? "init-unsealed" : "init";
 }
 
 /** Generate `length` ops from `seed`, each drawn from the state so far. */

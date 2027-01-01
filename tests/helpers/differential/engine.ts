@@ -128,9 +128,15 @@ function durableObjectEngine(): Engine {
       return workspace.filesystem;
     },
     write(path, bytes, executable) {
-      workspace.filesystem.writeFile(clearFor(path), new Uint8Array(bytes), {
-        mode: executable ? 0o755 : 0o644,
-      });
+      const files = workspace.filesystem;
+      const mode = executable ? 0o755 : 0o644;
+      // An editor overwrites a file in place, which marks it through other triggers.
+      if (stat(path)?.type === "file") {
+        files.writeFile(`/${path}`, new Uint8Array(bytes));
+        files.chmod(`/${path}`, mode);
+        return;
+      }
+      files.writeFile(clearFor(path), new Uint8Array(bytes), { mode });
     },
     symlink(path, target) {
       workspace.filesystem.symlink(target, clearFor(path));
