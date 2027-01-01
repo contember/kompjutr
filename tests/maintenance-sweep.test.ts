@@ -549,6 +549,8 @@ describe("maintenance sweep", () => {
     ).toBeUndefined();
     expect(candidateAge(db, "git_pack_gc_candidates", checkout.repoId, later.packId)).toBe(100);
     db.run("UPDATE git_maintenance_runs SET phase = 'packs' WHERE repo_id = ?", checkout.repoId);
+    // Written again, the object protects its canonical holder only.
+    store.write("blob", data);
     expect(advance(db, store.shared, 100 + GC_GRACE_MS)).toMatchObject({ reclaimedPacks: 1 });
     expect(store.packs.lookup(oid)?.packId).toBe(first.packId);
     expect(store.read(oid)?.data).toEqual(data);
