@@ -201,8 +201,8 @@ output size. Incomplete results and smaller windows use exact incremental
 inflation. That selection is a heuristic, not proof of a compressed boundary.
 Complete-input packed reads reuse one bounded prefix decoder per pack reader,
 with exact output and input-consumption checks. This avoids native memory that
-waits for a GC: decoder state in info mode, and large outputs without it
-([backlog 106](../backlog/106-reduce-the-workerd-clone-external-memory.md)).
+waits for a GC: decoder state in info mode, and large outputs without it on the
+pinned workerd ([backlog 106](../backlog/106-reduce-the-workerd-clone-external-memory.md)).
 Stored-entry reads remain incremental. The ingest
 push boundary and complete-input decoder wrap failures as `ECORRUPT`, with reader
 access outside those catches. Incremental stored-entry error handling is separate.
