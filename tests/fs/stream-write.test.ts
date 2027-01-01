@@ -106,6 +106,59 @@ describe("Filesystem.writeFileStream", () => {
     expect(fs.readFile("/file")).toEqual(Uint8Array.from(chunks, (chunk) => chunk[0] ?? 0));
   });
 
+  it("stores a list of short chunks in blocks, across a chunk boundary", () => {
+    const { db, fs } = open();
+    const lines = Array.from({ length: 40_000 }, (_, line) => ENCODER.encode(`line ${line}\n`));
+    const text = lines.map((line) => DECODER.decode(line)).join("");
+    db.storage.histogram = new Map();
+    const chunkWrites = (): number => {
+      let writes = 0;
+      for (const [query, count] of db.storage.histogram ?? []) {
+        if (/^(?:INSERT INTO|UPDATE) fs_chunks/.test(query)) writes += count;
+      }
+      db.storage.histogram?.clear();
+      return writes;
+    };
+
+    const inode = fs.writeFileStream("/file", lines);
+    expect(DECODER.decode(fs.readFile("/file"))).toBe(text);
+    expect(chunkWrites()).toBe(1);
+
+    fs.writeFileStream("/file", lines, { append: true });
+    fs.writeFileStream("/file", [new Uint8Array(0), ...lines], { append: true, inode });
+    expect(DECODER.decode(fs.readFile("/file"))).toBe(text.repeat(3));
+    expect(3 * text.length).toBeGreaterThan(2 * CHUNK_SIZE);
+    // Each append fills the last chunk, then starts a new one.
+    expect(chunkWrites()).toBe(4);
+  });
+
+  it("refuses a list with something else than bytes, and keeps the file", () => {
+    const { fs } = open();
+    fs.writeFile("/file", ENCODER.encode("old"));
+    const before = fs.rev();
+    const chunks: Uint8Array[] = JSON.parse('["text"]');
+
+    expect(() => fs.writeFileStream("/file", [ENCODER.encode("new"), ...chunks])).toThrowError(
+      expect.objectContaining({ code: "EINVAL" }),
+    );
+    expect(DECODER.decode(fs.readFile("/file"))).toBe("old");
+    expect(fs.rev()).toBe(before);
+  });
+
+  it("stores nothing of a list written to an opened file that is gone", () => {
+    const { db, fs } = open();
+    const inode = fs.writeFileStream("/file", [ENCODER.encode("one")]);
+    fs.unlink("/file");
+    const before = fs.rev();
+
+    const lines = ["two\n", "three\n"].map((line) => ENCODER.encode(line));
+    expect(fs.writeFileStream("/file", lines, { append: true, inode })).toBe(inode);
+
+    expect(fs.exists("/file")).toBe(false);
+    expect(fs.rev()).toBe(before);
+    expect(db.scalar("SELECT count(*) FROM fs_chunks WHERE inode = ?", inode)).toBe(0);
+  });
+
   it("overwrites through a hardlink and clears content identity", () => {
     const { fs } = open();
     fs.writeFiles([
