@@ -1039,7 +1039,8 @@ describe("sparse eager status", () => {
     const workspace = makeRepo("/");
     writeWorkFile(workspace, "/a.txt", "before\n");
     commitFiles(workspace, ["a.txt"]);
-    sealIndexTracker(workspace);
+    // A moved baseline is a maintenance root, so publishing it needs a new epoch.
+    sealIndexTracker(workspace, { baselineTreeOid: null });
     workspace.tick(60_000);
     writeWorkFile(workspace, "/a.txt", "after\n");
     workspace.database.db.run(
@@ -1064,7 +1065,7 @@ describe("sparse eager status", () => {
     );
     expect(
       readIndexTrackerState(workspace.database.db, workspace.repo.checkout.checkoutId),
-    ).toEqual({ available: true, baselineTreeOid: workspace.repo.headTree() });
+    ).toEqual({ available: true, baselineTreeOid: null });
     expect([
       ...requireSparseWorkspace(workspace).dirtyPaths(workspace.repo.checkout.checkoutId),
     ]).toEqual([{ path: "a.txt", flags: WORKTREE_DIRTY }]);

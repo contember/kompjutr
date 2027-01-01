@@ -32,6 +32,11 @@ const DEFAULT_PAGE_ROWS = 1_000;
 const MAX_PAGE_ROWS = 1_000;
 const MAX_PAGE_BYTES = 1024 * 1024;
 
+const DIRTY_PAGE = `SELECT path, flags
+  FROM git_index_dirty
+ WHERE checkout_id = ? AND (? IS NULL OR path > ? COLLATE BINARY)
+ ORDER BY path COLLATE BINARY LIMIT ?`;
+
 const TRACKER_STATE_ROW = new RowShape({
   baseline_tree_oid: nullable(text()),
   format: int(1),
@@ -120,10 +125,57 @@ function insertPage(db: SqlDatabase, checkoutId: number, page: IndexTrackerDirty
        SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]')
          FROM json_each(?)
         WHERE true
-       ON CONFLICT (checkout_id, path) DO UPDATE SET flags = flags | excluded.flags`,
+       ON CONFLICT (checkout_id, path) DO UPDATE SET flags = excluded.flags`,
     checkoutId,
     json,
   );
+}
+
+/** Make the stored marks equal `wanted`, writing only rows that differ. Consumes `wanted`. */
+function replaceDirty(db: SqlDatabase, checkoutId: number, wanted: Map<string, number>): void {
+  if (wanted.size === 0) {
+    db.run("DELETE FROM git_index_dirty WHERE checkout_id = ?", checkoutId);
+    return;
+  }
+  let after: string | null = null;
+  for (;;) {
+    const stale: string[] = [];
+    let rows = 0;
+    for (const row of db.iterate(DIRTY_PAGE, checkoutId, after, after, MAX_PAGE_ROWS)) {
+      const stored = TRACKER_DIRTY_ROW.decode(row);
+      const flags = wanted.get(stored.path);
+      if (flags === undefined) stale.push(stored.path);
+      else if (flags === stored.flags) wanted.delete(stored.path);
+      after = stored.path;
+      rows++;
+    }
+    if (stale.length !== 0) {
+      db.run(
+        `DELETE FROM git_index_dirty
+          WHERE checkout_id = ? AND path IN (SELECT value FROM json_each(?))`,
+        checkoutId,
+        JSON.stringify(stale),
+      );
+    }
+    if (rows < MAX_PAGE_ROWS) break;
+  }
+
+  let page: IndexTrackerDirty[] = [];
+  let pageBindingBytes = 2;
+  const flush = (): void => {
+    if (page.length === 0) return;
+    insertPage(db, checkoutId, page);
+    page = [];
+    pageBindingBytes = 2;
+  };
+  for (const [path, flags] of wanted) {
+    const entry = { path, flags };
+    const entryBytes = encodedEntrySize(entry).bindingBytes + 1;
+    if (page.length === MAX_PAGE_ROWS || pageBindingBytes + entryBytes > MAX_PAGE_BYTES) flush();
+    page.push(entry);
+    pageBindingBytes += entryBytes;
+  }
+  flush();
 }
 
 export function initializeIndexTracker(db: SqlDatabase): void {
@@ -202,16 +254,7 @@ function* dirtyRows(
   for (;;) {
     let ordinal = 0;
     let hasMore = false;
-    for (const row of db.iterate(
-      `SELECT path, flags
-             FROM git_index_dirty
-            WHERE checkout_id = ? AND (? IS NULL OR path > ? COLLATE BINARY)
-            ORDER BY path COLLATE BINARY LIMIT ?`,
-      checkoutId,
-      after,
-      after,
-      pageRows + 1,
-    )) {
+    for (const row of db.iterate(DIRTY_PAGE, checkoutId, after, after, pageRows + 1)) {
       const entry = TRACKER_DIRTY_ROW.decode(row);
       if (after !== null && comparePaths(entry.path, after) <= 0) {
         throw new CorruptError("index tracker dirty rows are unordered");
@@ -321,11 +364,7 @@ export function resealIndexTracker(
   try {
     return db.transactionSync(() => {
       const metadata = db.one<Record<string, unknown>>(
-        `SELECT checkout.root, checkout.repo_id,
-                state.complete AS previous_complete
-           FROM git_checkouts checkout
-           LEFT JOIN git_index_state state ON state.checkout_id = checkout.id
-          WHERE checkout.id = ?`,
+        `SELECT root, repo_id FROM git_checkouts WHERE id = ?`,
         checkoutId,
       );
       if (metadata === undefined) return false;
@@ -334,20 +373,10 @@ export function resealIndexTracker(
         (metadata.root !== "/" && !isCanonicalAbsolutePath(metadata.root)) ||
         typeof metadata.repo_id !== "number" ||
         !Number.isSafeInteger(metadata.repo_id) ||
-        metadata.repo_id < 1 ||
-        (metadata.previous_complete !== null &&
-          metadata.previous_complete !== 0 &&
-          metadata.previous_complete !== 1)
+        metadata.repo_id < 1
       ) {
         throw new CorruptError("index tracker checkout row is malformed");
       }
-      db.run(
-        `INSERT INTO git_index_state (checkout_id, baseline_tree_oid, format, complete)
-         VALUES (?, NULL, ?, 0)
-         ON CONFLICT (checkout_id) DO UPDATE SET complete = 0`,
-        checkoutId,
-        TRACKER_FORMAT,
-      );
       const root = db.one<Record<string, unknown>>(
         `SELECT nodes.type AS type
            FROM fs_paths paths JOIN fs_nodes nodes ON nodes.inode = paths.inode
@@ -355,53 +384,30 @@ export function resealIndexTracker(
         metadata.root,
       );
       if (root === undefined || root.type !== "dir") {
-        if (metadata.previous_complete === 1) {
-          bumpMaintenanceRootEpoch(db, metadata.repo_id);
-        }
+        invalidateIndexTracker(db, checkoutId);
         return false;
       }
 
-      db.run("DELETE FROM git_index_dirty WHERE checkout_id = ?", checkoutId);
-      let page: IndexTrackerDirty[] = [];
-      let pageBindingBytes = 2;
-      const flush = (): void => {
-        if (page.length === 0) return;
-        insertPage(db, checkoutId, page);
-        page = [];
-        pageBindingBytes = 2;
-      };
-      try {
-        for (const entry of entries) {
-          validateDirty(entry);
-          const encoded = encodedEntrySize(entry);
-          const separator = page.length === 0 ? 0 : 1;
-          if (
-            page.length === MAX_PAGE_ROWS ||
-            (page.length !== 0 &&
-              pageBindingBytes + encoded.bindingBytes + separator > MAX_PAGE_BYTES)
-          ) {
-            flush();
-          }
-          page.push({ path: entry.path, flags: entry.flags });
-          pageBindingBytes += encoded.bindingBytes + (page.length === 1 ? 0 : 1);
-          if (!Number.isSafeInteger(pageBindingBytes)) {
-            throw new GitError("E2BIG", "index tracker reseal encoding is too large");
-          }
-          if (page.length === 1 && pageBindingBytes > MAX_PAGE_BYTES) flush();
-        }
-        flush();
-      } catch (error) {
-        if (!hasErrorCode(error, "E2BIG")) throw error;
-        if (metadata.previous_complete === 1) bumpMaintenanceRootEpoch(db, metadata.repo_id);
-        return false;
+      const wanted = new Map<string, number>();
+      for (const entry of entries) {
+        validateDirty(entry);
+        wanted.set(entry.path, (wanted.get(entry.path) ?? 0) | entry.flags);
       }
+      replaceDirty(db, checkoutId, wanted);
+
+      // The marks are no maintenance root: with the same baseline a running collection stays valid.
+      const state = readIndexTrackerState(db, checkoutId);
+      if (state.available && state.baselineTreeOid === baselineTreeOid) return true;
       db.run(
-        `UPDATE git_index_state
-            SET baseline_tree_oid = ?, format = ?, complete = 1
-          WHERE checkout_id = ?`,
+        `INSERT INTO git_index_state (checkout_id, baseline_tree_oid, format, complete)
+         VALUES (?, ?, ?, 1)
+         ON CONFLICT (checkout_id) DO UPDATE
+         SET baseline_tree_oid = excluded.baseline_tree_oid,
+             format = excluded.format,
+             complete = 1`,
+        checkoutId,
         baselineTreeOid,
         TRACKER_FORMAT,
-        checkoutId,
       );
       bumpMaintenanceRootEpoch(db, metadata.repo_id);
       return true;
