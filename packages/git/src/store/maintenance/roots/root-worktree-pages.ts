@@ -42,25 +42,25 @@ export function rootsFromIndex(
   const candidates: RootCandidate[] = [];
   let rows = 0;
   let hasMore = false;
+  // The cursor's checkout, then the repository's later ones. Each term seeks; one OR over
+  // both would rescan, and one key range would read the entries of other repositories.
   for (const raw of db.iterate(
     `SELECT checkout.id AS checkout_id, checkout.repo_id, entry.path,
             entry.stage, entry.mode, entry.oid
-       FROM git_index entry
-       JOIN git_checkouts checkout ON checkout.id = entry.checkout_id
-      WHERE checkout.repo_id = ? AND (
-        checkout.id > ? OR (
-          checkout.id = ? AND (
-            entry.path > ? COLLATE BINARY OR (entry.path = ? AND entry.stage > ?)
-          )
-        )
-      )
-      ORDER BY checkout.id, entry.path COLLATE BINARY, entry.stage LIMIT ?`,
+       FROM git_checkouts checkout CROSS JOIN git_index entry
+      WHERE checkout.repo_id = ? AND checkout.id = ? AND entry.checkout_id = checkout.id
+        AND (entry.path, entry.stage) > (?, ?)
+      UNION ALL
+     SELECT checkout.id, checkout.repo_id, entry.path, entry.stage, entry.mode, entry.oid
+       FROM git_checkouts checkout CROSS JOIN git_index entry
+      WHERE checkout.repo_id = ? AND checkout.id > ? AND entry.checkout_id = checkout.id
+      ORDER BY checkout_id, path, stage LIMIT ?`,
     repoId,
     checkoutId,
-    checkoutId,
-    path,
     path,
     stage,
+    repoId,
+    checkoutId,
     pageRows + 1,
   )) {
     const row = INDEX_ROOT_ROW.decode(raw);

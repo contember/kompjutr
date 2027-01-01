@@ -330,11 +330,16 @@ export function* scanIndexOwned(
   const prefix = options.prefix;
   let path = options.after?.path ?? "";
   let stage = options.after?.stage ?? -1;
+  if (prefix !== undefined && comparePaths(path, prefix) < 0) {
+    path = prefix;
+    stage = -1;
+  }
   const scan = {};
   let persistedOrdinal = 0;
   for (;;) {
     requireActive();
-    // SQLite cannot seek on the alternatives, so a prefix scan repeats them as one range.
+    // The row value lets each page seek to its first key. SQLite cannot seek on the
+    // prefix alternatives, so a prefix scan starts at the prefix and repeats their end.
     const query =
       source.kind === "checkout"
         ? prefix === undefined || prefix === ""
@@ -342,59 +347,55 @@ export function* scanIndexOwned(
                       entry.size, entry.mtime, entry.ino, entry.rev
                  FROM git_index entry
                 WHERE entry.checkout_id = ?
-                  AND (entry.path > ? OR (entry.path = ? AND entry.stage > ?))
+                  AND (entry.path, entry.stage) > (?, ?)
                 ORDER BY entry.path, entry.stage LIMIT ?`
           : `SELECT entry.path, entry.stage, entry.mode, entry.oid,
                       entry.size, entry.mtime, entry.ino, entry.rev
                  FROM git_index entry
                 WHERE entry.checkout_id = ?
-                  AND (entry.path > ? OR (entry.path = ? AND entry.stage > ?))
+                  AND (entry.path, entry.stage) > (?, ?)
                   AND (entry.path = ? OR (entry.path >= ? AND entry.path < ?))
-                  AND entry.path >= ? AND entry.path < ?
+                  AND entry.path < ?
                 ORDER BY entry.path, entry.stage LIMIT ?`
         : prefix === undefined || prefix === ""
           ? `SELECT entry.path, entry.stage, entry.mode, entry.oid,
                       entry.size, entry.mtime, entry.ino, entry.rev
                  FROM git_scratch_index_entries entry
                 WHERE entry.repo_id = ? AND entry.name = ?
-                  AND (entry.path > ? OR (entry.path = ? AND entry.stage > ?))
+                  AND (entry.path, entry.stage) > (?, ?)
                 ORDER BY entry.path, entry.stage LIMIT ?`
           : `SELECT entry.path, entry.stage, entry.mode, entry.oid,
                       entry.size, entry.mtime, entry.ino, entry.rev
                  FROM git_scratch_index_entries entry
                 WHERE entry.repo_id = ? AND entry.name = ?
-                  AND (entry.path > ? OR (entry.path = ? AND entry.stage > ?))
+                  AND (entry.path, entry.stage) > (?, ?)
                   AND (entry.path = ? OR (entry.path >= ? AND entry.path < ?))
-                  AND entry.path >= ? AND entry.path < ?
+                  AND entry.path < ?
                 ORDER BY entry.path, entry.stage LIMIT ?`;
     const bindings: (string | number)[] =
       source.kind === "checkout"
         ? prefix === undefined || prefix === ""
-          ? [source.checkoutId, path, path, stage, pageSize]
+          ? [source.checkoutId, path, stage, pageSize]
           : [
               source.checkoutId,
-              path,
               path,
               stage,
               prefix,
               `${prefix}/`,
               nextPrefix(`${prefix}/`),
-              comparePaths(path, prefix) > 0 ? path : prefix,
               nextPrefix(`${prefix}/`),
               pageSize,
             ]
         : prefix === undefined || prefix === ""
-          ? [source.repoId, source.name, path, path, stage, pageSize]
+          ? [source.repoId, source.name, path, stage, pageSize]
           : [
               source.repoId,
               source.name,
-              path,
               path,
               stage,
               prefix,
               `${prefix}/`,
               nextPrefix(`${prefix}/`),
-              comparePaths(path, prefix) > 0 ? path : prefix,
               nextPrefix(`${prefix}/`),
               pageSize,
             ];

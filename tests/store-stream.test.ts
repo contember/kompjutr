@@ -164,6 +164,51 @@ describe("indexScan", () => {
     ]);
   });
 
+  it("pages through a prefix whose own path holds conflict stages", () => {
+    const store = open();
+    for (const stage of [1, 2, 3]) store.indexPut(entry("src", stage));
+    for (const path of ["a.txt", "src-a", "src/a.txt", "src/b.txt", "src0"]) {
+      store.indexPut(entry(path));
+    }
+    const names = (after?: { path: string; stage: number }): string[] =>
+      [
+        ...store.indexScan({
+          prefix: "src",
+          pageSize: 1,
+          ...(after === undefined ? {} : { after }),
+        }),
+      ].map((row) => `${row.path}:${row.stage}`);
+    expect(names()).toEqual(["src:1", "src:2", "src:3", "src/a.txt:0", "src/b.txt:0"]);
+    expect(names({ path: "src", stage: 2 })).toEqual(["src:3", "src/a.txt:0", "src/b.txt:0"]);
+    expect(names({ path: "a.txt", stage: 0 })).toEqual(names());
+  });
+
+  it("seeks every page to its first key instead of rescanning the index", () => {
+    const db = new WidestDatabase();
+    const store = open(db);
+    store.indexPut(entry("src/a.txt"));
+    const plans: string[] = [];
+    const iterate = db.iterate.bind(db);
+    db.iterate = (query, ...bindings) => {
+      const plan = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, ...bindings);
+      plans.push(plan.map(({ detail }) => detail).join("; "));
+      return iterate(query, ...bindings);
+    };
+    for (const options of [{}, { prefix: "src" }]) {
+      expect([...store.indexScan(options)]).toHaveLength(1);
+      store.shared.withScratchIndex("seek", (scratch) => {
+        scratch.indexReplace([entry("src/a.txt")]);
+        expect([...scratch.indexScan(options)]).toHaveLength(1);
+      });
+    }
+    const pages = plans.filter((plan) => plan.includes("SEARCH entry"));
+    expect(pages).toHaveLength(4);
+    for (const plan of pages) {
+      expect(plan).toContain("(path,stage)>(?,?)");
+      expect(plan).not.toContain("TEMP B-TREE");
+    }
+  });
+
   it("resumes after a given (path, stage)", () => {
     const store = open();
     for (const stage of [0, 2]) store.indexPut(entry("a.txt", stage));

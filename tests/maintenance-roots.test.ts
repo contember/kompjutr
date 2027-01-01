@@ -20,6 +20,7 @@ import {
   MAINTENANCE_ROOT_EPOCH_EXHAUSTED,
   readMaintenanceRootEpoch,
 } from "../packages/git/src/store/maintenance/control.js";
+import { rootsFromIndex } from "../packages/git/src/store/maintenance/roots/root-worktree-pages.js";
 import type { MaintenanceRootSource } from "../packages/git/src/store/maintenance/roots.js";
 import { TestDatabase } from "./helpers/db.js";
 
@@ -842,5 +843,69 @@ describe("maintenance roots", () => {
       database.advanceMaintenanceRootSnapshot(checkout.repoId, { nowMs: NOW, pageRows: 128 }),
     ).toThrowError(expect.objectContaining({ code: "ECORRUPT" }));
     expect(rootMask(db, checkout.repoId, missing)).toBeUndefined();
+  });
+
+  it("pages one repository's index roots without reading another repository's entries", () => {
+    const db = new TestDatabase();
+    const database = new SqliteGitDatabase(db, { now: () => NOW });
+    const first = database.createRepository("/one", "ref: refs/heads/main");
+    const second = database.createRepository("/two", "ref: refs/heads/main");
+    const checkouts = [
+      first,
+      second,
+      database.createCheckout(first.repoId, "/one-empty", "ref: refs/heads/empty"),
+      database.createCheckout(first.repoId, "/one-linked", "ref: refs/heads/linked"),
+      database.createCheckout(second.repoId, "/two-linked", "ref: refs/heads/linked"),
+    ];
+    const expected: string[] = [];
+    for (const checkout of checkouts) {
+      if (checkout.root === "/one-empty") continue;
+      const store = database.openCheckout(checkout);
+      for (const [path, stage] of [
+        ["a", 0],
+        ["b", 1],
+        ["b", 2],
+        ["b", 3],
+        ["b/c", 0],
+      ] as const) {
+        const oid = store.write("blob", utf8.encode(`${checkout.root} ${path} ${stage}`));
+        store.indexPut({ path, stage, mode: 0o100644, oid, size: null, mtime: null, ino: null });
+        if (checkout.repoId === first.repoId) expected.push(oid);
+      }
+    }
+
+    const plans: string[] = [];
+    const iterate = db.iterate.bind(db);
+    db.iterate = (query, ...bindings) => {
+      for (const { detail } of db.all<{ detail: string }>(
+        `EXPLAIN QUERY PLAN ${query}`,
+        ...bindings,
+      )) {
+        plans.push(detail);
+      }
+      return iterate(query, ...bindings);
+    };
+    for (const pageRows of [1, 2, 3, 5, 100]) {
+      const found: string[] = [];
+      let page = rootsFromIndex(db, first.repoId, null, null, null, pageRows);
+      found.push(...page.candidates.map(({ oid }) => oid));
+      while (page.hasMore) {
+        page = rootsFromIndex(
+          db,
+          first.repoId,
+          page.cursorCheckoutId,
+          page.cursorText,
+          page.cursorOrdinal,
+          pageRows,
+        );
+        found.push(...page.candidates.map(({ oid }) => oid));
+      }
+      expect(found).toEqual(expected);
+    }
+    const entryPlans = plans.filter((detail) => detail.includes(" entry "));
+    expect(entryPlans.length).toBeGreaterThan(0);
+    for (const detail of entryPlans) expect(detail).toMatch(/^SEARCH entry .*\(checkout_id=\?/);
+    expect(entryPlans.join()).toContain("(checkout_id=? AND (path,stage)>(?,?))");
+    expect(plans.join()).not.toContain("TEMP B-TREE");
   });
 });

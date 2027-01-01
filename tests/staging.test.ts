@@ -664,7 +664,7 @@ describe("add", () => {
       expect(staged).toEqual([".gitignore", ...kept]);
       if (seek === undefined) throw new Error("the index was not asked for a directory");
       const plan = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${seek.query}`, ...seek.bindings);
-      expect(plan.map((row) => row.detail).join()).toMatch(/path>\? AND path<\?/);
+      expect(plan.map((row) => row.detail).join()).toContain("(path,stage)>(?,?) AND path<?");
     },
   );
 
