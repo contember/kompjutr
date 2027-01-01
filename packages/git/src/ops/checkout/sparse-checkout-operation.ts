@@ -2,6 +2,7 @@
 
 import { CorruptError, hasErrorCode } from "../../common/errors.js";
 import type { SelectedPathResult, SparseWorkspaceResult } from "../../store/core/contracts.js";
+import type { SparseTrackerSeedEntry } from "../../store/sparse/capability.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import type { TargetEntry } from "../tree/tree-stream.js";
@@ -9,6 +10,7 @@ import type { Worktree } from "../worktree/worktree.js";
 import { checkoutSparseChanges, type SparseCheckoutChange } from "./sparse-checkout-apply.js";
 import { selectedSparseWorkspaceRows } from "./sparse-checkout-selected.js";
 import { sparseCheckoutWorktreeMatches } from "./sparse-checkout-worktree.js";
+import { hasNestedPaths, settleSparseTracker } from "./sparse-settle.js";
 
 const SPARSE_CHECKOUT_PATHS = 1_000;
 
@@ -21,40 +23,42 @@ export interface SparseCheckoutCandidate {
 type AvailableSparseWorkspaceResult = Extract<SparseWorkspaceResult, { available: true }>;
 
 /**
- * A clean tracker (baseline at HEAD, no dirty row) means no untracked file or
- * symlink exists, ignored ones included: every seal records the files it saw,
- * and every later write is journaled. Empty directories are replaceable, and
- * hydrate reads each diff path's real type, so only the tree diff can block.
- * A seal over unrecorded content is undefined behavior.
+ * A settled tracker marks every path that differs from HEAD, untracked and ignored
+ * files included: every seal records the files it saw, and every later write is
+ * journaled. Empty directories are replaceable, and hydrate reads each diff
+ * path's real type, so only the tree diff can block. A seal over unrecorded
+ * content is undefined behavior.
+ *
+ * Returns the marks that stay, or null when the full checkout must decide. With
+ * `carry`, local changes stay when the tree diff does not reach them, as Git's
+ * two-way merge keeps them; without it any mark declines.
  */
-export function trySparseCleanCheckout(
+export function trySparseCheckout(
   context: GitContext,
   repo: Repository,
   worktree: Worktree,
   targetTreeOid: string,
-): boolean {
+  carry: boolean,
+): SparseTrackerSeedEntry[] | null {
   const source = context.sparseWorkspace;
-  const tracker = context.indexTracker;
-  if (source === undefined || tracker === undefined) return false;
+  if (source === undefined) return null;
 
   let applying = false;
   try {
     const baselineTreeOid = repo.headTree();
-    const state = source.readState(repo.checkout.checkoutId);
-    if (!state.available || state.baselineTreeOid !== baselineTreeOid) return false;
-    for (const _entry of source.dirtyPaths(repo.checkout.checkoutId)) {
-      return false;
-    }
-    if (repo.checkout.hasCheckoutBlockingIndexEntries()) return false;
+    const marks = settleSparseTracker(context, repo, worktree);
+    if (marks === null || (!carry && marks.length > 0)) return null;
+    if (repo.checkout.hasCheckoutBlockingIndexEntries()) return null;
 
     const candidates = sparseCheckoutCandidates(repo, baselineTreeOid, targetTreeOid);
-    if (candidates === null) return false;
-    if (candidates.length === 0) return true;
+    if (candidates === null) return null;
+    if (candidates.length === 0) return marks;
+    if (marksMeetCandidates(marks, candidates)) return null;
 
     const hydrated =
       selectSparseCheckoutRows(context, repo, candidates) ??
       hydrateSparseCheckoutRows(source, repo, candidates, baselineTreeOid, targetTreeOid);
-    if (hydrated === null) return false;
+    if (hydrated === null) return null;
     if (hydrated.rows.length !== candidates.length) {
       throw new CorruptError("sparse checkout hydration returned the wrong row count");
     }
@@ -72,13 +76,24 @@ export function trySparseCleanCheckout(
         worktreeType: row.worktree?.type ?? null,
       });
     }
-    if (!sparseCheckoutWorktreeMatches(repo, worktree, hydrated.rows)) return false;
+    if (!sparseCheckoutWorktreeMatches(repo, worktree, hydrated.rows)) return null;
     applying = true;
-    return checkoutSparseChanges(repo, worktree, changes);
+    return checkoutSparseChanges(repo, worktree, changes) ? marks : null;
   } catch (error) {
-    if (!applying && hasErrorCode(error, "E2BIG")) return false;
+    if (!applying && hasErrorCode(error, "E2BIG")) return null;
     throw error;
   }
+}
+
+/** Whether a marked path is a diff path, or contains or lies below one. */
+function marksMeetCandidates(
+  marks: readonly SparseTrackerSeedEntry[],
+  candidates: readonly SparseCheckoutCandidate[],
+): boolean {
+  if (marks.length === 0) return false;
+  const marked = new Set(marks.map(({ path }) => path));
+  if (candidates.some(({ path }) => marked.has(path))) return true;
+  return hasNestedPaths([...marked, ...candidates.map(({ path }) => path)]);
 }
 
 function hydrateSparseCheckoutRows(
