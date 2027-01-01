@@ -18,6 +18,20 @@ it("treats a path below a file or a looping symlink as missing", async () => {
   });
 });
 
+it("does not move a file below a file or a dangling symlink", async () => {
+  await expectAgreement({
+    start: "init",
+    ops: [
+      { op: "write", path: "a", content: { text: "a\n" } },
+      { op: "symlink", path: "x", target: "missing" },
+      { op: "write", path: "f", content: { text: "f\n" } },
+      { op: "addAll" },
+      { op: "mv", from: "a", to: "x/a" },
+      { op: "mv", from: "a", to: "f/a" },
+    ],
+  });
+});
+
 it("compares without resealing the index tracker", async () => {
   const engine = createEngine("durable-object");
   try {

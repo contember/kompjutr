@@ -10,7 +10,15 @@ import { comparePaths } from "../../../packages/git/src/common/streams.js";
 import type { Worktree } from "../../../packages/git/src/ops/worktree/worktree.js";
 import { localFixture } from "../../local/helpers.js";
 import { SqliteTestStorage } from "../storage.js";
-import { type DiskEntry, movePath, readDisk, removePath, writeFile, writeSymlink } from "./disk.js";
+import {
+  type DiskEntry,
+  movePath,
+  parentPaths,
+  readDisk,
+  removePath,
+  writeFile,
+  writeSymlink,
+} from "./disk.js";
 
 export type EngineKind = "local" | "durable-object";
 
@@ -24,7 +32,7 @@ export interface Engine {
   write(path: string, bytes: Buffer, executable: boolean): void;
   symlink(path: string, target: string): void;
   remove(path: string): void;
-  /** A missing source or an occupied destination is a no-op. */
+  /** A missing source, an occupied destination or one below a non-directory is a no-op. */
   move(from: string, to: string): void;
   read(): DiskEntry[];
   /**
@@ -151,6 +159,7 @@ function durableObjectEngine(): Engine {
     move(from, to) {
       const files = workspace.filesystem;
       if (stat(from) === null || stat(to) !== null) return;
+      if (parentPaths(to).some((path) => (stat(path)?.type ?? "dir") !== "dir")) return;
       const parent = to.slice(0, Math.max(0, to.lastIndexOf("/")));
       if (parent !== "") files.makeDirectories([`/${parent}`]);
       files.rename(`/${from}`, `/${to}`);
