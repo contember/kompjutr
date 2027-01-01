@@ -95,6 +95,7 @@ export function* targetFromIndex(entries: Iterable<IndexEntry>): Generator<Targe
 
 const NOOP_INDEX_SINK: IndexSink = {
   put() {},
+  putReplacing() {},
   remove() {},
   flush() {},
 };

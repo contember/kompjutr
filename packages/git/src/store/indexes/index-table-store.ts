@@ -97,6 +97,7 @@ export class IndexTable implements IndexStore {
       }
     }
     if (!hasPuts) return;
+    if (pending.some((item) => item.replaces)) this.#dropReplaced(mutations);
     const commonSql = `WITH mutation AS (
          SELECT CAST(j.key AS INTEGER) AS q,
                 json_extract(j.value, '$.k') AS kind,
@@ -153,6 +154,33 @@ export class IndexTable implements IndexStore {
       mutations,
       this.source.repoId,
       this.source.name,
+    );
+  }
+
+  #dropReplaced(mutations: string): void {
+    const checkout = this.source.kind === "checkout";
+    const table = checkout ? "git_index" : "git_scratch_index_entries";
+    const owner = checkout ? "checkout_id = ?" : "repo_id = ? AND name = ?";
+    const bindings =
+      this.source.kind === "checkout"
+        ? [this.source.checkoutId]
+        : [this.source.repoId, this.source.name];
+    this.db.run(
+      `DELETE FROM ${table}
+        WHERE ${owner} AND stage = 0 AND path IN (
+          SELECT parent.value FROM json_each(?) put, json_each(put.value, '$.a') parent
+          UNION ALL
+          SELECT below.path
+            FROM json_each(?) put
+           CROSS JOIN (SELECT path FROM ${table} WHERE ${owner} AND stage = 0) below
+           WHERE json_type(put.value, '$.a') = 'array'
+             AND below.path > json_extract(put.value, '$.p') || '/'
+             AND below.path < json_extract(put.value, '$.p') || '0'
+        )`,
+      ...bindings,
+      mutations,
+      mutations,
+      ...bindings,
     );
   }
 
@@ -348,6 +376,7 @@ export class IndexTable implements IndexStore {
     if (this.source.kind === "checkout") {
       const sink: IndexSink = {
         put: (entry) => pending.add(entry),
+        putReplacing: (entry) => pending.add(entry, true),
         remove: (path) => pending.add(path),
         flush: () => pending.flush(),
       };
@@ -364,6 +393,10 @@ export class IndexTable implements IndexStore {
       put: (entry) => {
         requireSinkActive();
         pending.add(requireScratchIndexEntry(entry));
+      },
+      putReplacing: (entry) => {
+        requireSinkActive();
+        pending.add(requireScratchIndexEntry(entry), true);
       },
       remove: (path) => {
         requireSinkActive();

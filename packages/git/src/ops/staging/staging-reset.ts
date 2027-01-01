@@ -55,7 +55,8 @@ export function reset(
         if (row.right !== undefined) sink.remove(row.path);
         continue;
       }
-      sink.put(row.left);
+      if (row.right === undefined) sink.putReplacing(row.left);
+      else sink.put(row.left);
     }
   });
 }
