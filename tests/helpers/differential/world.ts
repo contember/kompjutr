@@ -1,23 +1,18 @@
-import type { LocalWorkspace } from "@kompjutr/local";
-import { type LocalFixture, localFixture } from "../../local/helpers.js";
 import { GitFixture } from "../git.js";
 import type { GitServer } from "../http-backend.js";
 import { startGitServer } from "../http-backend.js";
 import { writeFile } from "./disk.js";
+import { createEngine, type Engine, type EngineKind } from "./engine.js";
 import { contentBytes, type Op, type WorldStart } from "./ops.js";
 import { CLEAN, type Outcome } from "./outcome.js";
-import { FIXED_TIME } from "./snapshot.js";
 import { applyGit } from "./world-git.js";
 import { applyKompjutr, capture } from "./world-kompjutr.js";
 
 export type { Outcome, OutcomeKind } from "./outcome.js";
 
-const IDENTITY = { name: "Fixture", email: "fixture@example.com" };
-
 export interface DifferentialWorld {
   readonly start: WorldStart;
-  readonly workspace: LocalWorkspace;
-  readonly root: string;
+  readonly engine: Engine;
   readonly mirror: GitFixture;
   readonly origins: { kompjutr: GitFixture; git: GitFixture } | null;
   applyKompjutr(op: Op): Promise<Outcome>;
@@ -35,43 +30,31 @@ function seedOrigin(seed: GitFixture): void {
   seed.write("README.md", "seed\nmain\n").commit("main work");
 }
 
-export async function createWorld(start: WorldStart): Promise<DifferentialWorld> {
+export async function createWorld(
+  start: WorldStart,
+  kind: EngineKind = "local",
+): Promise<DifferentialWorld> {
   const fixtures: GitFixture[] = [];
   const track = (fixture: GitFixture): GitFixture => {
     fixtures.push(fixture);
     return fixture;
   };
-  const local: LocalFixture = localFixture();
-  const open = (): LocalWorkspace =>
-    local.workspace({
-      now: () => FIXED_TIME,
-      timezoneOffset: () => 0,
-      defaultGitIdentity: IDENTITY,
-    });
-  let workspace: LocalWorkspace | null = null;
+  const engine = createEngine(kind);
   let server: GitServer | null = null;
   let origins: DifferentialWorld["origins"] = null;
   let peers: { kompjutr: GitFixture; git: GitFixture } | null = null;
   const release = async (): Promise<void> => {
     try {
-      workspace?.close();
-      workspace = null;
+      await server?.close();
     } finally {
-      try {
-        await server?.close();
-      } finally {
-        for (const fixture of fixtures) fixture.dispose();
-        local.dispose();
-      }
+      for (const fixture of fixtures) fixture.dispose();
+      engine.dispose();
     }
   };
 
-  let opened: LocalWorkspace;
   let mirror: GitFixture;
   try {
     mirror = track(new GitFixture());
-    opened = open();
-    workspace = opened;
     if (start === "clone") {
       const seed = track(new GitFixture().init());
       seedOrigin(seed);
@@ -82,7 +65,7 @@ export async function createWorld(start: WorldStart): Promise<DifferentialWorld>
       server = await startGitServer(origins.kompjutr.dir);
       // kompjutr's clone defaults are shallow, single-branch and tagless;
       // ask for the shape `git clone` produces.
-      await opened.git.clone({
+      await engine.git.clone({
         url: server.url,
         dir: "/",
         depth: 0,
@@ -92,7 +75,9 @@ export async function createWorld(start: WorldStart): Promise<DifferentialWorld>
       mirror.git("clone", "-q", origins.git.dir, ".");
       mirror.git("config", "core.autocrlf", "false");
     } else {
-      await opened.git.init();
+      await engine.git.init();
+      // `init` leaves the index tracker unsealed, and ops over one skip the sparse paths.
+      if (start === "init") await engine.git.status();
       mirror.init("main");
     }
     // kompjutr's integrations detect no renames, a documented difference.
@@ -104,22 +89,16 @@ export async function createWorld(start: WorldStart): Promise<DifferentialWorld>
 
   const world: DifferentialWorld = {
     start,
-    get workspace() {
-      return opened;
-    },
-    root: local.root,
+    engine,
     mirror,
     origins,
     async applyKompjutr(op) {
       if (op.op === "reopen") {
-        workspace = null;
-        opened.close();
-        opened = open();
-        workspace = opened;
+        engine.reopen();
         return CLEAN;
       }
       if (op.op === "peerCommit") return peerCommit(peers?.kompjutr, op);
-      return capture(() => applyKompjutr(opened, op));
+      return capture(() => applyKompjutr(engine, op));
     },
     applyGit(op) {
       if (op.op === "peerCommit") return peerCommit(peers?.git, op);

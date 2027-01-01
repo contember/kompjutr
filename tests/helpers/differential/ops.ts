@@ -2,6 +2,8 @@
 // so a shrunk failing sequence prints as a repro that pastes straight into a
 // regression test.
 
+import type { EngineKind } from "./engine.js";
+
 /** File bytes: readable text, or arbitrary bytes as hex. */
 export type Content = { text: string } | { hex: string };
 
@@ -18,6 +20,8 @@ export type Op =
   | { op: "commit"; message: string; amend?: boolean; allowEmpty?: boolean; all?: boolean }
   | { op: "reset"; ref?: string; hard?: boolean; paths?: string[] }
   | { op: "clean"; directories?: boolean }
+  /** Reseals kompjutr's index tracker; the comparison's own status is undone. */
+  | { op: "status" }
   // -- refs
   | { op: "branch"; name: string; startPoint?: string; force?: boolean }
   | { op: "branchDelete"; name: string; force?: boolean }
@@ -56,11 +60,16 @@ export type Op =
 
 export type OpKind = Op["op"];
 
-/** How a world starts: an empty `init`, or a clone of a seeded origin. */
-export type WorldStart = "init" | "clone";
+/**
+ * How a world starts: an empty `init` with a sealed index tracker or, before the first
+ * status, without one; or a clone of a seeded origin.
+ */
+export type WorldStart = "init" | "init-unsealed" | "clone";
 
 export interface Scenario {
   start: WorldStart;
+  /** The kompjutr composition; the local one when absent. */
+  engine?: EngineKind;
   ops: Op[];
 }
 
@@ -71,5 +80,5 @@ export function contentBytes(content: Content): Buffer {
 /** One line per op, for failure reports. */
 export function describeScenario(scenario: Scenario): string {
   const lines = scenario.ops.map((op, index) => `  ${index + 1}. ${JSON.stringify(op)}`);
-  return [`start: ${scenario.start}`, ...lines].join("\n");
+  return [`start: ${scenario.start}, engine: ${scenario.engine ?? "local"}`, ...lines].join("\n");
 }

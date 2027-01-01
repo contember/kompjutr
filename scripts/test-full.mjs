@@ -52,7 +52,7 @@ const slices = [
   { name: "filesystem", args: ["tests/fs"], weight: 30 },
   { name: "shell", args: ["tests/shell"], weight: 65 },
   { name: "end-to-end", args: ["tests/e2e"], weight: 166 },
-  { name: "differential", args: ["tests/differential"], weight: 164 },
+  { name: "differential", args: ["tests/differential"], weight: 295 },
 ];
 
 const workersFor = (slice) => slice.workers ?? 2;

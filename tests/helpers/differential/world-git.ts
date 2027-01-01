@@ -189,6 +189,8 @@ export function applyGit(fixture: GitFixture, op: Op): Outcome {
     }
     case "maintenance":
       return run(fixture, op, ["gc", "-q"]);
+    case "status":
+      return run(fixture, op, ["status", "--porcelain"]);
     case "reopen":
       // kompjutr-only: git holds nothing in memory between commands.
       return CLEAN;

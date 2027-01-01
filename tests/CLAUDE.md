@@ -80,11 +80,13 @@ v2 text, worktree bytes and modes, the log, and which integration is pending.
 ## Differential — the layer above journeys
 
 `tests/differential/` generates random op sequences (`helpers/differential/`)
-and plays each op on kompjutr's local Unix composition and on the `git` binary,
+and plays each op on a kompjutr composition and on the `git` binary,
 comparing outcome, refs, HEAD, the staged index (`ls-files -s`), worktree bytes
 and modes, porcelain v2 status, the pending operation, branch upstreams, and
 origin refs after every op. A failing seed is shrunk by delta debugging to the
 smallest sequence that still diverges the same way, and printed as a scenario.
+Every seed and regression plays twice: on the local Unix composition, and on the
+Durable Object one, the only one with an index tracker and so with sparse paths.
 
 - Two dimensions are controlled on the git side: `LC_ALL=C`, and
   `merge.renames=false`, because kompjutr's integrations detect no renames
