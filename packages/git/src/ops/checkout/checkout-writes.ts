@@ -71,7 +71,7 @@ export function flushCheckoutWrites(
     sharedRepoStoreMutations(repo.store).upsertBlobIdsOwned(mappings);
     for (const entry of indexEntries) {
       sink.remove(entry.path);
-      sink.put(entry);
+      sink.putReplacing(entry);
     }
     sink.flush();
     if (deferred.length === pending.length) {

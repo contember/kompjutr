@@ -259,7 +259,8 @@ export interface IndexSink {
   put(entry: IndexEntry): void;
   /**
    * Put an entry that may be new, and drop the stage-0 entries a tree cannot hold
-   * beside it: a file at one of its parents, and files below it.
+   * beside it: a file at one of its parents, and files below it. Entries of one flush
+   * must not collide with each other; those of one tree or working tree never do.
    */
   putReplacing(entry: IndexEntry): void;
   remove(path: string): void;

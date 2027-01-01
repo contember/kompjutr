@@ -11,6 +11,7 @@ import { createSqliteSparseCapability } from "../packages/git/src/do-fs/index.js
 import { IGNORE_LIMITS } from "../packages/git/src/ignore/index.js";
 import { checkoutTree } from "../packages/git/src/ops/checkout/checkout.js";
 import type { GitContext } from "../packages/git/src/ops/core/context.js";
+import { checkout } from "../packages/git/src/ops/refs/refs.js";
 import type { Repository } from "../packages/git/src/ops/repository/repository.js";
 import { add, lsFiles, reset, rm } from "../packages/git/src/ops/staging/staging.js";
 import type { IndexStore } from "../packages/git/src/store/index.js";
@@ -723,6 +724,45 @@ describe("add", () => {
       expect(indexLines(repo)).toEqual(gitIndexLines(fixture));
     },
   );
+
+  it.each([
+    ["a", "a/b"],
+    ["a/b", "a"],
+  ])("checks out %s over a staged %s", async (head, staged) => {
+    const fixture = newFixture();
+    fixture.write(head, "head\n");
+    fixture.write("a-b", "head\n");
+    fixture.commit("head");
+    const workspace = makeRepo("/");
+    await importFixture(fixture, workspace.repo.checkout);
+    const { repo, worktree, context } = workspace;
+    rmSync(join(fixture.dir, "a"), { recursive: true });
+    writeBoth(workspace, fixture, "a-b", "head\n");
+    writeBoth(workspace, fixture, staged, "new\n");
+    add(repo, worktree, { paths: [], all: true });
+    fixture.git("add", "-A");
+    checkout(context, repo, worktree, { ref: "HEAD", paths: [head] });
+    fixture.git("checkout", "HEAD", "--", head);
+    expect(indexLines(repo)).toEqual(gitIndexLines(fixture));
+  });
+
+  it("resets an unmerged path to its one entry of HEAD", async () => {
+    const fixture = newFixture();
+    fixture.write("a", "head\n");
+    fixture.commit("head");
+    const workspace = makeRepo("/");
+    await importFixture(fixture, workspace.repo.checkout);
+    const { repo, worktree, context } = workspace;
+    const oid = repo.store.write("blob", utf8.encode("side\n"));
+    repo.checkout.indexReplace(
+      [1, 2, 3].map((stage) => ({
+        ...{ path: "a", stage, mode: 0o100644, oid },
+        ...{ size: null, mtime: null, ino: null },
+      })),
+    );
+    reset(context, repo, worktree, { paths: ["a"] });
+    expect(indexLines(repo)).toEqual(gitIndexLines(fixture));
+  });
 
   it("keeps the unmerged stages of a file whose path gets a directory", () => {
     const fixture = newFixture();

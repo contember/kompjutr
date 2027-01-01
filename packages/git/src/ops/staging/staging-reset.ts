@@ -43,20 +43,23 @@ export function reset(
 
   // Tree and index are both path-ordered, so one merge decides each path.
   applyIndexOwned(repo.checkout, (sink) => {
+    let restored: string | null = null;
     for (const row of joinSorted(indexFromTree(repo, tree), repo.checkout.indexScan(), {
       left: (entry) => entry.path,
       right: (entry) => entry.path,
     })) {
       if (!pathspec.matches(row.path)) continue;
-      // A conflicted path repeats across stages; clearing it once is enough,
-      // and indexPut only ever overwrites stage 0.
+      // A conflicted path repeats across stages, and only its first row carries the tree
+      // entry. Clearing it once is enough, and indexPut only ever overwrites stage 0.
+      if (row.path === restored) continue;
       if (row.right !== undefined && row.right.stage !== 0) sink.remove(row.path);
       if (row.left === undefined) {
         if (row.right !== undefined) sink.remove(row.path);
         continue;
       }
-      if (row.right === undefined) sink.putReplacing(row.left);
-      else sink.put(row.left);
+      if (row.right?.stage === 0) sink.put(row.left);
+      else sink.putReplacing(row.left);
+      restored = row.path;
     }
   });
 }
