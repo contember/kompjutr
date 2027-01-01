@@ -135,8 +135,9 @@ function checkoutInternal(
         return;
       }
       const tracker = context.indexTracker;
-      if (tracker !== undefined && excludeRoots.length === 0) {
-        const force = options.force === true;
+      const force = options.force === true;
+      // The full checkout writes the whole tree over an empty index.
+      if (tracker !== undefined && excludeRoots.length === 0 && (force || hasIndexEntries(repo))) {
         const kept = trySparseCheckout(context, repo, worktree, tree, !force);
         if (kept !== null) {
           moveHead(context, repo, head);

@@ -172,6 +172,69 @@ describe("differential regressions: sparse checkout after writes", () => {
     }
   });
 
+  it("refuses a fast-forward over the files of a nested repository", async () => {
+    for (const incoming of ["nested", "nested/x.txt"]) {
+      const engine = createEngine("durable-object");
+      try {
+        const { git } = engine;
+        const commit = async (path: string, message: string): Promise<void> => {
+          engine.write(path, Buffer.from("tracked\n"), false);
+          await git.add({ paths: [], all: true });
+          await git.commit({ message });
+        };
+        await git.init();
+        await commit("a.txt", "one");
+        await git.branch({ name: "topic" });
+        await commit(incoming, "two");
+        await git.checkout({ ref: "topic" });
+        await git.rm({ paths: ["a.txt"], force: true });
+        await git.init({ dir: "/nested" });
+        // An initial checkout seals the outer tracker with the nested root registered.
+        await git.checkout({ ref: "topic" });
+        engine.write("nested/x.txt", Buffer.from("mine\n"), false);
+        engine.write("nested/wip.txt", Buffer.from("wip\n"), false);
+        const before = engine.read();
+        await expect(
+          git.merge({ theirs: "main", message: "m", fastForwardOnly: true }),
+        ).rejects.toMatchObject({ code: "ECHECKOUTFAIL" });
+        expect(engine.read()).toEqual(before);
+      } finally {
+        engine.dispose();
+      }
+    }
+  });
+
+  it("writes the whole tree when the index was never filled", async () => {
+    for (const ref of ["main", "topic"]) {
+      const engine = createEngine("durable-object");
+      try {
+        const { git } = engine;
+        const commit = async (path: string): Promise<void> => {
+          engine.write(path, Buffer.from(`${path}\n`), false);
+          await git.add({ paths: [], all: true });
+          await git.commit({ message: path });
+        };
+        await git.init();
+        await commit("a.txt");
+        await git.branch({ name: "topic" });
+        await commit("b.txt");
+        // As after `init`, `fetch` and `branch main origin/main`.
+        engine.remove("a.txt");
+        engine.remove("b.txt");
+        engine.database.run("DELETE FROM git_index");
+        engine.write("loose.txt", Buffer.from("loose\n"), false);
+        await git.status();
+        await git.checkout({ ref });
+        const tracked = ref === "main" ? ["a.txt", "b.txt"] : ["a.txt"];
+        expect(engine.read().map(({ path }) => path)).toEqual([...tracked, "loose.txt"]);
+        const status = await git.runCli({ argv: ["status", "--porcelain"], cwd: "/" });
+        expect(status.stdout).toBe("?? loose.txt\n");
+      } finally {
+        engine.dispose();
+      }
+    }
+  });
+
   it("reads no more rows in a larger repository", async () => {
     const rows = async (files: number): Promise<Record<string, number>> => {
       const engine = createEngine("durable-object");

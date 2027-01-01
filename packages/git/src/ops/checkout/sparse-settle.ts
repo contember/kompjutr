@@ -1,7 +1,7 @@
 // What the index tracker still cannot vouch for, once clean files lost their marks.
 
 import type { SparseTrackerSeedEntry } from "../../store/sparse/capability.js";
-import type { GitContext } from "../core/context.js";
+import { type GitContext, nestedRoots } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import { sparseStatus } from "../status/status-sparse.js";
 import type { Worktree } from "../worktree/worktree.js";
@@ -18,6 +18,8 @@ export function settleSparseTracker(
 ): SparseTrackerSeedEntry[] | null {
   const source = context.sparseWorkspace;
   if (source === undefined || context.indexTracker === undefined) return null;
+  // Writes below a nested checkout are journaled to it, so no mark here names its files.
+  if (nestedRoots(context, repo.root).length > 0) return null;
   const checkoutId = repo.checkout.checkoutId;
   const state = source.readState(checkoutId);
   if (!state.available) return null;
