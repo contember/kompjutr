@@ -99,10 +99,9 @@ function checkoutInternal(
   const paths = options.paths !== undefined && options.paths.length > 0 ? options.paths : undefined;
 
   if (paths !== undefined) {
-    const commit = checkoutCommit(repo, options.ref);
-    const tree = treeOf(repo, commit);
+    const tree = treeOf(repo, checkoutCommit(repo, options.ref));
     // Git matches a path checkout's pathspecs against the source tree alone.
-    if (!paths.every((path) => namesTreePath(repo, commit, path))) {
+    if (!paths.every((path) => namesTreePath(repo, tree, path))) {
       requirePathspecsMatched(paths, [treeStream(repo, tree)]);
     }
     if (excludeRoots.length === 0) {
@@ -155,10 +154,10 @@ function checkoutInternal(
   }
 }
 
-/** Whether a plain pathspec names a file or directory of the commit, read without a tree walk. */
-function namesTreePath(repo: Repository, commit: string, path: string): boolean {
+/** Whether a plain pathspec names a file or directory of the tree, read without a tree walk. */
+function namesTreePath(repo: Repository, tree: string, path: string): boolean {
   if (hasGlobSyntax(path) || !isCanonicalGitPath(path)) return false;
-  return repo.tryRevParse(`${commit}:${path}`) !== undefined;
+  return repo.resolveTreePath(tree, path) !== null;
 }
 
 function checkoutLegacy(

@@ -23,6 +23,9 @@ export function settleSparseTracker(
   if (!state.available) return null;
   const options = { untrackedFiles: "no", renames: false } as const;
   if (sparseStatus(repo, worktree, options, context, state.baselineTreeOid) === null) return null;
+  // A reseal past its bound invalidates the tracker and leaves the old marks behind.
+  const settled = source.readState(checkoutId);
+  if (!settled.available || settled.baselineTreeOid !== repo.headTree()) return null;
   return [...source.dirtyPaths(checkoutId)].map(({ path, flags }) => ({ path, flags }));
 }
 

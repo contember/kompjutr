@@ -107,22 +107,22 @@ export function trySparsePathRestore(
   if (marks === null || source === undefined) return false;
   const head = repo.headTree();
   const pathspec: CompiledPathspecMatcher = compilePathspecs(specs);
+  let plan: RestorePlan | null;
   try {
     const all = sparseCandidatePaths(repo, marks, head, tree);
     if (all === null || hasNestedPaths(all)) return false;
     const selected = all.filter((path) => pathspec.matches(path));
     if (selected.length === 0) return true;
     const rows = hydrateSparseCandidates(repo, source, head, tree, selected);
-    const plan = rows === null ? null : planRestore(rows);
-    if (plan === null) return false;
-    const blocked = plan.writes.some(
-      ({ index, worktree: file }) => index === undefined && file !== undefined,
-    );
-    if (blocked) return false;
-    applyWrites(repo, worktree, plan.writes);
-    return true;
+    plan = rows === null ? null : planRestore(rows);
   } catch (error) {
     if (hasErrorCode(error, "E2BIG")) return false;
     throw error;
   }
+  const blocked = plan?.writes.some(
+    ({ index, worktree: file }) => index === undefined && file !== undefined,
+  );
+  if (plan === null || blocked === true) return false;
+  applyWrites(repo, worktree, plan.writes);
+  return true;
 }

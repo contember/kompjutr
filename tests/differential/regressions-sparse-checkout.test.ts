@@ -2,6 +2,8 @@
 // index tracker names. The local composition has no tracker and plays the full walk.
 
 import { describe, expect, it } from "vitest";
+import { GitError } from "../../packages/git/src/common/errors.js";
+import { SqliteGitDatabase } from "../../packages/git/src/store/index.js";
 import { createEngine } from "../helpers/differential/engine.js";
 import type { Op } from "../helpers/differential/ops.js";
 import { expectAgreement } from "../helpers/differential/run.js";
@@ -91,6 +93,84 @@ describe("differential regressions: sparse checkout after writes", () => {
       });
     },
   );
+
+  it("leaves a path checkout untouched when one pathspec names nothing", async () => {
+    for (const other of ["a.txt ", " a.txt", "missing", "a.txt/", "a.txt/x"]) {
+      await expectAgreement({
+        start: "init",
+        ops: [
+          ...HISTORY,
+          write("a.txt", "edited\n"),
+          { op: "checkoutPaths", ref: "HEAD", paths: ["a.txt", other] },
+        ],
+      });
+    }
+  });
+
+  it("restores a gitlink whose commit is not stored", async () => {
+    const engine = createEngine("durable-object");
+    try {
+      const { git } = engine;
+      await git.init();
+      engine.write("a.txt", Buffer.from("a\n"), false);
+      await git.add({ paths: [], all: true });
+      const store = new SqliteGitDatabase(engine.database).openCheckout(
+        new SqliteGitDatabase(engine.database).findCheckout("/") ?? expect.fail("no checkout"),
+      );
+      const oid = "1".repeat(40);
+      store.indexPut({
+        path: "vendor",
+        stage: 0,
+        mode: 0o160000,
+        oid,
+        size: null,
+        mtime: null,
+        ino: null,
+      });
+      await git.commit({ message: "gitlink" });
+      await git.checkout({ ref: "HEAD", paths: ["vendor"] });
+      await git.checkout({ ref: "HEAD", paths: ["a.txt"] });
+    } finally {
+      engine.dispose();
+    }
+  });
+
+  it("does not trust the marks of a reseal that failed", async () => {
+    const engine = createEngine("durable-object");
+    try {
+      const { git, database } = engine;
+      const edit = async (text: string): Promise<void> => {
+        engine.write("a.txt", Buffer.from(text), false);
+        await git.add({ paths: [], all: true });
+      };
+      await git.init();
+      await edit("one\n");
+      await git.commit({ message: "one" });
+      await git.branch({ name: "old" });
+      await edit("two\n");
+      await git.commit({ message: "two" });
+      await git.status();
+      engine.write("loose.txt", Buffer.from("loose\n"), false);
+      const run = database.run.bind(database);
+      let failures = 0;
+      database.run = (query, ...bindings) => {
+        if (failures === 0 && /INSERT INTO git_index_dirty/.test(query)) {
+          failures++;
+          throw new GitError("E2BIG", "injected reseal failure");
+        }
+        return run(query, ...bindings);
+      };
+      const reset = await git.runCli({ argv: ["reset", "--hard", "old"], cwd: "/" });
+      expect(failures).toBe(1);
+      expect(reset.exitCode).toBe(0);
+      const file = engine.read().find(({ path }) => path === "a.txt");
+      expect(file?.content).toBe(Buffer.from("one\n").toString("hex"));
+      const status = await git.runCli({ argv: ["status", "--porcelain"], cwd: "/" });
+      expect(status.stdout).toBe("?? loose.txt\n");
+    } finally {
+      engine.dispose();
+    }
+  });
 
   it("reads no more rows in a larger repository", async () => {
     const rows = async (files: number): Promise<Record<string, number>> => {
