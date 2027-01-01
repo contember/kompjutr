@@ -1,9 +1,11 @@
 // The two kompjutr compositions the differential tester plays: the Unix one over a
 // host directory, and the Durable Object one, whose index tracker takes the sparse paths.
 
+import type { LocalWorkspace } from "@kompjutr/local";
 import type { SqlDatabase } from "@kompjutr/sqlite";
-import { createGit, Workspace } from "../../../packages/do/src/index.js";
+import { createGit, type Stat, Workspace } from "../../../packages/do/src/index.js";
 import type { Git } from "../../../packages/git/src/client.js";
+import { hasErrorCode } from "../../../packages/git/src/common/errors.js";
 import { comparePaths } from "../../../packages/git/src/common/streams.js";
 import type { Worktree } from "../../../packages/git/src/ops/worktree/worktree.js";
 import { localFixture } from "../../local/helpers.js";
@@ -23,6 +25,11 @@ export interface Engine {
   /** A missing source or an occupied destination is a no-op. */
   move(from: string, to: string): void;
   read(): DiskEntry[];
+  /**
+   * Run a comparison read without its side effect: status reseals the index tracker, so
+   * the op after it would never meet the marks the op before it left.
+   */
+  observe<T>(read: () => Promise<T>): Promise<T>;
   /** A new process or Durable Object instance over the same storage. */
   reopen(): void;
   dispose(): void;
@@ -44,7 +51,13 @@ export function createEngine(kind: EngineKind): Engine {
 function localEngine(): Engine {
   const fixture = localFixture();
   const root = fixture.root;
-  let workspace = fixture.workspace(OPTIONS);
+  let workspace: LocalWorkspace;
+  try {
+    workspace = fixture.workspace(OPTIONS);
+  } catch (error) {
+    fixture.dispose();
+    throw error;
+  }
   return {
     get git() {
       return workspace.git;
@@ -60,6 +73,7 @@ function localEngine(): Engine {
     remove: (path) => removePath(root, path),
     move: (from, to) => movePath(root, from, to),
     read: () => readDisk(root),
+    observe: (read) => read(),
     reopen() {
       workspace.close();
       workspace = fixture.workspace(OPTIONS);
@@ -78,15 +92,25 @@ function durableObjectEngine(): Engine {
   const storage = new SqliteTestStorage();
   const open = (): Workspace => new Workspace({ storage, git: createGit(), ...OPTIONS });
   let workspace = open();
+  /** As `lstat` on disk sees it: nothing lies below a file or a looping symlink. */
+  const stat = (path: string): Stat | null => {
+    try {
+      return workspace.filesystem.stat(`/${path}`);
+    } catch (error) {
+      if (hasErrorCode(error, "ENOTDIR") || hasErrorCode(error, "ELOOP")) return null;
+      throw error;
+    }
+  };
   const remove = (path: string): void => {
+    if (stat(path) === null) return;
     workspace.filesystem.removeFiles([`/${path}`], { recursive: true, force: true });
   };
   /** As on disk: a file or symlink above `path`, or anything at it, gives way. */
   const clearFor = (path: string): string => {
     for (let at = path.indexOf("/"); at !== -1; at = path.indexOf("/", at + 1)) {
       const parent = path.slice(0, at);
-      const stat = workspace.filesystem.stat(`/${parent}`);
-      if (stat !== null && stat.type !== "dir") remove(parent);
+      const above = stat(parent);
+      if (above !== null && above.type !== "dir") remove(parent);
     }
     remove(path);
     const parent = path.slice(0, Math.max(0, path.lastIndexOf("/")));
@@ -114,12 +138,27 @@ function durableObjectEngine(): Engine {
     remove,
     move(from, to) {
       const files = workspace.filesystem;
-      if (files.stat(`/${from}`) === null || files.stat(`/${to}`) !== null) return;
+      if (stat(from) === null || stat(to) !== null) return;
       const parent = to.slice(0, Math.max(0, to.lastIndexOf("/")));
       if (parent !== "") files.makeDirectories([`/${parent}`]);
       files.rename(`/${from}`, `/${to}`);
     },
     read: () => readDurableObject(workspace),
+    async observe(read) {
+      const tables = ["git_index_state", "git_index_dirty"];
+      for (const table of tables) {
+        storage.db.exec(`CREATE TEMP TABLE observed_${table} AS SELECT * FROM main.${table}`);
+      }
+      try {
+        return await read();
+      } finally {
+        for (const table of tables) {
+          storage.db.exec(`DELETE FROM main.${table};
+            INSERT INTO main.${table} SELECT * FROM observed_${table};
+            DROP TABLE observed_${table}`);
+        }
+      }
+    },
     reopen() {
       workspace = open();
     },

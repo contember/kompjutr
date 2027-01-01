@@ -74,7 +74,9 @@ export async function snapshotKompjutr(
   } catch {
     head = null;
   }
-  const status = await engine.git.runCli({ argv: ["status", "--porcelain=v2"], cwd: "/" });
+  const status = await engine.observe(() =>
+    engine.git.runCli({ argv: ["status", "--porcelain=v2"], cwd: "/" }),
+  );
   const refs = sortedRefs(
     repo.store
       .listRefs("refs/")
