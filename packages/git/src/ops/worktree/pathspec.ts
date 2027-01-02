@@ -274,7 +274,7 @@ function coalescedPaths(patterns: readonly ReadPathspec[]): string[] {
   return out;
 }
 
-function unsupportedPathspec(): GitError {
+export function unsupportedPathspec(): GitError {
   return new GitError("EINVAL", "unsupported leading ls-files pathspec syntax");
 }
 

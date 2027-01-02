@@ -8,9 +8,11 @@ export function hasGlobSyntax(path: string): boolean {
   return /[*?[\\]/.test(path);
 }
 
-/** Give a resolved pattern the closing slash of its input back; without it, it selects more. */
+/** Give a resolved pattern, not a plain name below `[x]`, the closing slash of its input back; without it, it selects more. */
 export function restorePatternSlash(input: string, path: string): string {
-  return path !== "" && namesDirectory(input) && hasGlobSyntax(path) ? `${path}/` : path;
+  return path !== "" && namesDirectory(input) && hasGlobSyntax(input) && hasGlobSyntax(path)
+    ? `${path}/`
+    : path;
 }
 
 /** One immutable exact/prefix pathspec projection in Git byte order. */

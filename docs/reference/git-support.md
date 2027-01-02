@@ -392,7 +392,8 @@ matches the index. Other staged or working-tree changes throw
 from content safety and may be removed as conflict resolution.
 
 A directory pathspec without `recursive` throws `EISDIR`. An indexed file that
-is a working-tree directory also throws `EISDIR`, even with `force`. A gitlink
+is a working-tree directory also throws `EISDIR`, even with `force`, but not with
+`cached`. One such file refuses the whole call; Git may remove a part. A gitlink
 counts as present while its directory is missing, so an update of it staged over
 HEAD needs `force`, and so does content in its directory. Its directory stays in
 either case; Git deletes the content under `force`. A gitlink at the root of a

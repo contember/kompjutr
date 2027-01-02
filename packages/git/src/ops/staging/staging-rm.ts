@@ -8,7 +8,7 @@ import { MAX_INDEX_PATH_BYTES } from "../../store/schema/schema.js";
 import { requireSharedMutationScope } from "../core/mutation-scope.js";
 import type { Repository } from "../repository/repository.js";
 import { treeStream } from "../tree/tree-stream.js";
-import { canonicalPathspec, namesDirectory } from "../worktree/pathspec.js";
+import { canonicalPathspec, namesDirectory, unsupportedPathspec } from "../worktree/pathspec.js";
 import type { Worktree } from "../worktree/worktree.js";
 import {
   type CompiledPathspecMatcher,
@@ -88,14 +88,16 @@ export function rm(repo: Repository, worktree: Worktree, options: RmOptions): vo
 
   // Git resolves structural and unmatched errors in caller pathspec order.
   for (const spec of specs) {
+    if (!spec.matched) throw new PathspecNotFoundError(displayRmSpec(spec));
+    if (!recursive && spec.directoryMatch && !spec.patternMatch) throw rmDirectoryError(spec);
+  }
+  for (const spec of specs) {
     if (spec.worktreeDirectory !== undefined) {
       throw new GitError(
         "EISDIR",
         `tracked file '${spec.worktreeDirectory}' is a directory in the working tree`,
       );
     }
-    if (!spec.matched) throw new PathspecNotFoundError(displayRmSpec(spec));
-    if (!recursive && spec.directoryMatch && !spec.patternMatch) throw rmDirectoryError(spec);
   }
   if (scan.hashFailure !== undefined) throw scan.hashFailure.error;
   if (scan.unsafe !== undefined) throw scan.unsafe;
@@ -330,7 +332,8 @@ function normalizeRmSpecs(paths: readonly string[]): {
     while (path.endsWith("/")) path = path.slice(0, -1);
     if (hasGlobSyntax(path)) {
       directoryOnly = namesDirectory(raw);
-      path = canonicalPathspec(path).replace(/\/$/, "");
+      if (raw.startsWith("/")) throw unsupportedPathspec();
+      path = canonicalPathspec(raw).replace(/\/$/, "");
     }
     if (path === ".") {
       path = "";
