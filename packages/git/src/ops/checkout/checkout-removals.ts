@@ -5,6 +5,7 @@
 // mid-stream relies on the caller's transaction to undo earlier windows.
 
 import { GitError } from "../../common/errors.js";
+import { relativeTo } from "../../common/paths.js";
 import { comparePaths } from "../../common/streams.js";
 import type { IndexSink } from "../../store/index.js";
 import type { Repository } from "../repository/repository.js";
@@ -27,6 +28,7 @@ export interface CheckoutRemovalScope {
   maxWorktreeRows: number | undefined;
   excludeRoots: string[];
   relativeExcludeRoots: string[];
+  keepDirectories: readonly string[];
 }
 
 export class CheckoutRemovalStream {
@@ -61,6 +63,10 @@ export class CheckoutRemovalStream {
     this.#flushIndex();
     if (this.#directories.size === 0) return undefined;
     for (const root of this.#scope.relativeExcludeRoots) this.#markContents(root);
+    for (const root of this.#scope.keepDirectories) {
+      const path = relativeTo(this.#repo.root, root);
+      if (path !== null) this.#markContents(path);
+    }
     // Only a directory the walk saw can be pruned: a planned one may already
     // be gone, or stand as a file.
     const present = new Set<string>();

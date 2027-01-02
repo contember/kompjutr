@@ -8,6 +8,7 @@ import type { Worktree } from "../worktree/worktree.js";
 import { checkoutTreeInternal } from "./checkout-operation.js";
 import { checkoutInternalOptions, readOnlyIndex, targetFromIndex } from "./checkout-support.js";
 import type { CheckoutOptions } from "./checkout-types.js";
+import { nestedScope } from "./nested-scope.js";
 
 export type { TargetEntry } from "../tree/tree-stream.js";
 export { type CompiledPathspecMatcher, compilePathspecs } from "../worktree/worktree-io.js";
@@ -67,14 +68,15 @@ export function checkoutWorktreePathsExcluding(
   worktree: Worktree,
   treeOid: string | null,
   paths: Pathspec[],
-  excludeRoots: readonly string[],
+  nestedRoots: readonly string[],
 ): void {
+  const { foreign, shared } = nestedScope(repo, worktree, treeOid, nestedRoots);
   checkoutTreeExcluding(
     repo,
     worktree,
     treeOid,
-    excludeRoots,
-    { paths, prune: true, restoreStructure: true },
+    foreign,
+    { paths, prune: true, restoreStructure: true, keepDirectories: shared },
     readOnlyIndex(repo),
   );
 }
@@ -84,13 +86,14 @@ export function checkoutIndexPathsExcluding(
   repo: Repository,
   worktree: Worktree,
   paths: Pathspec[],
-  excludeRoots: readonly string[],
+  nestedRoots: readonly string[],
 ): void {
+  const { foreign } = nestedScope(repo, worktree, "index", nestedRoots);
   checkoutTreeInternal(
     repo,
     worktree,
     () => targetFromIndex(repo.checkout.indexScan()),
-    checkoutInternalOptions(repo, { paths, prune: true, restoreStructure: true }, excludeRoots),
+    checkoutInternalOptions(repo, { paths, prune: true, restoreStructure: true }, foreign),
     readOnlyIndex(repo),
   );
 }
