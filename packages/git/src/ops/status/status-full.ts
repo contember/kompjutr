@@ -254,7 +254,9 @@ function worktreeEntries(
     pruneDirectory:
       allowIgnoredPrune && options.includeIgnored !== true && snapshot.retainsTrackedPaths
         ? (path) =>
-            !isGitEntry(path) && ignores.ignores(path, true) && !hasTrackedPath(path, snapshot)
+            !isRepositoryMark(path) &&
+            ignores.ignores(path, true) &&
+            !hasTrackedPath(path, snapshot)
         : undefined,
   });
 }

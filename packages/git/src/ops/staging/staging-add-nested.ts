@@ -28,6 +28,7 @@ export class NestedRepositories {
     /** Whether the add passes over the directory. It is asked before anything below is staged. */
     private readonly skips: (directory: string) => boolean,
     private readonly pathspec: CompiledPathspecMatcher | undefined,
+    private readonly specs: readonly string[],
   ) {}
 
   /** Look at the directories that hold a `.git` among the paths. */
@@ -63,8 +64,7 @@ export class NestedRepositories {
       !this.skips(directory) &&
       !this.gitlinksAbove([gitEntry]).has(gitEntry);
     this.#nested.set(directory, nested);
-    // Git matches a pathspec against a directory's name with its slash.
-    if (nested && this.pathspec?.matches(`${directory}/`) !== false) refuse(directory);
+    if (nested && this.#selects(directory)) refuse(directory);
   }
 
   staged(path: string): void {
@@ -79,6 +79,12 @@ export class NestedRepositories {
     for (const [directory, nested] of this.#nested) {
       if (nested && this.#staged.has(directory)) refuse(directory);
     }
+  }
+
+  /** Git compares a pathspec as a plain name first, then with the directory's name and its slash. */
+  #selects(directory: string): boolean {
+    if (this.pathspec === undefined || this.specs.includes(directory)) return true;
+    return this.pathspec.matches(`${directory}/`);
   }
 
   /** As in Git, a directory named `.git` without a HEAD makes no repository. */

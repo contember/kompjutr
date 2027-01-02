@@ -172,6 +172,7 @@ function runAdd(
       (isTracked?.(path) ?? isTrackedDirectory(index, path)) ||
       (!force && isIgnoredDirectory(path)),
     pathspec,
+    specs,
   );
   if (!all && pathspec !== undefined) {
     const selected =

@@ -190,6 +190,23 @@ describe.each(ENGINES)("an entry named .git, %s", (kind) => {
     engine.dispose();
   });
 
+  it("stops an add of its exact name that is a glob too", async () => {
+    for (const [name, other] of [
+      ["a*b", "a1b"],
+      ["s?b", "sub"],
+      ["[slug]", "s"],
+    ] as const) {
+      const engine = await start(kind, true);
+      writeRepository(engine, name);
+      write(engine, other);
+      await expect(engine.git.add({ paths: [name] })).rejects.toMatchObject({
+        code: "ENESTEDREPO",
+      });
+      expect(await engine.git.lsFiles()).toEqual(["d/t", "t"]);
+      engine.dispose();
+    }
+  });
+
   it("is listed by its directory where .git is ignored", async () => {
     for (const rules of [".git\n", ".git/\n", "HEAD\n", ".git\nsub/*\n"]) {
       const engine = await start(kind, true);
