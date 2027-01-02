@@ -89,6 +89,16 @@ export async function applyKompjutr(engine: Engine, op: Op): Promise<Outcome> {
     case "clean":
       await git.clean({ directories: op.directories });
       return CLEAN;
+    case "snapshot": {
+      const parent = await git.revParse({ ref: `${op.ref}^{commit}` });
+      const commit = await git.withScratchIndex({ name: "snapshot" }, (index) => {
+        index.readTree({ tree: parent });
+        index.add({ paths: [], all: true, trackedOnly: op.update === true });
+        return index.commitTree({ tree: index.writeTree(), parent: [parent], message: "s\n" });
+      });
+      await git.updateRef({ ref: `refs/snapshots/${op.name}`, value: commit, force: true });
+      return CLEAN;
+    }
     case "branch":
       await git.branch({ name: op.name, startPoint: op.startPoint, force: op.force });
       return CLEAN;

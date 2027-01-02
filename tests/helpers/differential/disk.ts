@@ -48,6 +48,12 @@ function clearFor(root: string, path: string): string {
   return full;
 }
 
+/** Every directory `path` lies in, the outermost first. */
+export function parentPaths(path: string): string[] {
+  const parts = path.split("/").slice(0, -1);
+  return parts.map((_, at) => parts.slice(0, at + 1).join("/"));
+}
+
 function lstatOrNull(path: string): Stats | null {
   try {
     return lstatSync(path);
@@ -82,6 +88,8 @@ function removeEntry(full: string): void {
 export function movePath(root: string, from: string, to: string): void {
   const source = join(root, from);
   if (lstatOrNull(source) === null || lstatOrNull(join(root, to)) !== null) return;
+  if (parentPaths(to).some((path) => lstatOrNull(join(root, path))?.isDirectory() === false))
+    return;
   mkdirSync(join(root, to, ".."), { recursive: true });
   renameSync(source, join(root, to));
 }

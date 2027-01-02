@@ -1,5 +1,9 @@
 // Each op on the real git binary.
 
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
+import { hasErrorCode } from "../../../packages/git/src/common/errors.js";
 import type { GitFixture } from "../git.js";
 import { movePath, removePath, writeFile, writeSymlink } from "./disk.js";
 import { contentBytes, type Op } from "./ops.js";
@@ -21,6 +25,21 @@ const INTEGRATION = new Set<Op["op"]>([
   "rebaseSkip",
   "pull",
 ]);
+
+/** Nothing to make where a file stands at the path or above it. */
+function makeMissingDirectory(path: string): void {
+  try {
+    mkdirSync(path, { recursive: true });
+  } catch (error) {
+    if (
+      !hasErrorCode(error, "EEXIST") &&
+      !hasErrorCode(error, "ENOTDIR") &&
+      !hasErrorCode(error, "ENOENT") &&
+      !hasErrorCode(error, "ELOOP")
+    )
+      throw error;
+  }
+}
 
 function run(fixture: GitFixture, op: Op, args: string[]): Outcome {
   // Known divergences match git's English messages.
@@ -50,6 +69,27 @@ export function applyGit(fixture: GitFixture, op: Op): Outcome {
       return run(fixture, op, ["add", "--", ...op.paths]);
     case "addAll":
       return run(fixture, op, ["add", op.update === true ? "--update" : "--all"]);
+    case "snapshot": {
+      const parent = fixture.gitResult("rev-parse", "--verify", "-q", `${op.ref}^{commit}`);
+      if (parent.status !== 0) return { kind: "failed", detail: "no such commit" };
+      const at = parent.stdout.trim();
+      const index = { GIT_INDEX_FILE: join(root, ".git", "snapshot-index") };
+      const git = (...args: string[]): string => {
+        const result = fixture.gitInputResultWithEnv("", index, ...args);
+        if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+        return result.stdout.trim();
+      };
+      git("read-tree", at);
+      // kompjutr takes a gitlink's missing directory for present, so git gets to see one.
+      for (const row of git("ls-files", "-s").split("\n")) {
+        const path = join(root, row.slice(row.indexOf("\t") + 1));
+        if (row.startsWith("160000 ")) makeMissingDirectory(path);
+      }
+      git("add", op.update === true ? "--update" : "--all");
+      const commit = git("commit-tree", git("write-tree"), "-p", at, "-m", "s");
+      git("update-ref", `refs/snapshots/${op.name}`, commit);
+      return CLEAN;
+    }
     case "rm": {
       const args = ["rm", "-q"];
       if (op.cached === true) args.push("--cached");

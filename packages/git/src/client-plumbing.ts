@@ -3,7 +3,6 @@ import type { GitClientServices } from "./client-services.js";
 import type { Git, GitScratchIndex } from "./client-types.js";
 import { GitError } from "./common/errors.js";
 import { withPromisorHydration } from "./ops/network/network.js";
-import { replaySnapshotOwned as replaySnapshotOp } from "./ops/replay/replay-snapshot.js";
 import {
   catFile as catFileOp,
   commitTreeOwned as commitTreeOp,
@@ -13,7 +12,7 @@ import {
   writeTreeOwned as writeTreeOp,
 } from "./ops/repository/plumbing.js";
 import { catFile as catFileRead } from "./ops/repository/reads.js";
-import { add as addOp } from "./ops/staging/staging.js";
+import { ScratchIndexSession } from "./ops/repository/scratch-session.js";
 import { sharedRepoStoreMutations } from "./store/repository/shared.js";
 
 type PlumbingMethods = Pick<
@@ -66,24 +65,19 @@ export function createGitClientPlumbingMethods(services: GitClientServices): Plu
           const requireActive = (): void => {
             if (!active) throw new GitError("EINVAL", "scratch index session is no longer active");
           };
+          const session = new ScratchIndexSession(context, repo, index);
           const scratch: GitScratchIndex = {
             readTree(readOptions) {
               requireActive();
-              readTreeOp(repo, context.worktree, readOptions, index);
+              session.readTree(readOptions);
             },
             add(addOptions) {
               requireActive();
-              addOp(
-                repo,
-                context.worktree,
-                { ...addOptions, excludeRoots: excludeRoots(repo) },
-                context,
-                index,
-              );
+              session.add({ ...addOptions, excludeRoots: excludeRoots(repo) });
             },
             writeTree() {
               requireActive();
-              return writeTreeOp(repo, index);
+              return session.writeTree();
             },
             commitTree(commitOptions) {
               requireActive();
@@ -91,7 +85,7 @@ export function createGitClientPlumbingMethods(services: GitClientServices): Plu
             },
             replaySnapshot(replayOptions) {
               requireActive();
-              return replaySnapshotOp(repo, index, replayOptions);
+              return session.replaySnapshot(replayOptions);
             },
           };
           try {

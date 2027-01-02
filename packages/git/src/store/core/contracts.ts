@@ -409,6 +409,22 @@ export interface CommitTreeSnapshotSource {
   snapshot(request: CommitTreeSnapshotRequest): CommitTreeSnapshotResult;
 }
 
+/** The directories of one tree that changed paths lie in, for a narrow rebuild. */
+export interface TreeDirectoriesRequest {
+  repoId: number;
+  treeOid: string;
+  paths: readonly string[];
+}
+
+export type TreeDirectoriesResult =
+  | { available: false }
+  | { available: true; directories: CommitTreeSnapshotDirectory[] };
+
+/** Stored directories of any tree; trusted, supplied through `SparseCapability`. */
+export interface TreeDirectorySource {
+  read(request: TreeDirectoriesRequest): TreeDirectoriesResult;
+}
+
 /** Sparse workspace projection; trusted, supplied through `SparseCapability`. */
 export interface SparseWorkspaceSource {
   readState(checkoutId: number): SparseWorkspaceState;

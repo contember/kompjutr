@@ -22,6 +22,8 @@ export type Op =
   | { op: "clean"; directories?: boolean }
   /** Reseals kompjutr's index tracker; the comparison's own status is undone. */
   | { op: "status" }
+  /** The whole worktree over `ref`'s tree as a commit at `refs/snapshots/<name>`, through a scratch index. */
+  | { op: "snapshot"; name: string; ref: string; update?: boolean }
   // -- refs
   | { op: "branch"; name: string; startPoint?: string; force?: boolean }
   | { op: "branchDelete"; name: string; force?: boolean }

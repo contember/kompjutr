@@ -225,12 +225,13 @@ export class EngineBench {
     }
   }
 
+  /** Without `all`, so `add` reads every file instead of the paths the index tracker names. */
   async #hashWorktree(dir: string): Promise<string> {
     const git = this.#open().git;
     const head = await git.revParse({ dir, ref: "HEAD" });
     return git.withScratchIndex({ dir, name: "verify" }, (index) => {
       index.readTree({ tree: head });
-      index.add({ paths: ["."], all: true });
+      index.add({ paths: ["."] });
       return index.writeTree();
     });
   }

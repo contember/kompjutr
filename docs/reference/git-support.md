@@ -321,8 +321,9 @@ projection retains at most 1,000 distinct paths, each with up to four
 conflict-stage index rows. Native workspace hydration bounds its 1,000-path
 request and retained index rows. Commit-tree
 snapshot instead shares one global 1,000-item counter across its materialized
-dirty, index, directory, and tree-entry results. Overflow makes the fast path
-unavailable and falls back without truncating caller-visible results.
+dirty, index, and directory results, and holds at most 32,768 entries of the
+affected directories. Overflow makes the fast path unavailable and falls back
+without truncating caller-visible results.
 An unfiltered eager full status pass can reseal an unavailable tracker or repair
 a complete tracker whose conservative dirty set exceeds the sparse window. It
 retains only the remaining dirty leaves, so later calls can use sparse status
@@ -333,8 +334,15 @@ result. Filtered calls and the lazy `statusStream()` do not reseal the tracker.
 
 A whole-tree `add()` (`.`, `all`, or tracked-only) over a complete tracker
 takes the same sparse candidate window as status: dirty paths plus the
-baseline-to-HEAD tree diff. Forced adds, scratch indexes, excluded nested
-repositories, an unavailable tracker, and window overflow use the full scan.
+baseline-to-HEAD tree diff. Forced adds, excluded nested repositories, an
+unavailable tracker, and window overflow use the full scan. A scratch index that
+loads HEAD's tree, adds the whole worktree and writes the result takes the same
+window, stores no index rows and rebuilds only the changed directories. It then
+checks only the changed entries for missing objects, and the row and entry limits
+of `readTree()` and `writeTree()` do not apply. Any other tree or use of the
+scratch index stores the rows and uses the full scan. While maintenance counts
+down on unreachable objects, loading HEAD's tree restarts the grace period of
+those it names.
 `add()` never reseals the tracker. Initial checkout stores each written file's
 inode, mtime, and revision in the index, so the first add after a clone hashes
 nothing; ordinary checkout and the local drive store NULL stat data.

@@ -146,6 +146,15 @@ export class Generator {
       [3, () => this.#reset(view)],
       [1, () => ({ op: "clean", ...(r.chance(0.5) ? { directories: true } : {}) })],
       [4, () => ({ op: "status" })],
+      [
+        4,
+        () => ({
+          op: "snapshot",
+          name: `s${r.int(3)}`,
+          ref: this.#ref(view),
+          ...flag("update", r.chance(0.2)),
+        }),
+      ],
       [5, () => ({ op: "branch", name: r.pick(BRANCHES), ...this.#maybeStart(view) })],
       [
         2,

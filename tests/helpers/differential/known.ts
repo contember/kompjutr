@@ -252,6 +252,16 @@ function refusedOverGitlinkContent(d: Divergence): boolean {
   return parent !== undefined && hasGitlink(d.prior.index, parent);
 }
 
+/** After `rm --cached sub`, git still finds the directory it made; here there is nothing to add. */
+function namesUnstagedGitlink(d: Divergence): boolean {
+  const path = /^EPATHSPEC: pathspec '(.+)' did not match any files$/s.exec(
+    d.outcomes.kompjutr.detail ?? "",
+  )?.[1];
+  return d.prior.status
+    .split("\n")
+    .some((row) => row.startsWith("1 D. S... ") && row.endsWith(` ${path}`));
+}
+
 /** git reports a gitlink whose directory a command removed; kompjutr takes it for unchanged. */
 function onlyMissingGitlinks(after: NonNullable<Divergence["after"]>): boolean {
   const rest = after.git.status.split("\n").filter((row) => !row.startsWith("1 .D S... "));
@@ -390,7 +400,8 @@ export const KNOWN: KnownDivergence[] = [
     fields: ["outcome", "index", "status"],
     matches: (d) =>
       (d.op.op === "mv" && hasGitlink(d.prior.index, d.op.from) && gitlinkLeft(d, d.op.from)) ||
-      (d.field === "status" && d.after !== null && onlyMissingGitlinks(d.after)),
+      (d.field === "status" && d.after !== null && onlyMissingGitlinks(d.after)) ||
+      (opIs(d, "add") && d.outcomes.git.kind === "clean" && namesUnstagedGitlink(d)),
   },
 ];
 

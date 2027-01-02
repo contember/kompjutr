@@ -11,6 +11,9 @@ import type {
   CommitTreeSnapshotSource,
   SelectedPathRequest,
   SparseWorkspaceDirty,
+  TreeDirectoriesRequest,
+  TreeDirectoriesResult,
+  TreeDirectorySource,
 } from "../../store/core/contracts.js";
 import { readSelectedIndex, validateSelectedPathRequest } from "./selection.js";
 import {
@@ -22,6 +25,13 @@ import {
   validateRoot,
 } from "./shared.js";
 import { treeDepth } from "./tree-resolution.js";
+
+/**
+ * Entries of the affected directories, unchanged siblings included. They bound the
+ * memory of a rebuild, apart from the changed paths: a few wide directories hold
+ * thousands of entries, about 200 bytes each.
+ */
+const MAX_DIRECTORY_ENTRIES = 32_768;
 
 const SNAPSHOT_DIRTY_SQL = `SELECT path, flags
   FROM git_index_dirty
@@ -135,21 +145,18 @@ function readSnapshotDirty(
   return { available: true, dirty };
 }
 
-function snapshotDirectoryPaths(
-  dirty: readonly SparseWorkspaceDirty[],
-  retain: () => boolean,
-): string[] | null {
+function snapshotDirectoryPaths(dirty: Iterable<string>, retain: () => boolean): string[] | null {
   if (!retain()) return null;
   const paths = new Set<string>([""]);
-  for (const entry of dirty) {
-    let slash = entry.path.indexOf("/");
+  for (const path of dirty) {
+    let slash = path.indexOf("/");
     while (slash >= 0) {
-      const directory = entry.path.slice(0, slash);
+      const directory = path.slice(0, slash);
       if (!paths.has(directory)) {
         if (!retain()) return null;
         paths.add(directory);
       }
-      slash = entry.path.indexOf("/", slash + 1);
+      slash = path.indexOf("/", slash + 1);
     }
   }
   return [...paths].sort(comparePaths);
@@ -157,7 +164,7 @@ function snapshotDirectoryPaths(
 
 function resolveSnapshotDirectoryOids(
   db: SqlDatabase,
-  request: CommitTreeSnapshotRequest,
+  request: Pick<CommitTreeSnapshotRequest, "repoId" | "baselineTreeOid">,
   paths: readonly string[],
 ): {
   available: boolean;
@@ -284,7 +291,6 @@ function readSnapshotDirectories(
   paths: readonly string[],
   oids: readonly (string | null)[],
   sources: ReadonlyMap<string, ValidatedTreeSource>,
-  retain: () => boolean,
 ): { available: boolean; directories: CommitTreeSnapshotDirectory[] } {
   const directories: CommitTreeSnapshotDirectory[] = paths.map((path, ordinal) => ({
     path,
@@ -300,9 +306,19 @@ function readSnapshotDirectories(
     parts.push(JSON.stringify({ i: ordinal, k: source.sourceKey }));
   }
   if (parts.length === 0) return { available: true, directories };
+  const wanted = `[${parts.join(",")}]`;
+  // Summed first: the ordered read below sorts every entry before it returns one.
+  const total = db.scalar<number>(
+    `SELECT total(source.entry_count) FROM json_each(?) wanted
+       JOIN git_tree_sources source ON source.source_key = json_extract(wanted.value, '$.k')`,
+    wanted,
+  );
+  if (total === undefined || total > MAX_DIRECTORY_ENTRIES) {
+    return { available: false, directories: [] };
+  }
 
   const seen = new Map<number, number>();
-  for (const raw of db.iterate(SNAPSHOT_ENTRIES_SQL, `[${parts.join(",")}]`)) {
+  for (const raw of db.iterate(SNAPSHOT_ENTRIES_SQL, wanted)) {
     const row = SNAPSHOT_ENTRY_ROW.decode(raw);
     const expectedOid = oids[row.wanted_ordinal];
     const source = typeof expectedOid === "string" ? sources.get(expectedOid) : undefined;
@@ -335,11 +351,39 @@ function readSnapshotDirectories(
     ) {
       throw new CorruptError("commit tree snapshot entry is malformed");
     }
-    if (!retain()) return { available: false, directories: [] };
     directories[row.wanted_ordinal]?.entries.push({ mode: row.mode, name: row.name, oid: row.oid });
     seen.set(row.wanted_ordinal, expectedOrdinal + 1);
   }
   return { available: true, directories };
+}
+
+function readDirectoriesAt(
+  db: SqlDatabase,
+  request: Pick<CommitTreeSnapshotRequest, "repoId" | "baselineTreeOid">,
+  paths: readonly string[],
+): TreeDirectoriesResult {
+  const resolved = resolveSnapshotDirectoryOids(db, request, paths);
+  if (!resolved.available) return { available: false };
+  if (!completeSnapshotSources(db, request.repoId, resolved.oids, resolved.sources)) {
+    return { available: false };
+  }
+  const read = readSnapshotDirectories(db, paths, resolved.oids, resolved.sources);
+  return read.available ? { available: true, directories: read.directories } : { available: false };
+}
+
+function readTreeDirectories(
+  db: SqlDatabase,
+  { repoId, treeOid, paths }: TreeDirectoriesRequest,
+): TreeDirectoriesResult {
+  if (paths.length > MAX_PATHS) return { available: false };
+  let materialized = 0;
+  const directories = snapshotDirectoryPaths(paths, () => ++materialized <= MAX_PATHS);
+  if (directories === null) return { available: false };
+  return readDirectoriesAt(db, { repoId, baselineTreeOid: treeOid }, directories);
+}
+
+export function createSqliteTreeDirectorySource(db: SqlDatabase): TreeDirectorySource {
+  return { read: (request) => readTreeDirectories(db, request) };
 }
 
 function snapshotCommitTreeNative(
@@ -380,14 +424,12 @@ function snapshotCommitTreeNative(
   if (selectedValidated === null) return { available: false };
   const index = readSelectedIndex(db, selectedValidated, true, retain);
   if (!index.available) return { available: false };
-  const paths = snapshotDirectoryPaths(dirty.dirty, retain);
+  const paths = snapshotDirectoryPaths(
+    dirty.dirty.map((entry) => entry.path),
+    retain,
+  );
   if (paths === null) return { available: false };
-  const resolved = resolveSnapshotDirectoryOids(db, request, paths);
-  if (!resolved.available) return { available: false };
-  if (!completeSnapshotSources(db, request.repoId, resolved.oids, resolved.sources)) {
-    return { available: false };
-  }
-  const directories = readSnapshotDirectories(db, paths, resolved.oids, resolved.sources, retain);
+  const directories = readDirectoriesAt(db, request, paths);
   if (!directories.available) return { available: false };
   return {
     available: true,

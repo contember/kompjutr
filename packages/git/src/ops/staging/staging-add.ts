@@ -9,7 +9,12 @@ import {
 import { joinSorted } from "../../common/streams.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { applyIndexOwned } from "../../store/checkout/checkout.js";
-import { type IndexScanOptions, type IndexStore, indexScanOwned } from "../../store/index.js";
+import {
+  type IndexScanOptions,
+  type IndexSink,
+  type IndexStore,
+  indexScanOwned,
+} from "../../store/index.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import { type GitlinksAbove, indexGitlinksAbove } from "../worktree/gitlinks.js";
@@ -58,7 +63,7 @@ export interface AddOptions {
 }
 
 /** The two sorted inputs one add merges. */
-interface AddSources {
+export interface AddSources {
   index: AddIndexSnapshot;
   worktree: Iterable<WorktreePath>;
 }
@@ -124,6 +129,7 @@ function runAdd(
   const limits: AddOperationLimits = {
     worktreeRows: 0,
   };
+  const apply = (body: (sink: IndexSink) => void): void => applyIndexOwned(index, body);
   const force = options.force === true;
   let loadedIgnores = preloadedIgnores;
   const ignores = (): IgnoreMatcher => {
@@ -175,7 +181,7 @@ function runAdd(
         },
         pathspec,
         force,
-        index,
+        apply,
         limits,
         ignores,
         gitlinksAbove,
@@ -201,7 +207,7 @@ function runAdd(
         },
         pathspec,
         force,
-        index,
+        apply,
         limits,
         ignores,
         gitlinksAbove,
@@ -227,21 +233,22 @@ function runAdd(
     },
     pathspec,
     force,
-    index,
+    apply,
     limits,
     ignores,
     gitlinksAbove,
   );
 }
 
-function applyAdd(
+/** Merge both inputs and hand every change to the sink `apply` opens. */
+export function applyAdd(
   repo: Repository,
   worktree: Worktree,
   options: AddOptions,
   sources: AddSources,
   pathspec: CompiledPathspecMatcher | undefined,
   force: boolean,
-  index: IndexStore,
+  apply: (body: (sink: IndexSink) => void) => void,
   limits: AddOperationLimits,
   ignores: () => IgnoreMatcher,
   gitlinksAbove: GitlinksAbove,
@@ -252,7 +259,7 @@ function applyAdd(
   const pending: StageCandidateBatch = {
     rows: [],
   };
-  applyIndexOwned(index, (sink) => {
+  apply((sink) => {
     const flush = (): void => stageCandidates(repo, worktree, pending, sink, gitlinksAbove);
     for (const row of joinSorted(
       boundedAddWorktreeRows(sources.worktree, limits),

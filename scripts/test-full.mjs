@@ -17,6 +17,10 @@ const rootExcludes = [
 // 205, because vitest splits files by hash and not by cost.
 const rootShardWeights = [127, 81, 63, 32, 71, 118, 177, 44, 83, 59, 50, 70, 21, 205, 79, 6];
 const rootShardCount = rootShardWeights.length;
+const differentialFiles = [
+  { name: "regressions-sparse-checkout", weight: 143 },
+  { name: "random", weight: 109 },
+];
 const packSlices = [
   "full-object pack stream|delta|real git packs",
   "synthetic pack ingest",
@@ -52,7 +56,21 @@ const slices = [
   { name: "filesystem", args: ["tests/fs"], weight: 30 },
   { name: "shell", args: ["tests/shell"], weight: 65 },
   { name: "end-to-end", args: ["tests/e2e"], weight: 166 },
-  { name: "differential", args: ["tests/differential"], weight: 295 },
+  // Split by file: as one slice it outlasted every other slice of its job together,
+  // and a slow runner hit the job's 10-minute limit.
+  ...differentialFiles.map(({ name, weight }) => ({
+    name: `differential ${name}`,
+    args: [`tests/differential/${name}.test.ts`],
+    weight,
+  })),
+  {
+    name: "differential rest",
+    args: [
+      "tests/differential",
+      ...differentialFiles.map(({ name }) => `--exclude=tests/differential/${name}.test.ts`),
+    ],
+    weight: 170,
+  },
 ];
 
 const workersFor = (slice) => slice.workers ?? 2;
