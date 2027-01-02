@@ -436,8 +436,8 @@ The strict argv runner also moves the current symbolic branch or detached HEAD
 for whole-tree mixed and hard resets, matching Git; as in Git, an explicit
 `HEAD` there fails on an unborn branch, while `reset [--hard]` without a ref and
 `reset HEAD -- <paths>` succeed. Path reset leaves HEAD and
-the worktree unchanged. Registered nested repository roots are excluded from
-hard-reset worktree changes.
+the worktree unchanged. A hard reset treats nested repositories as a checkout
+does, below.
 
 ### `git checkout` / `git switch` — `checkout()`, `branch()`
 
@@ -451,15 +451,21 @@ hard-reset worktree changes.
 | `git restore [--source=<ref>] <paths>...` | strict argv alias | ✔ restores only worktree bytes from stage-0 index by default or the selected tree; the index stays unchanged |
 | `--orphan`, `--track`, `--merge`, `--patch` | — | ✘ |
 
-All worktree-changing forms preserve registered nested repository roots. A
-gitlink gets its index row and no directory; a switch that drops it leaves an
+In a directory that holds a registered nested repository, these forms and a hard
+reset restore the files that the index or the target tracks, as Git does, and
+leave everything else there alone. The directory stays when its last tracked
+file goes. They refuse a target with a file in that directory's place, or above
+it (`ECHECKOUTFAIL`), where Git deletes the nested repository. One whose
+directory is gone stands in the way of nothing. Merge and rebase still refuse to
+change such files.
+
+A gitlink gets its index row and no directory; a switch that drops it leaves an
 existing directory in place. A switch without `force` refuses over a file in a
 gitlink's place, which Git overwrites, and over a staged file below a gitlink it
 brings, where Git keeps both in one index. No checkout or hard reset may change
 a gitlink at or above the root of a registered nested repository
-(`ECHECKOUTFAIL`). An index written by 0.1.15 or older has no row for
-a gitlink that checkout skipped, which reads as a staged removal; `reset` brings
-it back.
+(`ECHECKOUTFAIL`). An index written by 0.1.15 or older has no row for a gitlink
+that checkout skipped, which reads as a staged removal; `reset` brings it back.
 
 The argv runner resolves pathspecs from `cwd`, whose own name is never a
 pattern; path checkout updates index and

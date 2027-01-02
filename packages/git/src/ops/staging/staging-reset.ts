@@ -2,6 +2,7 @@ import { joinSorted } from "../../common/streams.js";
 import { applyIndexOwned } from "../../store/checkout/checkout.js";
 import { checkoutStoreMutations } from "../../store/core/checkout-mutations-registry.js";
 import { checkoutTreeExcluding, indexFromTree } from "../checkout/checkout.js";
+import { nestedScope } from "../checkout/nested-scope.js";
 import { trySparseHardReset } from "../checkout/sparse-restore.js";
 import type { GitContext } from "../core/context.js";
 import { requireSharedMutationScope } from "../core/mutation-scope.js";
@@ -82,17 +83,19 @@ function hardReset(
         head.ref === null ? { head: commit } : { puts: [{ name: head.ref, target: commit }] };
       repositoryMutations(repo).mutateRefsOwned(mutation, metadata);
     }
-    const excludeRoots = options.excludeRoots ?? [];
+    const nestedRoots = options.excludeRoots ?? [];
     if (
       tree !== null &&
-      excludeRoots.length === 0 &&
+      nestedRoots.length === 0 &&
       trySparseHardReset(context, repo, worktree, tree)
     ) {
       return;
     }
-    checkoutTreeExcluding(repo, worktree, tree, excludeRoots, {
+    const { foreign, shared } = nestedScope(repo, worktree, tree, nestedRoots);
+    checkoutTreeExcluding(repo, worktree, tree, foreign, {
       discardUnmerged: true,
       restoreStructure: true,
+      keepDirectories: shared,
     });
   });
 }

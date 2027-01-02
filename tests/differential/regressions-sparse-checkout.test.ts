@@ -204,35 +204,6 @@ describe("differential regressions: sparse checkout after writes", () => {
     }
   });
 
-  it("leaves a nested repository's files to it in a typed checkout and hard reset", async () => {
-    const engine = createEngine("durable-object");
-    try {
-      const { git } = engine;
-      const nested = (): unknown =>
-        engine.read().find(({ path }) => path === "nested/x.txt")?.content;
-      const commit = async (text: string): Promise<void> => {
-        engine.write("nested/x.txt", Buffer.from(text), false);
-        await git.add({ paths: [], all: true });
-        await git.commit({ message: text });
-      };
-      await git.init();
-      await commit("one\n");
-      await git.branch({ name: "topic" });
-      await commit("two\n");
-      await git.init({ dir: "/nested" });
-      engine.write("nested/x.txt", Buffer.from("mine\n"), false);
-      const mine = nested();
-      await git.reset({ hard: true });
-      expect(nested()).toEqual(mine);
-      await expect(git.checkout({ ref: "topic", force: true })).rejects.toThrow(
-        "foreign checkout path",
-      );
-      expect(nested()).toEqual(mine);
-    } finally {
-      engine.dispose();
-    }
-  });
-
   it("writes the whole tree when the index was never filled", async () => {
     for (const ref of ["main", "topic"]) {
       const engine = createEngine("durable-object");

@@ -4,6 +4,7 @@ import { checkRefText, hasCanonicalRefSyntax } from "../../common/ref-name.js";
 import { mutateRefsOwned } from "../../store/refs/refs.js";
 import { checkoutTreeExcluding } from "../checkout/checkout.js";
 import { isInitialCheckoutFallback, tryInitialCheckout } from "../checkout/initial-checkout.js";
+import { nestedScope } from "../checkout/nested-scope.js";
 import { trySparseCheckout } from "../checkout/sparse-checkout-operation.js";
 import { trySparsePathRestore } from "../checkout/sparse-restore.js";
 import type { GitContext } from "../core/context.js";
@@ -110,9 +111,10 @@ function checkoutInternal(
       );
       if (restored) return;
     }
-    requirePathCheckoutAllowed(repo, worktree, tree, paths, options.force === true, excludeRoots);
+    const { foreign } = nestedScope(repo, worktree, tree, excludeRoots);
+    requirePathCheckoutAllowed(repo, worktree, tree, paths, options.force === true, foreign);
     // Path checkout restores named targets without pruning absent ones.
-    checkoutTreeExcluding(repo, worktree, tree, excludeRoots, {
+    checkoutTreeExcluding(repo, worktree, tree, foreign, {
       paths,
       prune: false,
       restoreStructure: true,
@@ -176,10 +178,12 @@ function checkoutLegacy(
   // never checked out would otherwise keep its whole tree staged as deleted.
   const carry: CarryFindings | undefined =
     force || !hasIndexEntries(repo) ? undefined : { staged: false, replaced: new Set() };
-  requireCheckoutAllowed(repo, worktree, tree, force, excludeRoots, carry);
-  checkoutTreeExcluding(repo, worktree, tree, excludeRoots, {
+  const { foreign, shared } = nestedScope(repo, worktree, tree, excludeRoots);
+  requireCheckoutAllowed(repo, worktree, tree, force, foreign, carry);
+  checkoutTreeExcluding(repo, worktree, tree, foreign, {
     preserveMatchingIndex: !force,
     restoreStructure: true,
+    keepDirectories: shared,
     // An index at HEAD carries nothing, so the plain target checkout applies.
     carry:
       carry?.staged === true

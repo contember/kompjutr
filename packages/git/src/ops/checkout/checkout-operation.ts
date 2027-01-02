@@ -120,6 +120,7 @@ export function checkoutTreeInternal(
       maxWorktreeRows: options.maxWorktreeRowsPerPass,
       excludeRoots: options.excludeRoots,
       relativeExcludeRoots: options.relativeExcludeRoots,
+      keepDirectories: options.keepDirectories ?? [],
     });
     for (const row of joinSorted(
       boundedCheckoutSourceRows(target(), options.maxSourceRowsPerPass, "tree"),

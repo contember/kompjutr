@@ -12,6 +12,8 @@ export interface CheckoutOptions {
   carry?: StagedCarry;
   /** Remove worktree entries whose type prevents materialising the target. */
   restoreStructure?: boolean;
+  /** Absolute directories to keep when the files removed from them were their last. */
+  keepDirectories?: readonly string[];
   /** Discard conflict stages before hard materialisation. */
   discardUnmerged?: boolean;
   /** Bound each paged worktree traversal used by checkout. */
