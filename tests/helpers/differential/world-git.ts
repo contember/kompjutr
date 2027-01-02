@@ -1,8 +1,9 @@
 // Each op on the real git binary.
 
-import { existsSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
+import { hasErrorCode } from "../../../packages/git/src/common/errors.js";
 import type { GitFixture } from "../git.js";
 import { movePath, removePath, writeFile, writeSymlink } from "./disk.js";
 import { contentBytes, type Op } from "./ops.js";
@@ -24,6 +25,20 @@ const INTEGRATION = new Set<Op["op"]>([
   "rebaseSkip",
   "pull",
 ]);
+
+/** Nothing to make where a file stands at the path or above it. */
+function makeMissingDirectory(path: string): void {
+  try {
+    mkdirSync(path, { recursive: true });
+  } catch (error) {
+    if (
+      !hasErrorCode(error, "EEXIST") &&
+      !hasErrorCode(error, "ENOTDIR") &&
+      !hasErrorCode(error, "ENOENT")
+    )
+      throw error;
+  }
+}
 
 function run(fixture: GitFixture, op: Op, args: string[]): Outcome {
   // Known divergences match git's English messages.
@@ -67,7 +82,7 @@ export function applyGit(fixture: GitFixture, op: Op): Outcome {
       // kompjutr takes a gitlink's missing directory for present, so git gets to see one.
       for (const row of git("ls-files", "-s").split("\n")) {
         const path = join(root, row.slice(row.indexOf("\t") + 1));
-        if (row.startsWith("160000 ") && !existsSync(path)) mkdirSync(path, { recursive: true });
+        if (row.startsWith("160000 ")) makeMissingDirectory(path);
       }
       git("add", op.update === true ? "--update" : "--all");
       const commit = git("commit-tree", git("write-tree"), "-p", at, "-m", "s");

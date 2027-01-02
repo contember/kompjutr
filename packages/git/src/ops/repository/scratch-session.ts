@@ -3,6 +3,7 @@
 // tracker names, and the index rows are never stored. Any other use stores them first.
 
 import { ObjectNotFoundError } from "../../common/errors.js";
+import { isTreeMode } from "../../common/objects.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import type { IndexEntry, IndexSink, IndexStore } from "../../store/index.js";
 import { sharedRepoStoreMutations, writeObjectsOwned } from "../../store/repository/shared.js";
@@ -125,6 +126,17 @@ export class ScratchIndexSession {
     const index = [...pending.changes.values()].filter((entry) => entry !== null);
     const read = source.read({ repoId: store.repoId, treeOid: pending.tree, paths });
     if (!read.available) return null;
+    // A gitlink below a file that replaced its directory is no candidate; the rows drop it.
+    for (const { path: parent, entries } of read.directories) {
+      for (const entry of entries) {
+        if (
+          isTreeMode(entry.mode) &&
+          pending.changes.get(parent === "" ? entry.name : `${parent}/${entry.name}`)
+        ) {
+          return null;
+        }
+      }
+    }
     const plan = planSparseTreeBuild(
       {
         available: true,
@@ -150,7 +162,7 @@ export class ScratchIndexSession {
     readTreeOwned(this.repo, this.context.worktree, { tree: pending.tree }, this.index);
     this.index.indexApply((sink) => {
       for (const [path, entry] of pending.changes) if (entry === null) sink.remove(path);
-      for (const entry of pending.changes.values()) if (entry !== null) sink.put(entry);
+      for (const entry of pending.changes.values()) if (entry !== null) sink.putReplacing(entry);
     });
     this.#pending = null;
   }
@@ -159,7 +171,7 @@ export class ScratchIndexSession {
 function changeSink(changes: Map<string, IndexEntry | null>): IndexSink {
   return {
     put: (entry) => changes.set(entry.path, entry),
-    // What a tree cannot hold beside the entry left the worktree, so it is a change too.
+    // Files a tree cannot hold beside the entry left the worktree, so they are changes too.
     putReplacing: (entry) => changes.set(entry.path, entry),
     remove: (path) => changes.set(path, null),
     flush() {},

@@ -9,6 +9,7 @@ import { sharedRepoStoreMutations } from "../packages/git/src/store/repository/s
 import { createEngine, type Engine } from "./helpers/differential/engine.js";
 import type { Op } from "./helpers/differential/ops.js";
 import { expectAgreement } from "./helpers/differential/run.js";
+import { createWorld } from "./helpers/differential/world.js";
 import { blobObject, packOf, treeObject } from "./helpers/fetch-pack.js";
 import { slices } from "./helpers/git.js";
 
@@ -96,6 +97,7 @@ describe("scratch index session", () => {
     ["nothing changed", []],
     ["an edit beside them", [write("README.md", "edited\n"), write("libs/new.txt", "n\n")]],
     ["content in a submodule", [write("sub/inner.txt", "i\n"), write("a.txt", "a\n")]],
+    ["a file in its own place", [write("sub", "file\n")]],
     ["a submodule out of the index", [{ op: "rm", paths: ["sub"], cached: true }]],
   ])("keeps the submodules of git's tree over %s", async (_name, change) => {
     await expectAgreement({ start: "clone-gitlinks", ops: [...change, ...SNAPSHOT] });
@@ -237,6 +239,37 @@ describe("scratch index session", () => {
         return index.writeTree();
       }),
     ).rejects.toMatchObject({ code: "ENOTFOUND" });
+  });
+
+  it.each([
+    ["alone in its directory", false, 1],
+    ["beside a file", true, 1],
+    ["alone in its directory, rows stored", false, 2],
+    ["beside a file, rows stored", true, 2],
+  ])("drops a submodule below a new file: %s", async (_name, sibling, adds) => {
+    const world = await createWorld("clone-gitlinks", "durable-object");
+    try {
+      const { engine } = world;
+      if (sibling) {
+        engine.write("libs/n", Buffer.from("n\n"), false);
+        await engine.git.add({ paths: [], all: true });
+        await engine.git.commit({ message: "n" });
+        engine.remove("libs/n");
+        engine.remove("libs");
+      }
+      await engine.git.status();
+      engine.write("libs", Buffer.from("file\n"), false);
+      const snapshot = await engine.git.withScratchIndex({ name: "a" }, (index) => {
+        index.readTree({ tree: "HEAD" });
+        for (let add = 0; add < adds; add++) index.add({ paths: [], all: true });
+        return index.writeTree();
+      });
+      await engine.git.add({ paths: [], all: true });
+      expect(await engine.git.lsFiles()).not.toContain("libs/dep");
+      expect(snapshot).toBe(await engine.git.writeTree());
+    } finally {
+      await world.dispose();
+    }
   });
 
   it("gives the same tree once the rows are stored", async () => {
