@@ -325,6 +325,8 @@ function normalizeRmSpecs(paths: readonly string[]): {
   const directories = new Map<string, RmSpec>();
   const globs: RmSpec[] = [];
   for (const raw of paths) {
+    // As in Git, only a path such as `.` names the repository's root.
+    if (/^\/*$/.test(raw)) throw new GitError("EINVAL", `'${raw}' is not a pathspec`);
     let path: string;
     let directoryOnly: boolean;
     path = raw;

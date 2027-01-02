@@ -404,6 +404,9 @@ matches the index. Other staged or working-tree changes throw
 `EUNSAFEREMOVE` before mutation. Paths with unmerged index stages are exempt
 from content safety and may be removed as conflict resolution.
 
+Only a path such as `.` names the repository's root: `/` and an empty path throw
+`EINVAL`.
+
 A directory pathspec without `recursive` throws `EISDIR`. An indexed file that
 is a working-tree directory also throws `EISDIR`, even with `force`, but not with
 `cached`. One such file refuses the whole call; Git may remove a part. A gitlink
