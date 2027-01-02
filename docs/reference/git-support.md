@@ -497,6 +497,11 @@ an ignored file that `paths` selects, ends that: with `directories`, Git then
 removes the untracked content around it, which `status` does not list. kompjutr
 removes the directories around it and keeps the files beside it.
 
+Another repository inside the worktree stays whole, as in Git, also when `paths`
+names something in it. It is a directory with an entry named `.git` and no tracked
+file below it. Git checks that `.git` is a valid repository; kompjutr keeps the
+directory either way. An entry named `.git` is never removed.
+
 A directory goes whole only if `paths` selects everything in it, so a glob that
 matches just its name removes nothing below it. Git takes the directory for some
 of these globs, such as `*/`. Git also takes a directory named by `paths` without
