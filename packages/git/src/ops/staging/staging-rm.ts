@@ -332,7 +332,8 @@ function normalizeRmSpecs(paths: readonly string[]): {
     while (path.endsWith("/")) path = path.slice(0, -1);
     if (hasGlobSyntax(path)) {
       directoryOnly = namesDirectory(raw);
-      if (raw.startsWith("/")) throw unsupportedPathspec();
+      // Before `..` can drop the segment that carries them.
+      if (/^[/:]/.test(raw)) throw unsupportedPathspec();
       path = canonicalPathspec(raw).replace(/\/$/, "");
     }
     if (path === ".") {

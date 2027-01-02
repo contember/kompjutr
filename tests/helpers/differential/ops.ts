@@ -84,6 +84,8 @@ export function contentBytes(content: Content): Buffer {
 
 /** One line per op, for failure reports. */
 export function describeScenario(scenario: Scenario): string {
-  const lines = scenario.ops.map((op, index) => `  ${index + 1}. ${JSON.stringify(op)}`);
+  const lines = [...(scenario.setup ?? []), ...scenario.ops].map(
+    (op, index) => `  ${index + 1}. ${JSON.stringify(op)}`,
+  );
   return [`start: ${scenario.start}, engine: ${scenario.engine ?? "local"}`, ...lines].join("\n");
 }

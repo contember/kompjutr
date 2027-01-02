@@ -303,7 +303,8 @@ export async function expectAgreement(scenario: Scenario): Promise<void> {
   for (const engine of ENGINES) {
     const divergence = await play({ ...scenario, engine });
     if (divergence === null) continue;
-    const { prior: _prior, history: _history, after: _after, ...shown } = divergence;
+    const { prior: _prior, history: _history, after: _after, ...rest } = divergence;
+    const shown = { setup: scenario.setup, ...rest };
     throw new Error(`kompjutr (${engine}) diverged from git:\n${JSON.stringify(shown, null, 1)}`);
   }
 }

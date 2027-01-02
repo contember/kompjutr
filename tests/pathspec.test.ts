@@ -378,16 +378,19 @@ it("rm takes a submodule by its own name with a closing slash", () => {
   expect(lsFiles(workspace.repo)).toEqual(["sub"]);
 });
 
-it.each(["/z*", "//z*", "/x*/..", "/d/*", "/*"])("rm refuses the absolute pattern %s", (path) => {
-  const workspace = makeRepo("/");
-  for (const file of ["zx", "d/a"]) writeWorkFile(workspace, `/${file}`, "x\n");
-  add(workspace.repo, workspace.worktree, { paths: [], all: true });
-  expect(() =>
-    rm(workspace.repo, workspace.worktree, { paths: [path], recursive: true, force: true }),
-  ).toThrowError(expect.objectContaining({ code: "EINVAL" }));
-  expect(lsFiles(workspace.repo)).toEqual(["d/a", "zx"]);
-  expect(workspace.worktree.stat("/zx")).not.toBeNull();
-});
+it.each(["/z*", "//z*", "/x*/..", "/d/*", "/*", ":!a/../d*", ":/../*", ":(literal)a/../d*"])(
+  "rm refuses the absolute or magic pattern %s",
+  (path) => {
+    const workspace = makeRepo("/");
+    for (const file of ["zx", "d/a"]) writeWorkFile(workspace, `/${file}`, "x\n");
+    add(workspace.repo, workspace.worktree, { paths: [], all: true });
+    expect(() =>
+      rm(workspace.repo, workspace.worktree, { paths: [path], recursive: true, force: true }),
+    ).toThrowError(expect.objectContaining({ code: "EINVAL" }));
+    expect(lsFiles(workspace.repo)).toEqual(["d/a", "zx"]);
+    expect(workspace.worktree.stat("/zx")).not.toBeNull();
+  },
+);
 
 describe("ls-files selection", () => {
   it("matches Git for cached, others, standard ignores, symlinks, and builder globs", async () => {

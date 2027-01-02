@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createFilesystem } from "../packages/do/src/fs/filesystem.js";
@@ -368,25 +368,20 @@ describe("mutating git CLI handlers", () => {
     ).toBe(gitResult(source, ["reset", "--", "*.ts"], cwd).status);
     expect(indexLines(workspace.repo)).toEqual(source.git("ls-files", "--stage").split("\n"));
   });
-  it("names a submodule with a closing slash in a folder such as [x]", async () => {
+  it("keeps to the current folder when its name is a pattern", async () => {
     const source = fixture();
-    source.write("[x]/a", "old\n");
-    source.git("add", "-A");
-    source.git("update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},[x]/sub`);
-    source.git("commit", "-qm", "base");
-    mkdirSync(join(source.dir, "[x]/sub"), { recursive: true });
+    for (const path of ["[x]/a", "x"]) source.write(path, "old\n");
+    source.commit("base");
     const workspace = nativeRepository();
     await importFixture(source, workspace.repo.checkout);
     checkoutTree(workspace.repo, workspace.worktree, workspace.repo.headTree());
-    const native = runner(workspace.context);
-    for (const argv of [
-      ["add", "sub/"],
-      ["checkout", "HEAD", "--", "sub/"],
-    ]) {
-      const expected = gitResult(source, argv, join(source.dir, "[x]")).status;
-      expect((await native.runCli({ argv, cwd: "/repo/[x]" })).exitCode, argv[0]).toBe(expected);
-      expect(expected).toBe(0);
-    }
+    for (const path of ["[x]/a", "x"]) writeWorkFile(workspace, `/repo/${path}`, "new\n");
+    const argv = ["checkout", "HEAD", "--", "."];
+    const result = await runner(workspace.context).runCli({ argv, cwd: "/repo/[x]" });
+    expect(result.exitCode).toBe(0);
+    const read = (path: string) =>
+      new TextDecoder().decode(workspace.worktree.readFile(`/repo/${path}`));
+    expect([read("[x]/a"), read("x")]).toEqual(["old\n", "new\n"]);
   });
   it("restores only glob-selected worktree paths", async () => {
     const source = fixture();
