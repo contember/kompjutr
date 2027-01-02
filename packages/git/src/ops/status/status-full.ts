@@ -6,7 +6,7 @@ import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { MAX_INDEX_PATH_BYTES } from "../../store/schema/schema.js";
 import type { Repository } from "../repository/repository.js";
 import { treeStream } from "../tree/tree-stream.js";
-import { isGitEntry, isRepositoryMark } from "../worktree/git-entries.js";
+import { ignoresUntracked, isGitEntry, isRepositoryMark } from "../worktree/git-entries.js";
 import { OpenGitlinks } from "../worktree/gitlinks.js";
 import type { Worktree } from "../worktree/worktree.js";
 import {
@@ -160,7 +160,7 @@ export function* statusStreamInternal(
     seed?.observeUntracked(candidate);
     if (untrackedMode === "no" || gitlinks.covers(candidate)) return;
     if (isGitEntry(candidate) && !isRepositoryMark(candidate)) return;
-    const ignored = ignores.ignores(candidate, false);
+    const ignored = ignoresUntracked(ignores, candidate);
     if (isExcluded(candidate, excludedPaths) || (options.includeIgnored !== true && ignored))
       return;
     requireStatusWorktreePath(candidate);
@@ -253,7 +253,8 @@ function worktreeEntries(
     includeIgnored: true,
     pruneDirectory:
       allowIgnoredPrune && options.includeIgnored !== true && snapshot.retainsTrackedPaths
-        ? (path) => ignores.ignores(path, true) && !hasTrackedPath(path, snapshot)
+        ? (path) =>
+            !isGitEntry(path) && ignores.ignores(path, true) && !hasTrackedPath(path, snapshot)
         : undefined,
   });
 }

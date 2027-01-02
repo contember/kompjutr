@@ -58,6 +58,27 @@ export function selectAddPaths(
   return mergeSelectedAddResults(exact, selected);
 }
 
+/** Which of the paths are on disk, or null when the source cannot tell. */
+export function selectExistingPaths(
+  repo: Repository,
+  paths: readonly string[],
+  context: Pick<GitContext, "selectedPaths"> | undefined,
+): Set<string> | null {
+  const source = context?.selectedPaths;
+  if (source === undefined) return null;
+  const ordered = [...paths].sort(comparePaths);
+  const existing = new Set<string>();
+  for (let at = 0; at < ordered.length; at += ADD_SELECTED_PATHS) {
+    const specs = ordered
+      .slice(at, at + ADD_SELECTED_PATHS)
+      .map((path) => ({ path, recursive: false }));
+    const selected = selectAddSource(source, selectedPathRequest(repo, specs));
+    if (selected === null) return null;
+    for (const { path } of selected.worktree) existing.add(path);
+  }
+  return existing;
+}
+
 function selectedPathRequest(repo: Repository, specs: SelectedPathSpec[]): SelectedPathRequest {
   return {
     repoId: repo.store.repoId,

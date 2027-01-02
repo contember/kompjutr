@@ -1,7 +1,7 @@
 // A real `.git` in the worktree belongs to another tool: it is never listed or staged, and
 // `add` refuses the repository that holds it. Git would stage a submodule link there.
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createEngine, type Engine, type EngineKind } from "../helpers/differential/engine.js";
 import type { Op } from "../helpers/differential/ops.js";
 import { expectAgreement } from "../helpers/differential/run.js";
@@ -170,6 +170,50 @@ describe.each(ENGINES)("an entry named .git, %s", (kind) => {
     engine.dispose();
   });
 
+  it("stops a glob that selects its directory and nothing else", async () => {
+    for (const glob of ["*", "sub*", "*/*"]) {
+      const engine = await start(kind, true);
+      write(engine, "sub/.git/HEAD");
+      await expect(engine.git.add({ paths: [glob] })).rejects.toMatchObject({
+        code: "ENESTEDREPO",
+      });
+      engine.dispose();
+    }
+  });
+
+  it("does not stop a glob that matches its name without the slash", async () => {
+    const engine = await start(kind, true);
+    writeRepository(engine, "sub");
+    write(engine, "sun");
+    await engine.git.add({ paths: ["su?"] });
+    expect(await engine.git.lsFiles()).toEqual(["d/t", "sun", "t"]);
+    engine.dispose();
+  });
+
+  it("is listed by its directory where .git is ignored", async () => {
+    for (const rules of [".git\n", ".git/\n", "HEAD\n", ".git\nsub/*\n"]) {
+      const engine = await start(kind, true);
+      engine.write(".gitignore", Buffer.from(rules), false);
+      write(engine, "sub/.git/HEAD", "sub/file");
+      if (rules !== ".git\nsub/*\n") engine.remove("sub/file");
+      const untracked = async () => (await engine.git.status()).map(({ path }) => path);
+      expect(await untracked()).toEqual([".gitignore", "sub/"]);
+      expect(await untracked()).toEqual([".gitignore", "sub/"]);
+      engine.dispose();
+    }
+  });
+
+  it("stops the command line with exit code 128", async () => {
+    const engine = await start(kind, true);
+    writeRepository(engine, "sub");
+    for (const path of ["-A", ".", "sub", "sub/file"]) {
+      const result = await engine.git.runCli({ argv: ["add", path], cwd: "/" });
+      expect(result).toMatchObject({ exitCode: 128, stdout: "" });
+      expect(result.stderr).toMatch(/^fatal: 'sub' is another Git repository/);
+    }
+    engine.dispose();
+  });
+
   it("stops an add into a scratch index", async () => {
     const engine = await start(kind, true);
     writeRepository(engine, "sub");
@@ -181,6 +225,17 @@ describe.each(ENGINES)("an entry named .git, %s", (kind) => {
     await expect(capture).rejects.toMatchObject({ code: "ENESTEDREPO" });
     engine.dispose();
   });
+});
+
+it("looks for repositories above new files in one lookup", async () => {
+  const engine = await start("durable-object", true);
+  const paths = Array.from({ length: 300 }, (_, at) => `n${at}/a/file`);
+  write(engine, ...paths);
+  const stat = vi.spyOn(engine.worktree, "stat");
+  await engine.git.add({ paths });
+  expect(stat.mock.calls.length).toBeLessThan(10);
+  expect((await engine.git.lsFiles()).length).toBe(302);
+  engine.dispose();
 });
 
 describe("as in Git", () => {

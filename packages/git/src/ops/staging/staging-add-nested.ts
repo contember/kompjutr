@@ -5,6 +5,14 @@ import type { GitlinksAbove } from "../worktree/gitlinks.js";
 import type { Worktree } from "../worktree/worktree.js";
 import type { CompiledPathspecMatcher } from "../worktree/worktree-io.js";
 
+function refuse(directory: string): never {
+  throw new GitError(
+    "ENESTEDREPO",
+    `'${directory}' is another Git repository and cannot be added: ` +
+      "submodules are not supported; ignore the directory or remove its .git",
+  );
+}
+
 /**
  * The other repositories an add meets. Git would store each as a submodule link, which
  * kompjutr does not make, so an add that selects one or a new file in it fails.
@@ -19,6 +27,7 @@ export class NestedRepositories {
     private readonly gitlinksAbove: GitlinksAbove,
     /** Whether the add passes over the directory. It is asked before anything below is staged. */
     private readonly skips: (directory: string) => boolean,
+    private readonly pathspec: CompiledPathspecMatcher | undefined,
   ) {}
 
   /** Look at the directories that hold a `.git` among the paths. */
@@ -26,26 +35,36 @@ export class NestedRepositories {
     for (const path of paths) if (isGitEntry(path)) this.inspect(gitEntryParent(path));
   }
 
-  /** Look at the directories above paths the add was given by name. */
-  findAbove(paths: Iterable<string>): void {
+  /** Look at the directories above paths the add was given by name, all in one lookup. */
+  findAbove(
+    paths: Iterable<string>,
+    existing: (paths: readonly string[]) => ReadonlySet<string> | null,
+  ): void {
+    const directories = new Set<string>();
     for (const path of paths) {
       if (isGitEntry(path)) continue;
       for (let parent = gitParentPath(path); parent !== ""; parent = gitParentPath(parent)) {
-        if (this.#nested.has(parent)) break;
-        this.inspect(parent);
+        if (directories.has(parent)) break;
+        directories.add(parent);
       }
+    }
+    if (directories.size === 0) return;
+    const found = existing([...directories].map((directory) => `${directory}/.git`));
+    for (const directory of directories) {
+      if (found?.has(`${directory}/.git`) !== false) this.inspect(directory);
     }
   }
 
   inspect(directory: string): void {
     if (directory === "" || this.#nested.has(directory)) return;
     const gitEntry = `${directory}/.git`;
-    this.#nested.set(
-      directory,
+    const nested =
       this.#isRepository(gitEntry) &&
-        !this.skips(directory) &&
-        !this.gitlinksAbove([gitEntry]).has(gitEntry),
-    );
+      !this.skips(directory) &&
+      !this.gitlinksAbove([gitEntry]).has(gitEntry);
+    this.#nested.set(directory, nested);
+    // Git matches a pathspec against a directory's name with its slash.
+    if (nested && this.pathspec?.matches(`${directory}/`) !== false) refuse(directory);
   }
 
   staged(path: string): void {
@@ -55,15 +74,10 @@ export class NestedRepositories {
     }
   }
 
-  assertNoneSelected(pathspec: CompiledPathspecMatcher | undefined): void {
+  /** A pathspec may select files of a repository without its directory. */
+  assertNoneStaged(): void {
     for (const [directory, nested] of this.#nested) {
-      if (!nested) continue;
-      if (pathspec?.matches(directory) === false && !this.#staged.has(directory)) continue;
-      throw new GitError(
-        "ENESTEDREPO",
-        `'${directory}' is another Git repository and cannot be added: ` +
-          "submodules are not supported; ignore the directory or remove its .git",
-      );
+      if (nested && this.#staged.has(directory)) refuse(directory);
     }
   }
 

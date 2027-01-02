@@ -8,7 +8,7 @@ import type { SparseTrackerSeedEntry } from "../../store/sparse/capability.js";
 import type { TargetEntry } from "../checkout/checkout.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
-import { isGitEntry, isRepositoryMark } from "../worktree/git-entries.js";
+import { ignoresUntracked, isGitEntry, isRepositoryMark } from "../worktree/git-entries.js";
 import { indexGitlinksAbove } from "../worktree/gitlinks.js";
 import { hydrateSparseCandidates, sparseCandidatePaths } from "../worktree/sparse-candidates.js";
 import { gitModeFor, type Worktree } from "../worktree/worktree.js";
@@ -141,7 +141,7 @@ function prepareSparseStatus(
     if (ignores === undefined) {
       ignores = loadIgnoreMatcher(worktree, repo.root, { excludeRoots: options.excludeRoots });
     }
-    const ignored = ignores.ignores(path, false);
+    const ignored = ignoresUntracked(ignores, path);
     if (ignored) ignoredUntracked.add(path);
     if (options.includeIgnored === true || !ignored) reportableUntracked.push(path);
   }

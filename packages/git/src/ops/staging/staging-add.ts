@@ -35,6 +35,7 @@ import { trackedAddSources } from "./staging-add-tracker.js";
 import {
   assertSelectedPathspecsMatch,
   selectAddPaths,
+  selectExistingPaths,
   selectedWorktreeFiles,
 } from "./staging-selected.js";
 
@@ -170,6 +171,7 @@ function runAdd(
       isExcluded(path, excluded) ||
       (isTracked?.(path) ?? isTrackedDirectory(index, path)) ||
       (!force && isIgnoredDirectory(path)),
+    pathspec,
   );
   if (!all && pathspec !== undefined) {
     const selected =
@@ -181,7 +183,10 @@ function runAdd(
     if (selected !== null) {
       assertSelectedPathspecsMatch(names, selected);
       const staged = new Set(selected.index.map(({ path }) => path));
-      nested.findAbove(names.filter((name) => !staged.has(name)));
+      nested.findAbove(
+        names.filter((name) => !staged.has(name)),
+        (paths) => selectExistingPaths(repo, paths, context),
+      );
       nested.findIn(selected.worktree.map(({ path }) => path));
       applyAdd(
         repo,
@@ -202,7 +207,15 @@ function runAdd(
       return;
     }
     assertNoSymlinkLeadingPath(repo, worktree, names);
-    assertPathspecsMatch(repo, worktree, specs, index, options.excludeRoots, skipsDirectory);
+    assertPathspecsMatch(
+      repo,
+      worktree,
+      specs,
+      index,
+      options.excludeRoots,
+      skipsDirectory,
+      nested,
+    );
   }
 
   // A forced add needs ignored files the tracker may never have recorded.
@@ -317,7 +330,7 @@ export function applyAdd(
       sink.remove(row.path);
     }
     flush();
-    nested.assertNoneSelected(pathspec);
+    nested.assertNoneStaged();
   });
 }
 
@@ -417,7 +430,8 @@ function assertPathspecsMatch(
   specs: Pathspec[],
   index: IndexStore,
   excludeRoots: readonly string[] | undefined,
-  pruneDirectory: ((path: string) => boolean) | undefined,
+  pruneDirectory: (path: string) => boolean,
+  nested: NestedRepositories,
 ): void {
   const globSpecs = specs.filter(hasGlobSyntax);
   const globMatches = new Map<Pathspec, boolean>();
@@ -444,6 +458,7 @@ function assertPathspecsMatch(
         excludeRoots: excludeRoots === undefined ? undefined : [...excludeRoots],
         includeIgnored: true,
         pruneDirectory,
+        onGitEntry: (path) => nested.inspect(gitEntryParent(path)),
         maxScanRows: ADD_MAX_ROWS_PER_STREAM,
       })) {
         if (!isGitEntry(entry.path)) check(entry.path);

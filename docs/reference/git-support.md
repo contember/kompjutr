@@ -380,7 +380,9 @@ An entry named `.git` is never staged, as in Git. A directory that holds one, as
 a file or with a `HEAD` in it, is another repository unless tracked files lie
 below it. An add that selects such a directory, or a new file in it, fails with
 `ENESTEDREPO` and changes nothing, `all` and scratch indexes included. Git stages
-a submodule link there, and passes over a file named inside it without a word. Ignore the
+a submodule link there, and passes over a file named inside it without a word. Git
+also checks that the `.git` is valid, and stages the files when it is not, such as
+a `gitdir:` that leads nowhere; kompjutr refuses them as well. Ignore the
 directory to add the rest; `trackedOnly` and ignored directories do not fail. An
 entry below `.git` that an earlier version staged stays tracked until `rm()`.
 
