@@ -34,7 +34,8 @@ function makeMissingDirectory(path: string): void {
     if (
       !hasErrorCode(error, "EEXIST") &&
       !hasErrorCode(error, "ENOTDIR") &&
-      !hasErrorCode(error, "ENOENT")
+      !hasErrorCode(error, "ENOENT") &&
+      !hasErrorCode(error, "ELOOP")
     )
       throw error;
   }

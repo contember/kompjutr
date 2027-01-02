@@ -3,7 +3,6 @@
 // tracker names, and the index rows are never stored. Any other use stores them first.
 
 import { ObjectNotFoundError } from "../../common/errors.js";
-import { isTreeMode } from "../../common/objects.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import type { IndexEntry, IndexSink, IndexStore } from "../../store/index.js";
 import { sharedRepoStoreMutations, writeObjectsOwned } from "../../store/repository/shared.js";
@@ -122,21 +121,13 @@ export class ScratchIndexSession {
     if (pending === null || source === undefined) return null;
     const { store } = this.repo;
     if (pending.changes.size === 0) return pending.tree;
-    const paths = [...pending.changes.keys()];
+    // A file or link replaces the directory at its path, so nothing below it is rebuilt.
+    const paths = [...pending.changes.keys()].filter(
+      (path) => !isBelowEntry(path, pending.changes),
+    );
     const index = [...pending.changes.values()].filter((entry) => entry !== null);
     const read = source.read({ repoId: store.repoId, treeOid: pending.tree, paths });
     if (!read.available) return null;
-    // A gitlink below a file that replaced its directory is no candidate; the rows drop it.
-    for (const { path: parent, entries } of read.directories) {
-      for (const entry of entries) {
-        if (
-          isTreeMode(entry.mode) &&
-          pending.changes.get(parent === "" ? entry.name : `${parent}/${entry.name}`)
-        ) {
-          return null;
-        }
-      }
-    }
     const plan = planSparseTreeBuild(
       {
         available: true,
@@ -176,4 +167,11 @@ function changeSink(changes: Map<string, IndexEntry | null>): IndexSink {
     remove: (path) => changes.set(path, null),
     flush() {},
   };
+}
+
+function isBelowEntry(path: string, changes: ReadonlyMap<string, unknown>): boolean {
+  for (let slash = path.lastIndexOf("/"); slash > 0; slash = path.lastIndexOf("/", slash - 1)) {
+    if (changes.get(path.slice(0, slash))) return true;
+  }
+  return false;
 }

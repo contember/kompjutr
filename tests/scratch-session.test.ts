@@ -121,6 +121,28 @@ describe("scratch index session", () => {
     expect(await cost(4_000)).toBeLessThan(small + 500);
   });
 
+  it.each(["file", "symlink"])(
+    "stores no index row where a %s replaces a directory",
+    async (kind) => {
+      const engine = await repository(400);
+      engine.remove("d2");
+      if (kind === "file") engine.write("d2", Buffer.from("f\n"), false);
+      else engine.symlink("d2", "d1");
+      await engine.git.status();
+      const tree = await engine.git.withScratchIndex({ name: "s" }, (index) => {
+        index.readTree({ tree: "HEAD" });
+        index.add({ paths: [], all: true });
+        const written = index.writeTree();
+        expect(scratchRows(engine)).toBe(0);
+        return written;
+      });
+      await engine.git.add({ paths: [], all: true });
+      await engine.git.commit({ message: "two" });
+      const [head] = await engine.git.log({ depth: 1 });
+      expect(head?.tree).toBe(tree);
+    },
+  );
+
   it("restarts the grace period of HEAD's tree and stores no index row", async () => {
     const engine = await repository(50);
     await engine.git.add({ paths: [], all: true });
