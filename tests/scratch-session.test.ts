@@ -92,6 +92,15 @@ describe("scratch index session", () => {
     });
   });
 
+  it.each<[string, Op[]]>([
+    ["nothing changed", []],
+    ["an edit beside them", [write("README.md", "edited\n"), write("libs/new.txt", "n\n")]],
+    ["content in a submodule", [write("sub/inner.txt", "i\n"), write("a.txt", "a\n")]],
+    ["a submodule out of the index", [{ op: "rm", paths: ["sub"], cached: true }]],
+  ])("keeps the submodules of git's tree over %s", async (_name, change) => {
+    await expectAgreement({ start: "clone-gitlinks", ops: [...change, ...SNAPSHOT] });
+  });
+
   it("stores no index row for a snapshot and reads only what changed", async () => {
     const cost = async (files: number): Promise<number> => {
       const engine = await repository(files);

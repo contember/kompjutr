@@ -1,5 +1,6 @@
 // Each op on the real git binary.
 
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 
 import type { GitFixture } from "../git.js";
@@ -63,6 +64,11 @@ export function applyGit(fixture: GitFixture, op: Op): Outcome {
         return result.stdout.trim();
       };
       git("read-tree", at);
+      // kompjutr takes a gitlink's missing directory for present, so git gets to see one.
+      for (const row of git("ls-files", "-s").split("\n")) {
+        const path = join(root, row.slice(row.indexOf("\t") + 1));
+        if (row.startsWith("160000 ") && !existsSync(path)) mkdirSync(path, { recursive: true });
+      }
       git("add", op.update === true ? "--update" : "--all");
       const commit = git("commit-tree", git("write-tree"), "-p", at, "-m", "s");
       git("update-ref", `refs/snapshots/${op.name}`, commit);
