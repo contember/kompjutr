@@ -1,6 +1,6 @@
 import { GitError, PathspecNotFoundError } from "../../common/errors.js";
 import { comparePaths, lowerBoundPath } from "../../common/paths.js";
-import { type CompiledReadPathspec, compileReadPathspec } from "./pathspec.js";
+import { type CompiledReadPathspec, compileReadPathspec, namesDirectory } from "./pathspec.js";
 
 export const MAX_COMPILED_PATHS = 32_768;
 
@@ -10,7 +10,7 @@ export function hasGlobSyntax(path: string): boolean {
 
 /** Give a resolved pattern the closing slash of its input back; without it, it selects more. */
 export function restorePatternSlash(input: string, path: string): string {
-  return path !== "" && input.endsWith("/") && hasGlobSyntax(input) ? `${path}/` : path;
+  return path !== "" && namesDirectory(input) && hasGlobSyntax(path) ? `${path}/` : path;
 }
 
 /** One immutable exact/prefix pathspec projection in Git byte order. */

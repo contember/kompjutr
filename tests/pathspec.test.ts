@@ -16,6 +16,7 @@ import {
   lsFiles,
   lsFilesWithWorktree,
   MAX_LS_FILES_EXCLUDE_ROOTS,
+  rm,
 } from "../packages/git/src/ops/staging/staging.js";
 import {
   type CompiledReadPathspec,
@@ -365,6 +366,15 @@ describe("ls-files pathspec", () => {
       lsFiles(workspace.repo, { paths: ["?"], limits: { maxMatcherWork: 5 } }),
     ).toThrowError(expect.objectContaining({ code: "E2BIG" }));
   });
+});
+
+it("rm takes a submodule by its own name with a closing slash", () => {
+  const workspace = makeRepo("/");
+  const oid = "1".repeat(40);
+  for (const path of ["s*", "sub"])
+    workspace.repo.checkout.indexPut({ ...indexEntry(path, oid), mode: 0o160000 });
+  rm(workspace.repo, workspace.worktree, { paths: ["s*/"], cached: true, force: true });
+  expect(lsFiles(workspace.repo)).toEqual(["sub"]);
 });
 
 describe("ls-files selection", () => {

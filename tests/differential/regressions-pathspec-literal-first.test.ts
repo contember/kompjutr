@@ -12,7 +12,25 @@ const BASE: Op[] = [
   { op: "addAll" },
   { op: "commit", message: "one" },
 ];
-const SPECS = ["t*", "[ab]", "[ab]/", "c[", "c[/", "c[*", "c[?", "s*", "s*/", "su*/", "[", "t\\*"];
+const SPECS = [
+  "t*",
+  "[ab]",
+  "[ab]/",
+  "c[",
+  "c[/",
+  "c[*",
+  "c[?",
+  "s*",
+  "s*/",
+  "su*/",
+  "su*/.",
+  "su*/x/..",
+  "x/../s*/",
+  "x*/..",
+  "x*/../a",
+  "[",
+  "t\\*",
+];
 
 describe("a pathspec is a name before it is a pattern", () => {
   const edited = [...BASE, ...TRACKED.map((path) => write(path, "two\n"))];
@@ -42,9 +60,29 @@ describe("a pathspec is a name before it is a pattern", () => {
   });
 });
 
+describe("rm where a tracked file is a directory now", () => {
+  const ops: Op[] = [
+    ...["z[/in", "z[/other", "d/in", "d/other"].map((path) => write(path, "one\n")),
+    { op: "addAll" },
+    { op: "commit", message: "one" },
+    ...["z[", "d"].flatMap((path): Op[] => [
+      { op: "remove", path: `${path}/in` },
+      write(`${path}/in/new`, "x\n"),
+      write(`${path}/other`, "edited\n"),
+    ]),
+  ];
+  for (const path of ["z[", "z[/", "z*", "z*/", "d", "d/"]) {
+    const rm: Op = { op: "rm", paths: [path], recursive: true, force: true };
+    it(`refuses ${path}, even with force`, () =>
+      expectAgreement({ start: "init", ops: [...ops, rm] }));
+    it(`drops the index entries of ${path} with cached`, () =>
+      expectAgreement({ start: "init", ops: [...ops, { ...rm, cached: true }] }));
+  }
+});
+
 describe("clean with a pathspec that is also a name", () => {
   const untracked = ["n[/x", "n[y", "n*/x", "nb", "nc/x"].map((path) => write(path, "x\n"));
-  it.each(["n[", "n[/", "n[?", "n[*", "n*"])("%s", async (path) => {
+  it.each(["n[", "n[/", "n[?", "n[*", "n*", "n[/."])("%s", async (path) => {
     const clean: Op = { op: "clean", directories: true, paths: [path] };
     await expectAgreement({ start: "init", ops: [...BASE, ...untracked, clean] });
   });

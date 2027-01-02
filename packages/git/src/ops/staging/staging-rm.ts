@@ -8,6 +8,7 @@ import { MAX_INDEX_PATH_BYTES } from "../../store/schema/schema.js";
 import { requireSharedMutationScope } from "../core/mutation-scope.js";
 import type { Repository } from "../repository/repository.js";
 import { treeStream } from "../tree/tree-stream.js";
+import { canonicalPathspec, namesDirectory } from "../worktree/pathspec.js";
 import type { Worktree } from "../worktree/worktree.js";
 import {
   type CompiledPathspecMatcher,
@@ -60,7 +61,8 @@ interface RmSpec {
   directoryMatch: boolean;
   /** The path, or the pattern, matched on its own; as in Git that needs no `recursive`. */
   patternMatch: boolean;
-  worktreeDirectory: boolean;
+  /** The first selected tracked file that is a directory in the working tree. */
+  worktreeDirectory: string | undefined;
 }
 
 interface RmSpecIndex {
@@ -86,10 +88,10 @@ export function rm(repo: Repository, worktree: Worktree, options: RmOptions): vo
 
   // Git resolves structural and unmatched errors in caller pathspec order.
   for (const spec of specs) {
-    if (spec.worktreeDirectory) {
+    if (spec.worktreeDirectory !== undefined) {
       throw new GitError(
         "EISDIR",
-        `tracked file '${displayRmSpec(spec)}' is a directory in the working tree`,
+        `tracked file '${spec.worktreeDirectory}' is a directory in the working tree`,
       );
     }
     if (!spec.matched) throw new PathspecNotFoundError(displayRmSpec(spec));
@@ -165,7 +167,9 @@ function scanRmSelection(
     const selected = row.b;
     if (selected === undefined) continue;
     const gitlink = selected.entry?.mode === GITLINK;
-    noteRmMatches(specs, selected.path, gitlink, row.c?.stat.type === "dir" && !gitlink);
+    // Git drops only the index entry with `cached`, whatever the worktree holds there.
+    const blocked = !mode.cached && row.c?.stat.type === "dir" && !gitlink;
+    noteRmMatches(specs, selected.path, gitlink, blocked);
     if (!mode.cached) noteRmPruneAncestors(prune, selected.path);
     if (retained !== undefined) {
       if (retained.length === RM_WINDOW_ROWS) retained = undefined;
@@ -324,6 +328,10 @@ function normalizeRmSpecs(paths: readonly string[]): {
     while (path.startsWith("./")) path = path.slice(2);
     directoryOnly = path === "." || path.endsWith("/");
     while (path.endsWith("/")) path = path.slice(0, -1);
+    if (hasGlobSyntax(path)) {
+      directoryOnly = namesDirectory(raw);
+      path = canonicalPathspec(path).replace(/\/$/, "");
+    }
     if (path === ".") {
       path = "";
       directoryOnly = true;
@@ -341,7 +349,7 @@ function normalizeRmSpecs(paths: readonly string[]): {
         matched: false,
         directoryMatch: false,
         patternMatch: false,
-        worktreeDirectory: false,
+        worktreeDirectory: undefined,
       };
       globs.push(spec);
       specs.push(spec);
@@ -355,7 +363,7 @@ function normalizeRmSpecs(paths: readonly string[]): {
       matched: false,
       directoryMatch: false,
       patternMatch: false,
-      worktreeDirectory: false,
+      worktreeDirectory: undefined,
     };
     seen.set(path, spec);
     specs.push(spec);
@@ -380,13 +388,7 @@ function noteRmMatches(
     spec.matched = true;
     if (spec.matcher !== undefined && !path.startsWith(`${spec.path}/`)) spec.patternMatch = true;
     else if ((spec.directoryOnly && !gitlink) || path !== spec.path) spec.directoryMatch = true;
-    if (
-      !spec.directoryOnly &&
-      worktreeDirectory &&
-      (spec.matcher !== undefined || path === spec.path)
-    ) {
-      spec.worktreeDirectory = true;
-    }
+    if (worktreeDirectory) spec.worktreeDirectory ??= path;
   });
 }
 
@@ -408,7 +410,8 @@ function visitMatchingRmSpecs(
   // `sub/` names a submodule as well as a directory.
   if (gitlink) found(specs.directories.get(path));
   for (const spec of specs.globs) {
-    if (spec.matcher?.matches(path)) found(spec);
+    // `s*/` names a submodule `s*` as well as a directory.
+    if (spec.matcher?.matches(path) || (gitlink && path === spec.path)) found(spec);
   }
   for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
     const prefix = path.slice(0, slash);

@@ -300,8 +300,14 @@ function addExact(patterns: ReadPathspec[], path: string): void {
   });
 }
 
-function canonicalPathspec(raw: string): string {
-  const directoryOnly = raw.endsWith("/");
+/** As Git normalizes it: `a/.` and `a/b/..` end in a slash like `a/`. */
+export function namesDirectory(raw: string): boolean {
+  const last = raw.slice(raw.lastIndexOf("/") + 1);
+  return last === "" || last === "." || last === "..";
+}
+
+export function canonicalPathspec(raw: string): string {
+  const directoryOnly = namesDirectory(raw);
   const segments: string[] = [];
   for (const segment of raw.split("/")) {
     if (segment === "" || segment === ".") continue;
