@@ -2,6 +2,7 @@ import { GitError } from "../../common/errors.js";
 import { contentIdKey, type IndexEntry, type IndexSink } from "../../store/index.js";
 import { sharedRepoStoreMutations } from "../../store/repository/shared.js";
 import type { Repository } from "../repository/repository.js";
+import type { GitlinksAbove } from "../worktree/gitlinks.js";
 import { gitModeFor, type Worktree } from "../worktree/worktree.js";
 import {
   type CompiledPathspecMatcher,
@@ -84,10 +85,14 @@ export function stageCandidates(
   worktree: Worktree,
   candidates: StageCandidateBatch,
   sink: IndexSink,
+  gitlinksAbove: GitlinksAbove,
 ): void {
   if (candidates.rows.length === 0) return;
   try {
-    const rows = candidates.rows;
+    const above = gitlinksAbove(
+      candidates.rows.flatMap((row) => (row.existing === undefined ? [row.path] : [])),
+    );
+    const rows = candidates.rows.filter((row) => !above.has(row.path));
     const identities = repo.store.lookupBlobIds(
       rows.flatMap((row) => {
         if (row.existing !== undefined && indexMatchesStat(row.existing, row.worktree.stat))

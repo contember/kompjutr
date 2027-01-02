@@ -295,6 +295,11 @@ rows before untracked rows and ignored rows in eager `status()` and
 ordering inside each group. The staged deletion thus precedes the same path's
 untracked row; `statusStream()` remains path/window ordered.
 
+A gitlink (`160000`) has an index row with its commit and nothing on disk:
+checkout makes no directory for it. Status therefore reports a missing directory
+as clean, where Git prints ` D`, never looks inside an existing one, and reports
+a file in its place as ` T`. Porcelain v2 prints `S...` for it.
+
 Full status retains at most 30,000 tracked paths and 30,000 tracked directory
 prefixes. Visible untracked worktree paths and reported HEAD paths above the
 8 KiB index-path limit fail with `E2BIG`; hidden untracked paths do not prevent
@@ -355,6 +360,10 @@ A pathspec that matches nothing throws `PathspecNotFoundError`. An ignored path
 exists and therefore counts as a match even when it is skipped; `force: true`
 stages it. A pathspec with a symlink as a leading directory fails with
 `EPATHSPEC` (`is beyond a symbolic link`) before the index changes, as Git does.
+So does a path inside a submodule (`is in submodule`); a directory or whole-tree
+add skips what lies below a gitlink and keeps the gitlink, also when its
+directory is gone or was moved away, where Git stages the removal. To take a
+submodule out of the index, use `rm()`.
 
 ### `git rm` — `rm()`
 
@@ -375,7 +384,12 @@ matches the index. Other staged or working-tree changes throw
 from content safety and may be removed as conflict resolution.
 
 A directory pathspec without `recursive` throws `EISDIR`. An indexed file that
-is a working-tree directory also throws `EISDIR`, even with `force`. Removal and
+is a working-tree directory also throws `EISDIR`, even with `force`. A gitlink
+counts as present while its directory is missing, so an update of it staged over
+HEAD needs `force`, and so does content in its directory. Its directory stays in
+either case; Git deletes the content under `force`. A gitlink at the root of a
+registered nested repository matches no pathspec. Nothing is removed through a
+symlink that stands for a parent directory. Removal and
 index updates are atomic. Empty parent directories are pruned, but untracked
 contents are retained. Symlinks are removed without following their targets.
 The native client never removes index entries or working-tree paths beneath a
@@ -415,8 +429,17 @@ hard-reset worktree changes.
 | `git restore [--source=<ref>] <paths>...` | strict argv alias | ✔ restores only worktree bytes from stage-0 index by default or the selected tree; the index stays unchanged |
 | `--orphan`, `--track`, `--merge`, `--patch` | — | ✘ |
 
-All worktree-changing forms preserve registered nested repository roots. The
-argv runner resolves pathspecs from `cwd`; path checkout updates index and
+All worktree-changing forms preserve registered nested repository roots. A
+gitlink gets its index row and no directory; a switch that drops it leaves an
+existing directory in place. A switch without `force` refuses over a file in a
+gitlink's place, which Git overwrites, and over a staged file below a gitlink it
+brings, where Git keeps both in one index. No checkout or hard reset may change
+a gitlink at or above the root of a registered nested repository
+(`ECHECKOUTFAIL`). An index written by 0.1.15 or older has no row for
+a gitlink that checkout skipped, which reads as a staged removal; `reset` brings
+it back.
+
+The argv runner resolves pathspecs from `cwd`; path checkout updates index and
 worktree, while restore is worktree-only. An explicit restore source removes a
 selected tracked worktree path that is absent from that source.
 
@@ -483,7 +506,8 @@ Output is a `diff --git` patch with correct `new file` / `deleted file` /
 100%`, `rename from`, and `rename to` headers. Explicit `renames` overrides
 `diff.renames`; the default is enabled. Detection retains at most 10,000
 candidates. Exceeding the cap disables all pairing for that operation and
-returns the complete add/delete output.
+returns the complete add/delete output. A changed, added or removed gitlink is
+left out, where Git prints a `Subproject commit` line.
 
 ## Commits and history
 
@@ -1008,7 +1032,11 @@ cannot be materialised and fails atomically with `EUNSUPPORTED`.
 | `--allow-unrelated-histories` | — | ✘ unrelated histories are refused |
 
 Conflicts write index stages 1–3 plus marker bytes. A file/directory conflict
-also relocates the file side to a collision-checked `~<label>` path.
+also relocates the file side to a collision-checked `~<label>` path. A merge that
+has to add or change a gitlink, a fast-forward one included, is refused with
+`EUNSUPPORTED` before anything changes; `checkout` of the same commit works. One
+that drops a gitlink is refused (`ECHECKOUTFAIL`) while its directory holds
+content, where Git leaves the directory.
 The strict argv runner admits only `merge --continue` and `merge --abort`; merge
 start remains available only through the typed API and pull orchestration.
 
@@ -1051,7 +1079,7 @@ commits them with the operation's message and identities.
 | `--update-refs` | — | ✘ only the checked-out branch is published |
 | `--keep-empty`, `--no-ff` | — | ✘ fixed empty-commit and fast-forward policy |
 | `-X <strategy-option>` | — | ✘ one built-in three-way strategy |
-| `--autostash` | — | ✘ the start requires a clean index and worktree |
+| `--autostash` | — | ✘ the start requires a clean index and worktree; a changed gitlink counts, which Git ignores |
 
 Restrictions, each a stable error rather than a fallback:
 

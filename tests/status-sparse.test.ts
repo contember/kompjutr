@@ -265,7 +265,6 @@ describe("sparse eager status", () => {
       { path: "fresh/a.txt", flags: WORKTREE_DIRTY },
       { path: "fresh/deeper/b.txt", flags: WORKTREE_DIRTY },
       { path: "link", flags: WORKTREE_DIRTY },
-      { path: "module", flags: INDEX_DIRTY },
       { path: "removed.txt", flags: INDEX_DIRTY },
       { path: "retained.txt", flags: INDEX_DIRTY | WORKTREE_DIRTY },
       { path: "staged.txt", flags: INDEX_DIRTY },

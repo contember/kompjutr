@@ -144,6 +144,9 @@ export function* dirtyPathStream(
         else break;
       }
       current = cursor;
+      const found = cursor.done !== true && cursor.value.path === entry.path;
+      // A submodule is never checked out, so only a file in its place is a change.
+      if (entry.mode === 0o160000 && !found) continue;
       if (cursor.done === true) {
         yield* flush();
         yield entry.path;

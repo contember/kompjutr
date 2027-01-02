@@ -1,5 +1,11 @@
 import { GitError } from "../../common/errors.js";
-import { isExcluded, joinPath, relativeExcludeRoots, relativeTo } from "../../common/paths.js";
+import {
+  gitParentPath,
+  isExcluded,
+  joinPath,
+  relativeExcludeRoots,
+  relativeTo,
+} from "../../common/paths.js";
 import { comparePaths } from "../../common/streams.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { requireSharedMutationScope } from "../core/mutation-scope.js";
@@ -46,13 +52,14 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
   const visible = new Set<string>(snapshot.visible);
   const ignored = snapshot.ignored;
   const untracked = [...visible].filter((path) => !index.has(path));
-  const directories = cleanableDirectories(snapshot.directories, [
-    ...index.keys(),
-    ...ignored,
-    ...snapshot.protectedDirectories,
-  ]);
+  const kept = [...ignored, ...snapshot.protectedDirectories];
+  const directories = cleanableDirectories(
+    snapshot.directories,
+    [...index.keys(), ...kept],
+    new Set([...index.values()].flatMap((entry) => (entry.mode === 0o160000 ? [entry.path] : []))),
+  );
   const entries = minimalCleanEntries([
-    ...collapsed.flatMap((entry) => expandAroundIgnored(entry, untracked, ignored)),
+    ...collapsed.flatMap((entry) => expandAroundKept(entry, untracked, kept)),
     ...directories.map((path) => `${path}/`),
   ]);
   return removeAll(repo, worktree, entries, options);
@@ -71,13 +78,13 @@ function untrackedEntries(repo: Repository, worktree: Worktree, options: StatusO
 }
 
 /**
- * A directory that holds an ignored file cannot go as a unit, so replace
- * it with the entries one level down and try again there.
+ * A directory that holds an ignored file or a nested repository cannot go as a
+ * unit, so replace it with the entries one level down and try again there.
  */
-function expandAroundIgnored(entry: string, untracked: string[], ignored: string[]): string[] {
+function expandAroundKept(entry: string, untracked: string[], kept: string[]): string[] {
   if (!entry.endsWith("/")) return [entry];
   const prefix = entry;
-  if (!ignored.some((path) => path.startsWith(prefix))) return [entry];
+  if (!kept.some((path) => path.startsWith(prefix))) return [entry];
   const children = new Set<string>();
   for (const path of untracked) {
     if (!path.startsWith(prefix)) continue;
@@ -85,7 +92,7 @@ function expandAroundIgnored(entry: string, untracked: string[], ignored: string
     const slash = rest.indexOf("/");
     children.add(slash === -1 ? path : `${prefix}${rest.slice(0, slash)}/`);
   }
-  return [...children].flatMap((child) => expandAroundIgnored(child, untracked, ignored));
+  return [...children].flatMap((child) => expandAroundKept(child, untracked, kept));
 }
 
 interface CleanWorktreeSnapshot {
@@ -166,7 +173,11 @@ function snapshotCleanWorktree(
 }
 
 /** Include empty directories that status cannot report because Git tracks no directories. */
-function cleanableDirectories(directories: string[], protectedPaths: string[]): string[] {
+function cleanableDirectories(
+  directories: string[],
+  protectedPaths: string[],
+  gitlinks: ReadonlySet<string>,
+): string[] {
   const protectedDirectories = new Set<string>();
   const protect = (path: string): void => {
     for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
@@ -189,7 +200,15 @@ function cleanableDirectories(directories: string[], protectedPaths: string[]): 
     }
   };
   for (const path of protectedPaths) protect(path);
-  return directories.filter((path) => !protectedDirectories.has(path));
+  return directories.filter((path) => !protectedDirectories.has(path) && !isWithin(path, gitlinks));
+}
+
+function isWithin(path: string, roots: ReadonlySet<string>): boolean {
+  if (roots.size === 0) return false;
+  for (let parent = path; parent !== ""; parent = gitParentPath(parent)) {
+    if (roots.has(parent)) return true;
+  }
+  return false;
 }
 
 function minimalCleanEntries(entries: string[]): string[] {

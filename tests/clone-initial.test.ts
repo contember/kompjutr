@@ -12,7 +12,6 @@ import { createGit, type GitFactory } from "../packages/git/src/client.js";
 import { equalBytes, fromHex } from "../packages/git/src/common/bytes.js";
 import { GitError } from "../packages/git/src/common/errors.js";
 import {
-  INDEX_DIRTY,
   iterateIndexTrackerDirty,
   readIndexTrackerState,
 } from "../packages/git/src/do-fs/indexes/index-tracker.js";
@@ -145,7 +144,7 @@ describe("clone initial-state fast path", () => {
     }
   });
 
-  it("seals skipped gitlinks as index-dirty paths", async () => {
+  it("writes an index row for a gitlink and seals a clean tracker", async () => {
     const fixture = new GitFixture().init();
     fixture.write("README.md", "hello\n");
     const gitlinkOid = fixture.commit("gitlink target");
@@ -163,9 +162,11 @@ describe("clone initial-state fast path", () => {
         available: true,
         baselineTreeOid: fixture.git("rev-parse", "HEAD^{tree}"),
       });
-      expect([...iterateIndexTrackerDirty(workspace.db, id)]).toEqual([
-        { path: "vendor/dependency", flags: INDEX_DIRTY },
-      ]);
+      expect([...iterateIndexTrackerDirty(workspace.db, id)]).toEqual([]);
+      expect(
+        workspace.db.one("SELECT mode, oid FROM git_index WHERE path = 'vendor/dependency'"),
+      ).toMatchObject({ mode: 0o160000, oid: gitlinkOid });
+      expect(await workspace.git.status({ dir: "/repo" })).toEqual([]);
       expect(await workspace.fs.readFile("/repo/README.md", "utf8")).toBe("hello\n");
       expect(workspace.filesystem.stat("/repo/vendor/dependency")).toBeNull();
     } finally {
@@ -400,33 +401,6 @@ describe("clone initial-state fast path", () => {
       expect(count(workspace, "git_index")).toBe(0);
       expect(count(workspace, "git_index_state")).toBe(0);
       expect(workspace.filesystem.stat("/repo")).toBeNull();
-    } finally {
-      await server.close();
-      fixture.dispose();
-    }
-  });
-
-  it("keeps clone successful but leaves the tracker incomplete when its seed overflows", async () => {
-    const fixture = new GitFixture().init();
-    fixture.write("README.md", "hello\n");
-    const gitlinkOid = fixture.commit("gitlink target");
-    // A gitlink path above the 8 KiB index path limit drops the tracker seed.
-    const path = Array.from({ length: 41 }, (_, depth) => `m${depth}-${"x".repeat(196)}`).join("/");
-    expect(path.length).toBeGreaterThan(8_192);
-    fixture.git("update-index", "--add", "--cacheinfo", `160000,${gitlinkOid},${path}`);
-    fixture.git("commit", "-q", "-m", "overflow tracker seed");
-    const server = await startGitServer(fixture.dir);
-    const storage = new RecordingStorage();
-    const workspace = makeRuntime(storage);
-
-    try {
-      await workspace.git.clone({ url: server.url, dir: "/repo" });
-
-      expect(await workspace.fs.readFile("/repo/README.md", "utf8")).toBe("hello\n");
-      expect(readIndexTrackerState(workspace.db, repoId(workspace))).toEqual({
-        available: false,
-      });
-      expect(count(workspace, "git_index")).toBe(1);
     } finally {
       await server.close();
       fixture.dispose();

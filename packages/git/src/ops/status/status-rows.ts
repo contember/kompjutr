@@ -289,9 +289,12 @@ function worktreeState(
   | { kind: "hash"; tracked: PendingTrackedRow } {
   // Not in the index: the file, if any, shows up as untracked instead.
   if (entry === undefined) return { kind: "ready", code: " ", mode: ABSENT_MODE };
-  // Submodules are out of scope; nothing on disk describes their state.
+  // A submodule is never checked out, so a missing directory says nothing; only a file in
+  // its place is a change.
   if (entry.mode === 0o160000) {
-    return { kind: "ready", code: " ", mode: octalMode(entry.mode) };
+    return worktree === undefined
+      ? { kind: "ready", code: " ", mode: octalMode(entry.mode) }
+      : { kind: "ready", code: "T", mode: gitModeFor(worktree.stat) };
   }
 
   if (worktree === undefined) return { kind: "ready", code: "D", mode: ABSENT_MODE };

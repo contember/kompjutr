@@ -12,7 +12,7 @@ import {
   snapshotGit,
   snapshotKompjutr,
 } from "./snapshot.js";
-import { createWorld, type DifferentialWorld, type Outcome } from "./world.js";
+import { createWorld, type DifferentialWorld, GITLINK_PATHS, type Outcome } from "./world.js";
 
 export interface Divergence {
   /** Zero-based index of the op after which the sides disagreed. */
@@ -69,7 +69,11 @@ async function step(world: DifferentialWorld, ops: Op[], history: Snapshot[]): P
     return { divergence: { ...at, field: "outcome", fields: ["outcome"], kompjutr, git } };
   }
   const origin = world.origins;
-  const left = await snapshotKompjutr(world.engine, origin?.kompjutr ?? null);
+  const left = await snapshotKompjutr(
+    world.engine,
+    origin?.kompjutr ?? null,
+    unmadeDirectories(world),
+  );
   const right = gitSnapshot(world);
   const differences = compareSnapshots(left, right);
   const first = differences[0];
@@ -87,7 +91,11 @@ async function step(world: DifferentialWorld, ops: Op[], history: Snapshot[]): P
 }
 
 function gitSnapshot(world: DifferentialWorld): Snapshot {
-  return snapshotGit(world.mirror, world.origins?.git ?? null);
+  return snapshotGit(world.mirror, world.origins?.git ?? null, unmadeDirectories(world));
+}
+
+function unmadeDirectories(world: DifferentialWorld): readonly string[] {
+  return world.start === "clone-gitlinks" ? GITLINK_PATHS : [];
 }
 
 /** Replay a fixed op list. */
@@ -116,8 +124,8 @@ export async function explore(
   seed: number,
   length: number,
   engine: EngineKind = "local",
+  start: WorldStart = startFor(seed),
 ): Promise<PlayResult> {
-  const start = startFor(seed);
   const generator = new Generator(seed, start);
   const world = await createWorld(start, engine);
   const ops: Op[] = [];

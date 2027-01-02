@@ -209,6 +209,9 @@ function pageIndex(index: IndexStore, pageSize: number): IndexStore {
     hasConflicts() {
       return index.hasConflicts();
     },
+    indexGitlinks(paths) {
+      return index.indexGitlinks(paths);
+    },
   };
 }
 
@@ -238,6 +241,9 @@ function readOnlyIndex(open: () => IterableIterator<IndexEntry>): IndexStore {
     },
     hasConflicts() {
       return false;
+    },
+    indexGitlinks() {
+      return new Set();
     },
   };
 }

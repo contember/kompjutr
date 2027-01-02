@@ -1,5 +1,6 @@
 import { jsonArrayText, type SqlDatabase } from "@kompjutr/sqlite";
 import { CorruptError, GitError } from "../../common/errors.js";
+import { RowShape, text } from "../../common/rows.js";
 import { comparePaths } from "../../common/streams.js";
 import type {
   IndexApplyOptions,
@@ -10,7 +11,7 @@ import type {
   InitialStateResult,
   InitialStateSession,
 } from "../core/contracts.js";
-import { isThenableResult, requireBooleanProbe } from "../core/json-pages.js";
+import { isThenableResult, jsonPages, requireBooleanProbe } from "../core/json-pages.js";
 import { bumpMaintenanceRootEpoch } from "../maintenance/control.js";
 import { InitialBlobIdBuffer } from "../objects/blob-ids.js";
 import type { SharedRepoStore } from "../repository/shared.js";
@@ -24,6 +25,8 @@ import {
   scanIndexOwned,
   validateInitialIndexEntry,
 } from "./index-table-helpers.js";
+
+const GITLINK_ROW = new RowShape({ path: text() });
 
 export class IndexTable implements IndexStore {
   #revoked = false;
@@ -444,17 +447,28 @@ export class IndexTable implements IndexStore {
     );
   }
 
-  hasCheckoutBlockingIndexEntries(): boolean {
-    const source = this.#checkoutSource();
-    return (
-      (this.db.scalar<number>(
-        `SELECT COUNT(*) FROM (
-           SELECT 1 FROM git_index
-            WHERE checkout_id = ? AND (stage > 0 OR (stage = 0 AND mode = 57344)) LIMIT 1
-         )`,
-        source.checkoutId,
-      ) ?? 0) > 0
-    );
+  indexGitlinks(paths: Iterable<string>): Set<string> {
+    this.#requireActive();
+    const [table, owner, bindings] =
+      this.source.kind === "checkout"
+        ? ["git_index", "checkout_id = ?", [this.source.checkoutId]]
+        : [
+            "git_scratch_index_entries",
+            "repo_id = ? AND name = ?",
+            [this.source.repoId, this.source.name],
+          ];
+    const found = new Set<string>();
+    for (const page of jsonPages(paths, "index gitlink paths")) {
+      for (const row of this.db.iterate(
+        `SELECT entry.path FROM json_each(?) wanted CROSS JOIN ${table} entry
+          WHERE ${owner} AND entry.path = wanted.value AND entry.stage = 0 AND entry.mode = 57344`,
+        page,
+        ...bindings,
+      )) {
+        found.add(GITLINK_ROW.decode(row).path);
+      }
+    }
+    return found;
   }
 }
 

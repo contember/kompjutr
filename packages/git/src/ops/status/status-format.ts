@@ -60,6 +60,11 @@ function parseQuotePath(value: string): boolean {
   throw new GitError("EINVAL", `config core.quotePath has invalid boolean value ${value}`);
 }
 
+/** A submodule is never checked out, so none of its own changes are known. */
+function submoduleField(...modes: readonly string[]): string {
+  return modes.includes("160000") ? "S..." : "N...";
+}
+
 /** `git status --porcelain=v2`, with optional `--branch` headers. */
 export function formatPorcelainV2(
   entries: StatusDetail[],
@@ -88,7 +93,8 @@ export function formatPorcelainV2(
       continue;
     }
     records.push(
-      `1 ${v2Code(entry.index)}${v2Code(entry.worktree)} N... ` +
+      `1 ${v2Code(entry.index)}${v2Code(entry.worktree)} ` +
+        `${submoduleField(entry.headMode, entry.indexMode, entry.worktreeMode)} ` +
         `${entry.headMode} ${entry.indexMode} ${entry.worktreeMode} ` +
         `${entry.headOid} ${entry.indexOid} ${formatPath(entry.path, resolved, false)}`,
     );
@@ -96,7 +102,8 @@ export function formatPorcelainV2(
   for (const entry of entries) {
     if (entry.unmerged !== true) continue;
     records.push(
-      `u ${entry.index}${entry.worktree} N... ` +
+      `u ${entry.index}${entry.worktree} ` +
+        `${submoduleField(entry.baseMode, entry.currentMode, entry.incomingMode)} ` +
         `${entry.baseMode} ${entry.currentMode} ${entry.incomingMode} ${entry.worktreeMode} ` +
         `${entry.baseOid} ${entry.currentOid} ${entry.incomingOid} ` +
         formatPath(entry.path, resolved, false),

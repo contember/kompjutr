@@ -142,7 +142,7 @@ export function requireCleanIntegrationStart(
 
 /**
  * The sparse index tracker proves a clean start without a pass: its baseline
- * is `headTree`, no path is dirty, and no conflict or gitlink row exists.
+ * is `headTree`, no path is dirty, and no conflict row exists.
  * Only a host that supplies the tracker writer keeps that baseline current.
  */
 export function trackerProvesCleanIntegrationStart(
@@ -156,7 +156,7 @@ export function trackerProvesCleanIntegrationStart(
   const state = source.readState(checkoutId);
   if (!state.available || state.baselineTreeOid !== headTree) return false;
   for (const _dirty of source.dirtyPaths(checkoutId)) return false;
-  return !repo.checkout.hasCheckoutBlockingIndexEntries();
+  return !repo.checkout.hasConflicts();
 }
 
 export function integrationIndexMatchesTree(repo: Repository, treeOid: string): boolean {

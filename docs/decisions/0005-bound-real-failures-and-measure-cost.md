@@ -75,9 +75,7 @@ caller's transaction, which every checkout caller holds. At the 8 KiB index
 path limit, the two sets together retain about 800 MiB of path strings in the
 worst case. That bound is new; the modeled charges it replaces refused near
 16 MiB of estimated state per set. Status is the precedent: its 30,000 paths
-and 30,000 directories at the same limit reach about 480 MiB. The initial
-checkout drops its tracker reseal, never the checkout, past 50,000 gitlinks or
-at a gitlink path above 8 KiB.
+and 30,000 directories at the same limit reach about 480 MiB.
 
 **Benchmarks own the evidence.** Representative operations have deterministic
 statement and row rows, and memory scenarios run under a leased cgroup that

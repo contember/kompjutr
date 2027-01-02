@@ -78,8 +78,8 @@ export class CheckoutIndexStore {
     return this.#table.hasConflicts();
   }
 
-  hasCheckoutBlockingIndexEntries(): boolean {
-    return this.#table.hasCheckoutBlockingIndexEntries();
+  indexGitlinks(paths: Iterable<string>): Set<string> {
+    return this.#table.indexGitlinks(paths);
   }
 
   cachedCommit(oid: string): CommitCacheEntry | null {

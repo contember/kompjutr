@@ -232,6 +232,32 @@ function keptBelowTaken(d: Divergence): boolean {
   return taken.length > 0 && differsOnlyOn(d, new Set([...taken, ...kept]));
 }
 
+function hasGitlink(index: string[], path: string): boolean {
+  return index.some((row) => row.startsWith("160000 ") && indexPath(row) === path);
+}
+
+/** git took the moved-away gitlink out; kompjutr kept it, or found nothing to add. */
+function gitlinkLeft(d: Divergence, path: string): boolean {
+  if (d.outcomes.git.kind !== "clean") return false;
+  if (d.field === "outcome") return refused(d, /^EPATHSPEC:/);
+  if (d.after === null) return false;
+  return hasGitlink(d.after.kompjutr.index, path) && !hasGitlink(d.after.git.index, path);
+}
+
+function refusedOverGitlinkContent(d: Divergence): boolean {
+  const path = /^ECHECKOUTFAIL: working tree path blocks merge restoration: (.+)$/s.exec(
+    d.outcomes.kompjutr.detail ?? "",
+  )?.[1];
+  const parent = path?.slice(0, path.lastIndexOf("/"));
+  return parent !== undefined && hasGitlink(d.prior.index, parent);
+}
+
+/** git reports a gitlink whose directory a command removed; kompjutr takes it for unchanged. */
+function onlyMissingGitlinks(after: NonNullable<Divergence["after"]>): boolean {
+  const rest = after.git.status.split("\n").filter((row) => !row.startsWith("1 .D S... "));
+  return rest.join("\n") === after.kompjutr.status;
+}
+
 const INTEGRATIONS: Op["op"][] = ["merge", "pull", "cherryPick", "revert", "rebase"];
 
 /** The mutations git-support.md lists as refused while an integration is pending. */
@@ -327,6 +353,44 @@ export const KNOWN: KnownDivergence[] = [
     fields: ["outcome"],
     matches: (d) =>
       opIs(d, "checkoutPaths") && d.outcomes.git.kind === "clean" && refusedOnlyForUntracked(d),
+  },
+  {
+    id: "gitlink-integration",
+    reason:
+      "intentional: an integration that has to change a gitlink or drop one with content, and " +
+      "every rebase over a tree with one, is refused (git-support.md, git merge and git rebase)",
+    fields: ["outcome"],
+    matches: (d) =>
+      refused(d, /^EUNSUPPORTED: (merge|rebase) cannot materiali[sz]e gitlink /) ||
+      (opIs(d, ...INTEGRATIONS) && refusedOverGitlinkContent(d)),
+  },
+  {
+    id: "gitlink-rebase-staged",
+    reason:
+      "intentional: rebase refuses over a local change of a gitlink, which git ignores " +
+      "(git-support.md, git rebase)",
+    fields: ["outcome"],
+    matches: (d) => {
+      const at = /^ECHECKOUTFAIL: cannot rebase: .* at (.+)$/s.exec(
+        d.outcomes.kompjutr.detail ?? "",
+      )?.[1];
+      return (
+        opIs(d, "rebase") &&
+        refused(d, /^ECHECKOUTFAIL:/) &&
+        at !== undefined &&
+        d.prior.status.split("\n").some((row) => row.includes(" S") && row.endsWith(` ${at}`))
+      );
+    },
+  },
+  {
+    id: "gitlink-absent",
+    reason:
+      "intentional: kompjutr makes no directory for a gitlink, so a missing one is no removal; " +
+      "a move takes its content and leaves the gitlink (git-support.md, git add)",
+    fields: ["outcome", "index", "status"],
+    matches: (d) =>
+      (d.op.op === "mv" && hasGitlink(d.prior.index, d.op.from) && gitlinkLeft(d, d.op.from)) ||
+      (d.field === "status" && d.after !== null && onlyMissingGitlinks(d.after)),
   },
 ];
 

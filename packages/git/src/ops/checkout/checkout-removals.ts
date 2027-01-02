@@ -46,9 +46,10 @@ export class CheckoutRemovalStream {
     this.#batcher = new WorktreeRemovalBatcher(repo.root);
   }
 
-  remove(path: string): void {
+  /** Git leaves the directory of a dropped gitlink alone unless it is empty. */
+  remove(path: string, gitlink = false): void {
     this.#recordParents(path);
-    if (!this.#scope.replaced.has(path)) this.#removeFiles(this.#batcher.push(path));
+    if (!gitlink && !this.#scope.replaced.has(path)) this.#removeFiles(this.#batcher.push(path));
     this.#sink.remove(path);
     this.#pendingIndexRows++;
     if (this.#pendingIndexRows === CHECKOUT_WINDOW_ROWS) this.#flushIndex();

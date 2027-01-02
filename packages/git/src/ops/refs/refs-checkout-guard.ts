@@ -165,8 +165,14 @@ export function checkoutBlockers(
       }
       if (sameTreeEntry(target, row.head)) {
         if (existing === undefined) continue;
-        if (!carry.replacedByTaken(row.path)) {
+        const taken = carry.takenAbove(row.path);
+        if (taken === undefined) {
           carry.keep(row.path, row.worktree !== undefined);
+          continue;
+        }
+        if (taken.gitlink) {
+          // Git keeps both, an index no tree can hold; dropping the staged work would lose it.
+          retainBlocker(tracked, row.path);
           continue;
         }
         // A taken file replaces this kept entry; git allows it only without local changes.
@@ -178,7 +184,7 @@ export function checkoutBlockers(
         continue;
       }
       if (target !== undefined) {
-        const keptOnDisk = carry.take(row.path);
+        const keptOnDisk = carry.take(row.path, target.mode === "160000");
         if (keptOnDisk !== undefined) retainBlocker(untracked, keptOnDisk);
       }
       if (existing === undefined && target !== undefined && row.head !== undefined) {
@@ -201,7 +207,8 @@ export function checkoutBlockers(
       } else if (row.worktree !== undefined) {
         retainUntracked(row.path);
       } else {
-        retainRange(pendingTargets, row.path);
+        // A directory in a gitlink's place stays as it is.
+        if (target.mode !== "160000") retainRange(pendingTargets, row.path);
       }
       continue;
     }
@@ -219,7 +226,7 @@ export function checkoutBlockers(
       continue;
     }
     if (discardTrackedChanges) {
-      if (target !== undefined && row.worktree === undefined) {
+      if (target !== undefined && target.mode !== "160000" && row.worktree === undefined) {
         retainRange(pendingTrackedPaths, row.path);
       }
       continue;
@@ -230,7 +237,8 @@ export function checkoutBlockers(
     }
     if (!changesIndex) continue;
     if (row.worktree === undefined) {
-      retainRange(pendingTrackedPaths, row.path);
+      const replaces = target !== undefined && target.mode !== "160000";
+      if (existing.mode !== 0o160000 || replaces) retainRange(pendingTrackedPaths, row.path);
       continue;
     }
     if (indexMatchesStat(existing, row.worktree.stat)) continue;
@@ -348,6 +356,10 @@ interface PendingTarget {
   upper: string;
 }
 
+interface TakenLeaf extends PendingTarget {
+  gitlink: boolean;
+}
+
 interface KeptLeaf extends PendingTarget {
   onDisk: boolean;
 }
@@ -359,7 +371,7 @@ interface KeptLeaf extends PendingTarget {
  * is still on disk.
  */
 class CarryCollisions {
-  readonly #taken: PendingTarget[] = [];
+  readonly #taken: TakenLeaf[] = [];
   readonly #kept: KeptLeaf[] = [];
 
   constructor(readonly findings: CarryFindings) {}
@@ -369,8 +381,8 @@ class CarryCollisions {
     expireRanges(this.#kept, path);
   }
 
-  replacedByTaken(path: string): boolean {
-    return findAncestor(this.#taken, path) !== undefined;
+  takenAbove(path: string): TakenLeaf | undefined {
+    return findAncestor(this.#taken, path);
   }
 
   keep(path: string, onDisk: boolean): void {
@@ -378,8 +390,8 @@ class CarryCollisions {
   }
 
   /** Record a taken path; returns the kept file it replaces when that file is on disk. */
-  take(path: string): string | undefined {
-    retainRange(this.#taken, path);
+  take(path: string, gitlink: boolean): string | undefined {
+    this.#taken.push({ path, upper: `${path}0`, gitlink });
     const kept = findAncestor(this.#kept, path);
     if (kept === undefined) return undefined;
     this.#kept.splice(this.#kept.indexOf(kept), 1);
