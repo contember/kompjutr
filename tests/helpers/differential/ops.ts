@@ -67,9 +67,14 @@ export type OpKind = Op["op"];
 /**
  * How a world starts: an empty `init` with a sealed index tracker or, before the first
  * status, without one; or a clone of a seeded origin, whose branches hold gitlinks in
- * `clone-gitlinks`.
+ * `clone-gitlinks`, under names with pattern characters in `clone-gitlink-patterns`.
  */
-export type WorldStart = "init" | "init-unsealed" | "clone" | "clone-gitlinks";
+export type WorldStart =
+  | "init"
+  | "init-unsealed"
+  | "clone"
+  | "clone-gitlinks"
+  | "clone-gitlink-patterns";
 
 export interface Scenario {
   /** Played before `ops` without comparing the sides; each op must succeed on both. */

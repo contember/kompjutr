@@ -44,7 +44,7 @@ export interface CheckoutBlockerLimits {
 }
 
 export interface CheckoutPathSelection {
-  matches(path: string): boolean;
+  matches(path: string, mode?: string | number): boolean;
 }
 
 export interface CheckoutGuard {
@@ -153,7 +153,7 @@ export function checkoutBlockers(
     const selected =
       paths === undefined || Array.isArray(paths)
         ? matchesPaths(row.path, paths)
-        : paths.matches(row.path);
+        : paths.matches(row.path, target?.mode ?? existing?.mode);
     if (!selected) continue;
 
     if (carry !== undefined) {

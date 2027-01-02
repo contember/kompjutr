@@ -8,6 +8,7 @@ import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import { gitEntryParent, isGitEntry } from "../worktree/git-entries.js";
 import { type GitlinksAbove, indexGitlinksAbove } from "../worktree/gitlinks.js";
+import type { PathspecRow } from "../worktree/pathspec.js";
 import { uniquePathspecs } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
 import {
@@ -149,7 +150,12 @@ function runAdd(
   pathspec = all ? undefined : compilePathspecs(specs);
   const names = specs.map(pathspecPath);
   const gitlinksAbove = indexGitlinksAbove(index);
-  if (!all) assertOutsideGitlinks(gitlinksAbove, names);
+  if (!all) {
+    assertOutsideGitlinks(
+      gitlinksAbove,
+      names.map((name) => name.replace(/\/+$/, "")),
+    );
+  }
   const excluded = relativeExcludeRoots(repo.root, options.excludeRoots);
   const nested = new NestedRepositories(
     worktree,
@@ -312,7 +318,7 @@ export function applyAdd(
 
       // A conflict-only path has no stage-zero row but still needs removal.
       if (row.right === undefined) continue;
-      if (pathspec !== undefined && !pathspec.matches(row.path)) continue;
+      if (pathspec !== undefined && !pathspec.matches(row.path, existing?.mode)) continue;
       // Checkout makes no directory for a submodule, so its absence is no removal.
       if (existing?.mode === 0o160000) continue;
       flush();
@@ -428,10 +434,10 @@ function assertPathspecsMatch(
     const matchers = globSpecs.map((spec) => compilePathspecs([spec]));
     const matched = matchers.map(() => false);
     const excluded = relativeExcludeRoots(repo.root, excludeRoots);
-    const check = (path: string): void => {
+    const check = ({ path, mode }: PathspecRow): void => {
       for (let index = 0; index < matchers.length; index++) {
         if (matched[index]) continue;
-        if (matchers[index]?.matchesEntry(path)) matched[index] = true;
+        if (matchers[index]?.matches(path, mode)) matched[index] = true;
       }
     };
     let indexRows = 0;
@@ -439,7 +445,7 @@ function assertPathspecsMatch(
       if (indexRows++ >= ADD_MAX_ROWS_PER_STREAM) {
         throw new GitError("E2BIG", `add index scan exceeds ${ADD_MAX_ROWS_PER_STREAM} rows`);
       }
-      if (!isExcluded(entry.path, excluded)) check(entry.path);
+      if (!isExcluded(entry.path, excluded)) check(entry);
       if (matched.every(Boolean)) break;
     }
     if (!matched.every(Boolean)) {
@@ -450,7 +456,7 @@ function assertPathspecsMatch(
         onGitEntry: (path) => nested.inspect(gitEntryParent(path)),
         maxScanRows: ADD_MAX_ROWS_PER_STREAM,
       })) {
-        if (!isGitEntry(entry.path)) check(entry.path);
+        if (!isGitEntry(entry.path)) check({ path: entry.path });
         if (matched.every(Boolean)) break;
       }
     }

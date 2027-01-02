@@ -50,7 +50,7 @@ export function reset(
       left: (entry) => entry.path,
       right: (entry) => entry.path,
     })) {
-      if (!pathspec.matches(row.path)) continue;
+      if (!pathspec.matches(row.path, row.left?.mode ?? row.right?.mode)) continue;
       // A conflicted path repeats across stages, and only its first row carries the tree
       // entry. Clearing it once is enough, and indexPut only ever overwrites stage 0.
       if (row.path === restored) continue;

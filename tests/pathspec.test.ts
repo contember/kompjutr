@@ -320,9 +320,9 @@ describe("ls-files pathspec", () => {
       );
     }
 
-    expect(withCompiledPathspec({ paths: [] }, (pathspec) => pathspec.collect(["a"]))).toEqual([
-      "a",
-    ]);
+    expect(
+      withCompiledPathspec({ paths: [] }, (pathspec) => pathspec.collect([{ path: "a" }])),
+    ).toEqual(["a"]);
     expect(() => compileReadPathspec({ paths: [""] })).toThrowError(
       expect.objectContaining({ code: "EINVAL" }),
     );
@@ -338,7 +338,7 @@ describe("ls-files pathspec", () => {
 
     expect(
       withCompiledPathspec({ paths: ["x".repeat(2_201)] }, (pathspec) =>
-        pathspec.collect(["x".repeat(2_201)]),
+        pathspec.collect([{ path: "x".repeat(2_201) }]),
       ),
     ).toEqual(["x".repeat(2_201)]);
 
@@ -348,7 +348,7 @@ describe("ls-files pathspec", () => {
     );
     expect(
       withCompiledPathspec({ paths: cumulative }, (pathspec) =>
-        pathspec.collect([cumulative[39] ?? ""]),
+        pathspec.collect([{ path: cumulative[39] ?? "" }]),
       ),
     ).toEqual([cumulative[39]]);
   });
@@ -701,13 +701,13 @@ describe("ls-files selection", () => {
 
   it("collects the selected row after 100,000 direct iterable rows", () => {
     let traversed = 0;
-    function* rows(): Generator<string> {
+    function* rows(): Generator<{ path: string }> {
       for (let index = 0; index < 100_000; index++) {
         traversed++;
-        yield `a${index.toString().padStart(6, "0")}.txt`;
+        yield { path: `a${index.toString().padStart(6, "0")}.txt` };
       }
       traversed++;
-      yield "z-selected";
+      yield { path: "z-selected" };
     }
     const pathspec = compileReadPathspec({ paths: ["*selected"] });
     expect(pathspec.scanPrefixes).toBeNull();

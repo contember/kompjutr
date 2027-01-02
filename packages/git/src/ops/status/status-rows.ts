@@ -150,8 +150,12 @@ export interface StatusOptions {
   renames?: boolean;
 }
 
-export function matchesStatusPath(path: string, options: StatusOptions): boolean {
-  return options.pathspec?.matches(path) ?? matchesPaths(path, options.paths);
+export function matchesStatusPath(
+  path: string,
+  options: StatusOptions,
+  mode?: string | number,
+): boolean {
+  return options.pathspec?.matches(path, mode) ?? matchesPaths(path, options.paths);
 }
 
 /** Group a validated `(path, stage)` index stream without retaining the index. */

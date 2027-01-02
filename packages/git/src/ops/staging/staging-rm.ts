@@ -417,8 +417,7 @@ function visitMatchingRmSpecs(
   // `sub/` names a submodule as well as a directory.
   if (gitlink) found(specs.directories.get(path));
   for (const spec of specs.globs) {
-    // `s*/` names a submodule `s*` as well as a directory.
-    if (spec.matcher?.matches(path) || (gitlink && path === spec.path)) found(spec);
+    if (spec.matcher?.matches(path, gitlink ? GITLINK : undefined)) found(spec);
   }
   for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
     const prefix = path.slice(0, slash);

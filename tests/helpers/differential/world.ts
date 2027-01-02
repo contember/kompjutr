@@ -33,17 +33,25 @@ function seedOrigin(seed: GitFixture): void {
 /** Git makes an empty directory for a gitlink; kompjutr makes none. */
 export const GITLINK_PATHS = ["sub", "libs/dep", "vendor/only"];
 
+/** The same, each beside a path it matches as a pattern. */
+const GITLINK_PATTERNS = ["s*", "[x]/dep", "v?/only"];
+
+export function gitlinkPaths(start: WorldStart): readonly string[] {
+  if (start === "clone-gitlink-patterns") return GITLINK_PATTERNS;
+  return start === "clone-gitlinks" ? GITLINK_PATHS : [];
+}
+
 /** Gitlinks at the root and below: changed, dropped and added between the branches. */
-function seedGitlinks(seed: GitFixture): void {
-  const link = (path: string, digit: string): void => {
+function seedGitlinks(seed: GitFixture, [root, below, added]: readonly string[]): void {
+  const link = (path = "", digit: string): void => {
     seed.git("update-index", "--add", "--cacheinfo", `160000,${digit.repeat(40)},${path}`);
   };
-  link("sub", "1");
-  link("libs/dep", "2");
+  link(root, "1");
+  link(below, "2");
   seed.git("commit", "-q", "-m", "submodules");
   seed.git("checkout", "-q", "feature");
-  link("sub", "3");
-  link("vendor/only", "4");
+  link(root, "3");
+  link(added, "4");
   seed.git("commit", "-q", "-m", "other submodules");
   seed.git("checkout", "-q", "main");
 }
@@ -73,10 +81,17 @@ export async function createWorld(
   let mirror: GitFixture;
   try {
     mirror = track(new GitFixture());
-    if (start === "clone" || start === "clone-gitlinks") {
+    if (start.startsWith("clone")) {
       const seed = track(new GitFixture().init());
       seedOrigin(seed);
-      if (start === "clone-gitlinks") seedGitlinks(seed);
+      if (start === "clone-gitlink-patterns") {
+        seed
+          .write("sx/a.txt", "one\n")
+          .write("x/dep/a.txt", "one\n")
+          .write("vx/only/a.txt", "one\n");
+        seed.commit("siblings");
+      }
+      if (start !== "clone") seedGitlinks(seed, gitlinkPaths(start));
       origins = { kompjutr: track(bareClone(seed)), git: track(bareClone(seed)) };
       peers = { kompjutr: track(new GitFixture()), git: track(new GitFixture()) };
       peers.kompjutr.git("clone", "-q", origins.kompjutr.dir, ".");

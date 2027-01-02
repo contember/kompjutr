@@ -411,12 +411,7 @@ export function lsFilesAtRef(
 ): string[] {
   const pathspec = compileReadPathspec(options);
   const tree = repo.resolveTreeRevision(ref);
-  return pathspec.collect(treePaths(repo, tree));
-}
-
-/** Derived tree rows are one authenticated, allocation-bounded SQL traversal. */
-function* treePaths(repo: Repository, tree: string): Generator<string> {
-  for (const { path } of repo.store.walkTree(tree)) yield path;
+  return pathspec.collect(repo.store.walkTree(tree));
 }
 
 function* recursiveTreeEntries(
