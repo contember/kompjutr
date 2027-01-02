@@ -71,7 +71,7 @@ export function treeAddSources(
   repo: Repository,
   source: SparseWorkspaceSource | undefined,
   tree: string,
-): AddSources | null {
+): (AddSources & { worktree: WorktreePath[] }) | null {
   if (source === undefined) return null;
   try {
     const { checkoutId } = repo.checkout;

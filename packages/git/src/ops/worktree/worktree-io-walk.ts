@@ -27,6 +27,8 @@ export interface WalkOptions {
   includeDirectories?: boolean;
   /** Skip a directory and every descendant after its scan row is observed. */
   pruneDirectory?: (path: string) => boolean;
+  /** Told every entry named `.git` in an entered directory, whether the pathspec selects it or not. */
+  onGitEntry?: (path: string) => void;
   /** Fail before consuming more raw filesystem rows, including directories. */
   maxScanRows?: number;
 }
@@ -41,9 +43,9 @@ export interface WorktreePath {
  * Every file and symlink under the working tree, as sorted repo-relative
  * paths. Directories are not returned — git tracks files.
  *
- * There is no `.git` directory to skip: the repository lives in SQL. That
- * is the one place this design makes a walk cheaper rather than merely
- * different.
+ * The repository lives in SQL, so a `.git` on disk belongs to another tool.
+ * The walk returns it, for the callers that protect or restore files; those
+ * that list or stage leave it out with `isGitEntry`.
  */
 export function walkWorktree(
   worktree: Worktree,
@@ -119,6 +121,9 @@ export function* walkWorktreeEntriesStream(
     if (excluded.has(entry.path)) {
       if (entry.type === "dir") prunedDirectories.add(entry.path);
       continue;
+    }
+    if (options.onGitEntry !== undefined && `/${relative}`.endsWith("/.git")) {
+      options.onGitEntry(relative);
     }
     if (entry.type === "dir") {
       const outsidePathspec = !pathspec.includesDirectory(relative);

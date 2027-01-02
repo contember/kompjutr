@@ -44,7 +44,8 @@ export function mapAddFailure(
   output: GitCliOutputContext,
 ): GitCliResult | undefined {
   const message = errorMessage(error);
-  if (hasErrorCode(error, "EPATHOUTSIDE") && message !== undefined) {
+  const outside = hasErrorCode(error, "EPATHOUTSIDE") || hasErrorCode(error, "ENESTEDREPO");
+  if (outside && message !== undefined) {
     return gitCliDiagnosticResult("fatal: ", message, "\n", 128, output);
   }
   if (hasErrorCode(error, "EPATHSPEC") && message !== undefined) {

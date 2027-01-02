@@ -6,6 +6,7 @@ import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { MAX_INDEX_PATH_BYTES } from "../../store/schema/schema.js";
 import type { Repository } from "../repository/repository.js";
 import { treeStream } from "../tree/tree-stream.js";
+import { ignoresUntracked, isGitEntry, isRepositoryMark } from "../worktree/git-entries.js";
 import { OpenGitlinks } from "../worktree/gitlinks.js";
 import type { Worktree } from "../worktree/worktree.js";
 import {
@@ -158,7 +159,8 @@ export function* statusStreamInternal(
   const observeUntracked = (candidate: string): void => {
     seed?.observeUntracked(candidate);
     if (untrackedMode === "no" || gitlinks.covers(candidate)) return;
-    const ignored = ignores.ignores(candidate, false);
+    if (isGitEntry(candidate) && !isRepositoryMark(candidate)) return;
+    const ignored = ignoresUntracked(ignores, candidate);
     if (isExcluded(candidate, excludedPaths) || (options.includeIgnored !== true && ignored))
       return;
     requireStatusWorktreePath(candidate);
@@ -182,6 +184,7 @@ export function* statusStreamInternal(
       }
     }
     if (
+      !isGitEntry(path) &&
       (matchesStatusPath(path, options) || matchesStatusPath(candidate, options)) &&
       // git hides a directory standing where the index still has a file; a staged
       // deletion (HEAD only) does not hide it.
@@ -250,7 +253,10 @@ function worktreeEntries(
     includeIgnored: true,
     pruneDirectory:
       allowIgnoredPrune && options.includeIgnored !== true && snapshot.retainsTrackedPaths
-        ? (path) => ignores.ignores(path, true) && !hasTrackedPath(path, snapshot)
+        ? (path) =>
+            !isRepositoryMark(path) &&
+            ignores.ignores(path, true) &&
+            !hasTrackedPath(path, snapshot)
         : undefined,
   });
 }

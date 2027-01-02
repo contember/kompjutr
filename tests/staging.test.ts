@@ -199,7 +199,8 @@ describe("add", () => {
     );
     fixture.git("add", "--", ...specs);
 
-    expect(sourceStatements).toEqual([4, 4]);
+    // The third lookup asks for a `.git` above the named paths.
+    expect(sourceStatements).toEqual([4, 4, 4]);
     expect(indexLines(workspace.repo)).toEqual(gitIndexLines(fixture));
     expect(lsFiles(workspace.repo)).not.toContain("unrelated.txt");
   });
