@@ -87,7 +87,7 @@ export async function applyKompjutr(engine: Engine, op: Op): Promise<Outcome> {
       return cli(git, argv);
     }
     case "clean":
-      await git.clean({ directories: op.directories });
+      await git.clean({ directories: op.directories, paths: op.paths });
       return CLEAN;
     case "snapshot": {
       const parent = await git.revParse({ ref: `${op.ref}^{commit}` });

@@ -174,7 +174,8 @@ export function* statusStreamInternal(
       const directory = ignored
         ? shallowestIgnoredDirectory(path, snapshot.trackedDirs, ignores)
         : shallowestUntrackedDirectory(path, snapshot.trackedDirs);
-      if (directory !== null && matchesStatusPath(directory, options)) {
+      // Git matches a pathspec against a directory's name with its slash.
+      if (directory !== null && matchesStatusPath(`${directory}/`, options)) {
         if (ignored) collapsedIgnored = directory;
         else collapsedUntracked = directory;
         path = `${directory}/`;

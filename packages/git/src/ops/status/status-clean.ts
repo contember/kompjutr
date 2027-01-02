@@ -50,18 +50,23 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
 
   const snapshot = snapshotCleanWorktree(repo, worktree, options, ignores);
   const visible = new Set<string>(snapshot.visible);
-  const ignored = snapshot.ignored;
   const untracked = [...visible].filter((path) => !index.has(path));
-  const kept = [...ignored, ...snapshot.protectedDirectories];
+  const kept = [...snapshot.ignored, ...snapshot.unselected, ...snapshot.protectedDirectories];
   const directories = cleanableDirectories(
     snapshot.directories,
     [...index.keys(), ...kept],
     new Set([...index.values()].flatMap((entry) => (entry.mode === 0o160000 ? [entry.path] : []))),
   );
+  // As in Git, a directory in the place of a tracked file stays with all it holds, unless
+  // something ignored and selected below it makes its content count one by one.
+  const opened = new Set(snapshot.opening.flatMap(ancestorsOf));
+  const replaced = new Set(
+    snapshot.directories.filter((path) => index.has(path) && !opened.has(path)),
+  );
   const entries = minimalCleanEntries([
     ...collapsed.flatMap((entry) => expandAroundKept(entry, untracked, kept)),
     ...directories.map((path) => `${path}/`),
-  ]);
+  ]).filter((entry) => !isWithin(stripSlash(entry), replaced));
   return removeAll(repo, worktree, entries, options);
 }
 
@@ -98,6 +103,10 @@ function expandAroundKept(entry: string, untracked: string[], kept: string[]): s
 interface CleanWorktreeSnapshot {
   visible: string[];
   ignored: string[];
+  /** The ignored directories, and the ignored files the pathspec selects. */
+  opening: string[];
+  /** For each directory below a selected one, a file the pathspec leaves out. */
+  unselected: string[];
   directories: string[];
   protectedDirectories: string[];
 }
@@ -112,7 +121,10 @@ function snapshotCleanWorktree(
   const pathspec = compilePathspecs(options.paths);
   const visible: string[] = [];
   const ignored: string[] = [];
+  const opening: string[] = [];
+  const unselected = new Map<string, string>();
   const directories: string[] = [];
+  const selected = new Set<string>();
   const excludedPaths = relativeExcludeRoots(repo.root, options.excludeRoots);
   const protectedDirectories = [...excludedPaths];
   let retainedPaths = 0;
@@ -150,26 +162,46 @@ function snapshotCleanWorktree(
           );
           retain(path);
           ignored.push(path);
+          opening.push(path);
           protectedDirectories.push(path);
           ignoredRoot = path;
           continue;
         }
-        if (!pathspec.matches(path)) continue;
+        // Git matches a pathspec against a directory's name with its slash.
+        if (!pathspec.matches(`${path}/`)) continue;
         requireStatusCapacity(directories.length, STATUS_MAX_DIRECTORIES, "clean directories");
         retain(path);
         directories.push(path);
+        selected.add(path);
         continue;
       }
-      if (ignoredRoot !== null || !pathspec.matches(path)) continue;
+      if (ignoredRoot !== null) continue;
+      const matches = pathspec.matches(path);
+      if (!matches && !isWithin(path, selected)) continue;
+      const isIgnored = ignores.ignores(path, false);
+      // A file its own name does not select keeps a selected directory from going whole.
+      if (!matches && !isIgnored) {
+        const parent = gitParentPath(path);
+        if (unselected.has(parent)) continue;
+        unselected.set(parent, path);
+      } else if (isIgnored) {
+        ignored.push(path);
+        if (matches) opening.push(path);
+      } else visible.push(path);
       retain(path);
-      if (ignores.ignores(path, false)) ignored.push(path);
-      else visible.push(path);
     }
     const tail = page[page.length - 1];
     if (tail === undefined || page.length < STATUS_WINDOW_ROWS) break;
     after = tail.path;
   }
-  return { visible, ignored, directories, protectedDirectories };
+  return {
+    visible,
+    ignored,
+    opening,
+    unselected: [...unselected.values()],
+    directories,
+    protectedDirectories,
+  };
 }
 
 /** Include empty directories that status cannot report because Git tracks no directories. */
@@ -190,17 +222,17 @@ function cleanableDirectories(
       );
       protectedDirectories.add(directory);
     }
-    if (!protectedDirectories.has(path)) {
-      requireStatusCapacity(
-        protectedDirectories.size,
-        STATUS_MAX_DIRECTORIES,
-        "clean protected directories",
-      );
-      protectedDirectories.add(path);
-    }
   };
   for (const path of protectedPaths) protect(path);
   return directories.filter((path) => !protectedDirectories.has(path) && !isWithin(path, gitlinks));
+}
+
+function ancestorsOf(path: string): string[] {
+  const ancestors: string[] = [];
+  for (let parent = gitParentPath(path); parent !== ""; parent = gitParentPath(parent)) {
+    ancestors.push(parent);
+  }
+  return ancestors;
 }
 
 function isWithin(path: string, roots: ReadonlySet<string>): boolean {
@@ -247,8 +279,8 @@ function stripSlash(path: string): string {
 
 function removeDirectory(repo: Repository, worktree: Worktree, directory: string): void {
   const contents = [
-    ...walkWorktreeEntriesStream(worktree, repo.root, {
-      paths: [directory],
+    // Walked as a root: as a pathspec, a name such as `[slug]` would be a pattern.
+    ...walkWorktreeEntriesStream(worktree, joinPath(repo.root, directory), {
       includeIgnored: true,
       includeDirectories: true,
     }),
@@ -256,8 +288,9 @@ function removeDirectory(repo: Repository, worktree: Worktree, directory: string
   // Directory rows matter on their own: a subtree may hold no file at all.
   const directories = new Set<string>([directory]);
   for (const { path, stat } of contents) {
-    if (stat.type !== "dir") worktree.unlink(joinPath(repo.root, path));
-    else if (path.startsWith(`${directory}/`)) directories.add(path);
+    const inside = `${directory}/${path}`;
+    if (stat.type !== "dir") worktree.unlink(joinPath(repo.root, inside));
+    else directories.add(inside);
   }
   const deepestFirst = [...directories].sort((a, b) => {
     const depth = b.split("/").length - a.split("/").length;
