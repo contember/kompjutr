@@ -2,6 +2,7 @@
 // `add` refuses the repository that holds it. Git would stage a submodule link there.
 
 import { describe, expect, it, vi } from "vitest";
+import { comparePaths } from "../../packages/git/src/common/paths.js";
 import { createEngine, type Engine, type EngineKind } from "../helpers/differential/engine.js";
 import type { Op } from "../helpers/differential/ops.js";
 import { expectAgreement } from "../helpers/differential/run.js";
@@ -248,6 +249,10 @@ describe.each(ENGINES)("an entry named .git, %s", (kind) => {
       writeRepository(engine, "sub");
       await expect(capture(engine, add)).rejects.toMatchObject({ code: "ENESTEDREPO" });
       engine.dispose();
+      const odd = await start(kind, true);
+      write(odd, "sub/.git/HEAD/x", "sub/file");
+      await expect(capture(odd, add)).rejects.toMatchObject({ code: "ENESTEDREPO" });
+      odd.dispose();
     }
   });
 
@@ -263,6 +268,32 @@ describe.each(ENGINES)("an entry named .git, %s", (kind) => {
       engine.dispose();
     }
   });
+});
+
+// The Durable Object builds such a tree from the changed paths and stores no scratch rows.
+it.each<[string, string, string[], boolean, string[]]>([
+  ["at the root", "", [".git/HEAD"], false, ["new"]],
+  ["of an ignored repository", "sub/\n", ["sub/.git/HEAD", "sub/file"], false, ["new"]],
+  ["in a tracked directory", "", ["d/.git/HEAD", "d/file"], false, ["d/file", "new"]],
+  ["without a HEAD", "", ["sub/.git/config", "sub/file"], false, ["new", "sub/file"]],
+  ["beside tracked files only", "", ["sub/.git/HEAD", "sub/file"], true, []],
+])("keeps the fast snapshot with a .git %s", async (_name, rules, files, trackedOnly, added) => {
+  const engine = await start("durable-object", false);
+  engine.write(".gitignore", Buffer.from(rules), false);
+  await engine.git.add({ paths: [".gitignore"] });
+  await engine.git.commit({ message: "rules" });
+  await engine.git.status();
+  write(engine, ...files, "new");
+  const [tree, rows] = await engine.git.withScratchIndex({ name: "scratch" }, (index) => {
+    index.readTree({ tree: "HEAD" });
+    index.add({ paths: [], all: true, trackedOnly });
+    const written = index.writeTree();
+    return [written, engine.database.scalar("SELECT count(*) FROM git_scratch_index_entries")];
+  });
+  expect(rows).toBe(0);
+  const paths = (await engine.git.lsTree({ ref: tree, recursive: true })).map(({ path }) => path);
+  expect(paths).toEqual([".gitignore", "d/t", ...added, "t"].sort(comparePaths));
+  engine.dispose();
 });
 
 it("looks for repositories above new files in one lookup", async () => {

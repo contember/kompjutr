@@ -1,5 +1,6 @@
-import { GitError } from "../../common/errors.js";
+import { GitError, hasErrorCode } from "../../common/errors.js";
 import { gitParentPath, joinPath } from "../../common/paths.js";
+import type { IgnoreMatcher } from "../../ignore/index.js";
 import { gitEntryParent, isGitEntry } from "../worktree/git-entries.js";
 import type { GitlinksAbove } from "../worktree/gitlinks.js";
 import type { Worktree } from "../worktree/worktree.js";
@@ -11,6 +12,21 @@ function refuse(directory: string): never {
     `'${directory}' is another Git repository and cannot be added: ` +
       "submodules are not supported; ignore the directory or remove its .git",
   );
+}
+
+export function ignoredDirectoryTest(ignores: () => IgnoreMatcher): (path: string) => boolean {
+  let fails = false;
+  return (path) => {
+    if (fails) return false;
+    try {
+      return ignores().ignores(path, true);
+    } catch (error) {
+      // Rules past their limits fail the add only once a file needs them.
+      if (!hasErrorCode(error, "E2BIG")) throw error;
+      fails = true;
+      return false;
+    }
+  };
 }
 
 /**

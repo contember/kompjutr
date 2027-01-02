@@ -1,4 +1,4 @@
-import { GitError, hasErrorCode, PathspecNotFoundError } from "../../common/errors.js";
+import { GitError, PathspecNotFoundError } from "../../common/errors.js";
 import { comparePaths, isExcluded, joinPath, relativeExcludeRoots } from "../../common/paths.js";
 import { joinSorted } from "../../common/streams.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
@@ -21,7 +21,7 @@ import {
   walkWorktreeEntriesStream,
 } from "../worktree/worktree-io.js";
 import { isTrackedDirectory, isTrackedPrefix, trackedDirectories } from "./staging-add-index.js";
-import { NestedRepositories } from "./staging-add-nested.js";
+import { ignoredDirectoryTest, NestedRepositories } from "./staging-add-nested.js";
 import {
   type AddIndexSnapshot,
   type AddOperationLimits,
@@ -136,7 +136,7 @@ function runAdd(
   };
   const trackedOnly = all && options.trackedOnly === true;
   let isTracked: ((path: string) => boolean) | undefined;
-  let ignoresFail = false;
+  const isIgnoredDirectory = ignoredDirectoryTest(ignores);
   // Git enters neither an ignored directory nor, for `-u`, an untracked one, unless the
   // index holds a path below it.
   const skipsDirectory = (path: string): boolean => {
@@ -144,17 +144,6 @@ function runAdd(
     if (isTracked(path)) return false;
     if (trackedOnly || isGitEntry(path)) return true;
     return !force && isIgnoredDirectory(path);
-  };
-  const isIgnoredDirectory = (path: string): boolean => {
-    if (ignoresFail) return false;
-    try {
-      return ignores().ignores(path, true);
-    } catch (error) {
-      // Rules past their limits fail the add only once a file needs them.
-      if (!hasErrorCode(error, "E2BIG")) throw error;
-      ignoresFail = true;
-      return false;
-    }
   };
   let pathspec: CompiledPathspecMatcher | undefined;
   pathspec = all ? undefined : compilePathspecs(specs);
@@ -282,7 +271,7 @@ export function applyAdd(
   limits: AddOperationLimits,
   ignores: () => IgnoreMatcher,
   gitlinksAbove: GitlinksAbove,
-  nested: NestedRepositories | undefined,
+  nested: NestedRepositories,
 ): void {
   const isIgnored = (path: string): boolean => !force && ignores().ignores(path, false);
   const excluded = relativeExcludeRoots(repo.root, options.excludeRoots);
@@ -305,7 +294,7 @@ export function applyAdd(
         if (row.right === undefined) {
           if (isGitEntry(row.path) || isExcluded(row.path, excluded)) continue;
           if (isIgnored(row.path)) continue;
-          nested?.staged(row.path);
+          nested.staged(row.path);
         }
         const conflicted = row.right?.conflicted ?? false;
         if (!conflicted && existing !== undefined && indexMatchesStat(existing, row.left.stat)) {
@@ -330,7 +319,7 @@ export function applyAdd(
       sink.remove(row.path);
     }
     flush();
-    nested?.assertNoneStaged();
+    nested.assertNoneStaged();
   });
 }
 

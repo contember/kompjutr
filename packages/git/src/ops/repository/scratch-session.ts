@@ -3,6 +3,7 @@
 // tracker names, and the index rows are never stored. Any other use stores them first.
 
 import { ObjectNotFoundError } from "../../common/errors.js";
+import { isTreeMode } from "../../common/trees.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import type { IndexEntry, IndexSink, IndexStore } from "../../store/index.js";
 import { sharedRepoStoreMutations, writeObjectsOwned } from "../../store/repository/shared.js";
@@ -10,6 +11,7 @@ import type { GitContext } from "../core/context.js";
 import { replaySnapshotOwned } from "../replay/replay-snapshot.js";
 import type { ReplaySnapshotOptions, ReplaySnapshotResult } from "../replay/replay-types.js";
 import { type AddOptions, add, applyAdd } from "../staging/staging-add.js";
+import { ignoredDirectoryTest, NestedRepositories } from "../staging/staging-add-nested.js";
 import { treeAddSources } from "../staging/staging-add-tracker.js";
 import { planSparseTreeBuild, writeSparseTreePlanInBatch } from "../tree/tree-build-sparse.js";
 import { type ReadTreeOptions, readTreeOwned, writeTreeOwned } from "./plumbing.js";
@@ -97,6 +99,24 @@ export class ScratchIndexSession {
     if (sources === null) return false;
     let loaded: IgnoreMatcher | undefined;
     const { worktree } = this.context;
+    const ignores = (): IgnoreMatcher => {
+      loaded ??= loadIgnoreMatcher(worktree, this.repo.root, {});
+      return loaded;
+    };
+    // No gitlink lies above these paths: such a change has no sources here.
+    const gitlinksAbove = () => new Map<string, string>();
+    const isIgnored = ignoredDirectoryTest(ignores);
+    const nested = new NestedRepositories(
+      worktree,
+      this.repo.root,
+      gitlinksAbove,
+      (directory) =>
+        options.trackedOnly === true ||
+        isTreeMode(this.repo.resolveTreePath(pending.tree, directory)?.mode ?? "") ||
+        isIgnored(directory),
+      undefined,
+    );
+    nested.findIn(sources.worktree.map(({ path }) => path));
     applyAdd(
       this.repo,
       worktree,
@@ -106,12 +126,9 @@ export class ScratchIndexSession {
       false,
       (body) => body(changeSink(pending.changes)),
       { worktreeRows: 0 },
-      () => {
-        loaded ??= loadIgnoreMatcher(worktree, this.repo.root, {});
-        return loaded;
-      },
-      () => new Map(),
-      undefined,
+      ignores,
+      gitlinksAbove,
+      nested,
     );
     return true;
   }
