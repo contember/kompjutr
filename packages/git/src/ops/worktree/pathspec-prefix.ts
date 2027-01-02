@@ -56,6 +56,16 @@ export function namesDirectory(raw: string): boolean {
 
 /** The pathspec a command line path names, or null outside the repository. */
 export function resolvePathspec(root: string, cwd: string, input: string): Pathspec | null {
+  const spec = resolveDirectoryPathspec(root, cwd, input);
+  return spec === null ? null : withoutClosingSlash(spec);
+}
+
+/** The same with its closing slash kept, for a caller that must not take a file for it. */
+export function resolveDirectoryPathspec(
+  root: string,
+  cwd: string,
+  input: string,
+): Pathspec | null {
   const absolute = input.startsWith("/");
   const current = absolute ? "" : (relativeTo(root, normalizePath(cwd)) ?? "");
   if (climbsAboveRoot(current, input)) return null;
@@ -63,7 +73,6 @@ export function resolvePathspec(root: string, cwd: string, input: string): Paths
   if (path === null) return null;
   const folder = keptFolder(current, input);
   const literal = path === folder || folder === "" ? folder : `${folder}/`;
-  // Without its closing slash, it also selects a file of that name.
   const resolved = path !== "" && namesDirectory(input) ? `${path}/` : path;
   return GLOB.test(literal) || literal.startsWith(":")
     ? new FolderPathspec(resolved, literal.length)

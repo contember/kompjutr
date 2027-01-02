@@ -143,18 +143,14 @@ describe.each(FOLDERS)("in the folder %s beside %s", (...pair) => {
   });
 });
 
-// In Git `a/`, `a/.` and `.` name a directory, never a file.
+// In Git `a/`, `a/.` and `.` name a directory or a submodule, never a file. Commands that
+// write files must keep to it; for the others `a/` is `a`.
 describe.each(["d", "[d]"])("a closing slash in the folder %s", (cwd) => {
   const cli = (folder: string, ...argv: string[]): Op => ({ op: "cli", cwd: folder, argv });
-  const COMMANDS = [
-    ["add"],
-    ["reset"],
-    ["restore"],
-    ["checkout", "HEAD"],
-    ["restore", "--source=HEAD"],
-  ];
+  const WRITERS = [["restore"], ["checkout", "HEAD"], ["restore", "--source=HEAD"]];
+  const COMMANDS = [["add"], ["reset"], ...WRITERS];
 
-  it.each(COMMANDS)("selects no file, %s %s", async (...command) => {
+  it.each(WRITERS)("selects no file, %s %s", async (...command) => {
     for (const path of ["a/", "a/.", "a/x/..", "gone/", "new/", "sub/", "sub/."]) {
       await expectAgreement({
         start: "init",
@@ -190,6 +186,63 @@ describe.each(["d", "[d]"])("a closing slash in the folder %s", (cwd) => {
       });
     }
   });
+});
+
+describe("a closing slash on a submodule", () => {
+  const cli = (...argv: string[]): Op => ({ op: "cli", cwd: "", argv });
+  const MOVED = cli("checkout", "origin/feature", "--", "sub");
+
+  it.each([
+    [[MOVED], ["reset", "--", "sub/"]],
+    [[], ["checkout", "origin/feature", "--", "sub/"]],
+    [[], ["checkout", "origin/feature", "--", "dir/", "sub/."]],
+    [[write("dir/x.txt", "edited\n")], ["restore", "--", "dir/", "sub/"]],
+    [[], ["restore", "--source=HEAD", "--", "libs/dep/"]],
+    [[], ["add", "--", "sub/"]],
+  ] satisfies [Op[], string[]][])("selects it: %j %j", async (setup, argv) => {
+    await expectAgreement({ start: "clone-gitlinks", setup, ops: [cli(...argv)] });
+  });
+
+  it.each(["local", "durable-object"] as const)("is read, %s", async (engine) => {
+    const world = await createWorld("clone-gitlinks", engine);
+    try {
+      await world.applyKompjutr(MOVED);
+      world.applyGit(MOVED);
+      for (const argv of [
+        ["status", "--porcelain", "--", "sub/"],
+        ["log", "--format=%s", "--", "sub/"],
+        ["ls-files", "--", "sub/"],
+        ["ls-files", "--", "libs/dep/."],
+      ]) {
+        const ours = await world.engine.git.runCli({ argv, cwd: "/" });
+        const theirs = world.mirror.git(...argv);
+        expect(theirs).not.toBe("");
+        expect([argv, ours.stdout.trimEnd()]).toEqual([argv, theirs]);
+      }
+    } finally {
+      await world.dispose();
+    }
+  });
+});
+
+it("looks up a folder with a closing slash without a walk of the tree", async () => {
+  const world = await createWorld("init", "durable-object");
+  try {
+    for (let at = 0; at < 300; at++) await world.applyKompjutr(write(`a/f${at}`, "one\n"));
+    await world.applyKompjutr(write("z/f", "one\n"));
+    await world.applyKompjutr({ op: "addAll" });
+    await world.applyKompjutr({ op: "commit", message: "one" });
+    const rows = async (path: string): Promise<number> => {
+      await world.applyKompjutr(write("z/f", "two\n"));
+      const before = world.engine.rowsReturned();
+      await world.engine.git.runCli({ argv: ["checkout", "HEAD", "--", path], cwd: "/" });
+      return world.engine.rowsReturned() - before;
+    };
+    await rows("z");
+    expect(await rows("z/")).toBeLessThan((await rows("z")) + 20);
+  } finally {
+    await world.dispose();
+  }
 });
 
 it("gives a caller's NUL no meaning", async () => {

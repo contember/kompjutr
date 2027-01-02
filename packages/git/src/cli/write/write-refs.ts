@@ -18,12 +18,16 @@ import type { GitCliHandlers } from "../types.js";
 import { mapLocalMutationFailure, mapPathMutationFailure } from "./write-errors.js";
 import { outputContext } from "./write-output.js";
 import {
+  indexSource,
   moveResetHead,
   requireIndexPaths,
   requireTransactionalWorktree,
   requireTreePaths,
   resolveMutationPaths,
+  resolveRestorePaths,
   runMutation,
+  treeSource,
+  withoutFiles,
   withRepository,
 } from "./write-runtime.js";
 import { abbreviate, subject } from "./write-summary.js";
@@ -130,7 +134,7 @@ export function createGitCliRefWriteHandlers(context: GitContext): RefHandlers {
       return withRepository(context, invocation.cwd, options, (repo) => {
         requireTransactionalWorktree(context, repo);
         const command = invocation.command;
-        const paths = resolveMutationPaths(repo, invocation.cwd, command.paths ?? []);
+        let paths = resolveRestorePaths(repo, invocation.cwd, command.paths ?? []);
         return runMutation(
           context,
           repo,
@@ -155,6 +159,7 @@ export function createGitCliRefWriteHandlers(context: GitContext): RefHandlers {
               return `Switched to a new branch '${command.name}'\n`;
             }
             if (command.ref === undefined) throw new Error("parsed checkout lost its ref");
+            if (paths.length > 0) paths = withoutFiles(paths, [treeSource(repo, command.ref)]);
             checkoutExcluding(
               context,
               repo,
@@ -214,20 +219,25 @@ export function createGitCliRefWriteHandlers(context: GitContext): RefHandlers {
     async restore(invocation, options) {
       return withRepository(context, invocation.cwd, options, (repo) => {
         requireTransactionalWorktree(context, repo);
-        const paths = resolveMutationPaths(repo, invocation.cwd, invocation.command.paths);
+        let paths = resolveRestorePaths(repo, invocation.cwd, invocation.command.paths);
         return runMutation(
           context,
           repo,
           options,
           () => {
             repo.checkout.requireNoOperationState();
+            const { source } = invocation.command;
+            paths = withoutFiles(paths, [
+              indexSource(repo),
+              ...(source === undefined ? [] : [treeSource(repo, source)]),
+            ]);
             const selected = paths.map((path) => path.path);
             const exclusions = nestedRoots(context, repo.root);
-            if (invocation.command.source === undefined) {
+            if (source === undefined) {
               requireIndexPaths(repo, paths);
               checkoutIndexPathsExcluding(repo, context.worktree, selected, exclusions);
             } else {
-              const tree = requireTreePaths(repo, invocation.command.source, paths);
+              const tree = requireTreePaths(repo, source, paths);
               checkoutWorktreePathsExcluding(repo, context.worktree, tree, selected, exclusions);
             }
           },

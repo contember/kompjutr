@@ -10,7 +10,7 @@ import type { Repository } from "../repository/repository.js";
 import { repositoryMutations } from "../repository/repository.js";
 import { type Pathspec, uniquePathspecs } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
-import { compilePathspecs } from "../worktree/worktree-io.js";
+import { compilePathspecs, hasGlobSyntax } from "../worktree/worktree-io.js";
 
 export interface ResetOptions {
   /** Unstage these paths back to `ref`, leaving the working tree alone. */
@@ -116,7 +116,8 @@ function normalizeSpecs(paths: readonly Pathspec[]): Pathspec[] {
       if (typeof raw !== "string") return raw;
       let spec = raw;
       while (spec.startsWith("./")) spec = spec.slice(2);
-      return spec === "." || /^\/+$/.test(spec) ? "" : spec;
+      if (!hasGlobSyntax(spec)) spec = spec.replace(/\/+$/, "");
+      return spec === "." ? "" : spec;
     }),
   );
 }

@@ -7,7 +7,7 @@ import { type IndexSink, type IndexStore, indexScanOwned } from "../../store/ind
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import { type GitlinksAbove, indexGitlinksAbove } from "../worktree/gitlinks.js";
-import { uniquePathspecs, withoutClosingSlash } from "../worktree/pathspec-prefix.js";
+import { uniquePathspecs } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
 import {
   type CompiledPathspecMatcher,
@@ -95,13 +95,7 @@ export function addLiteralPaths(
       throw new GitError("EINVAL", "literal add requires explicit paths");
     }
     compilePathspecs(options.paths);
-    const specs = uniquePathspecs(
-      options.paths.map((raw) => {
-        const spec = withoutClosingSlash(raw);
-        if (spec !== raw) requireDirectory(repo, worktree, pathspecPath(spec));
-        return spec;
-      }),
-    );
+    const specs = uniquePathspecs(options.paths);
     const preflight =
       options.force === true
         ? { ignored: [] }
@@ -346,13 +340,6 @@ function preflightLiteralAdd(
   }
   ignored.sort(comparePaths);
   return { ignored, ignores };
-}
-
-/** In Git `a/` selects no file `a`, neither on disk nor in the index. */
-function requireDirectory(repo: Repository, worktree: Worktree, path: string): void {
-  const stat = worktree.stat(joinPath(repo.root, path));
-  const isFile = stat === null ? literalSelectionIsExactTracked(repo, path) : stat.type !== "dir";
-  if (isFile) throw new PathspecNotFoundError(path);
 }
 
 function literalSelectionIsExactTracked(repo: Repository, spec: string): boolean {

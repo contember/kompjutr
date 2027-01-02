@@ -4,6 +4,7 @@ export {
   hasGlobSyntax,
   type Pathspec,
   pathspecPath,
+  resolveDirectoryPathspec,
   resolvePathspec,
   withoutClosingSlash,
 } from "./pathspec-prefix.js";

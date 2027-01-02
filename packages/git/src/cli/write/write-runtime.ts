@@ -1,4 +1,5 @@
 import { GitError, hasErrorCode } from "../../common/errors.js";
+import { isTreeMode } from "../../common/objects.js";
 import { stageZero } from "../../ops/checkout/checkout.js";
 import { type GitContext, openRepository } from "../../ops/core/context.js";
 import { requireSharedMutationScope } from "../../ops/core/mutation-scope.js";
@@ -10,8 +11,11 @@ import { repositoryMutations } from "../../ops/repository/repository.js";
 import { treeStream } from "../../ops/tree/tree-stream.js";
 import {
   type Pathspec,
+  pathspecPath,
   requirePathspecsMatched,
+  resolveDirectoryPathspec,
   resolvePathspec,
+  withoutClosingSlash,
 } from "../../ops/worktree/worktree-io.js";
 import { promisorFetchFailure } from "../network/network-output.js";
 import { boundedPublishedGitCliResult, gitCliResult } from "../result.js";
@@ -78,10 +82,11 @@ export function resolveMutationPaths(
   repo: Repository,
   cwd: string,
   inputs: readonly string[],
+  resolve: typeof resolvePathspec = resolvePathspec,
 ): ResolvedAddPath[] {
   const paths: ResolvedAddPath[] = [];
   for (const input of inputs) {
-    const path = resolvePathspec(repo.root, cwd, input);
+    const path = resolve(repo.root, cwd, input);
     if (path === null) {
       throw new GitError(
         "EPATHOUTSIDE",
@@ -91,6 +96,45 @@ export function resolveMutationPaths(
     paths.push({ input, path });
   }
   return paths;
+}
+
+/** As `resolveMutationPaths`, for a command that writes files: see `withoutFiles`. */
+export function resolveRestorePaths(
+  repo: Repository,
+  cwd: string,
+  inputs: readonly string[],
+): ResolvedAddPath[] {
+  return resolveMutationPaths(repo, cwd, inputs, resolveDirectoryPathspec);
+}
+
+export type PathSource = (path: string) => string | null;
+
+export function treeSource(repo: Repository, ref: string): PathSource {
+  const tree = repo.readCommit(checkoutCommit(repo, ref)).tree;
+  return (path) => repo.resolveTreePath(tree, path)?.mode ?? null;
+}
+
+export function indexSource(repo: Repository): PathSource {
+  return (path) => repo.checkout.indexGet(path)?.mode.toString(8) ?? null;
+}
+
+/**
+ * In Git `a/` names a directory or a submodule. Where a source holds a file `a`, the slash
+ * stays, so that the file is not written over a directory in its place.
+ */
+export function withoutFiles(
+  paths: readonly ResolvedAddPath[],
+  sources: readonly PathSource[],
+): ResolvedAddPath[] {
+  return paths.map((path) => {
+    const spec = withoutClosingSlash(path.path);
+    if (spec === path.path) return path;
+    const isFile = sources.some((source) => {
+      const mode = source(pathspecPath(spec));
+      return mode !== null && mode !== "160000" && !isTreeMode(mode);
+    });
+    return isFile ? path : { input: path.input, path: spec };
+  });
 }
 
 export function requireTreePaths(
