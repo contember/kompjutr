@@ -135,6 +135,7 @@ function runAdd(
     return loadedIgnores;
   };
   const trackedOnly = all && options.trackedOnly === true;
+  const excluded = relativeExcludeRoots(repo.root, options.excludeRoots);
   let isTracked: ((path: string) => boolean) | undefined;
   const isIgnoredDirectory = ignoredDirectoryTest(ignores);
   // Git enters neither an ignored directory nor, for `-u`, an untracked one, unless the
@@ -142,7 +143,7 @@ function runAdd(
   const skipsDirectory = (path: string): boolean => {
     isTracked ??= trackedDirectories(index);
     if (isTracked(path)) return false;
-    if (trackedOnly || isGitEntry(path)) return true;
+    if (trackedOnly || isGitEntry(path) || isExcluded(path, excluded)) return true;
     return !force && isIgnoredDirectory(path);
   };
   let pathspec: CompiledPathspecMatcher | undefined;
@@ -150,7 +151,6 @@ function runAdd(
   const names = specs.map(pathspecPath);
   const gitlinksAbove = indexGitlinksAbove(index);
   if (!all) assertOutsideGitlinks(gitlinksAbove, names);
-  const excluded = relativeExcludeRoots(repo.root, options.excludeRoots);
   const nested = new NestedRepositories(
     worktree,
     repo.root,
@@ -235,7 +235,7 @@ function runAdd(
 
   const walked = walkWorktreeEntriesStream(worktree, repo.root, {
     pathspec,
-    excludeRoots: options.excludeRoots,
+    // Not the nested roots: what is tracked in them, or in their place, is this repository's.
     includeIgnored: true,
     pruneDirectory: skipsDirectory,
     onGitEntry: (path) => nested.inspect(gitEntryParent(path)),
@@ -427,7 +427,6 @@ function assertPathspecsMatch(
   if (globSpecs.length > 0) {
     const matchers = globSpecs.map((spec) => compilePathspecs([spec]));
     const matched = matchers.map(() => false);
-    const excluded = relativeExcludeRoots(repo.root, excludeRoots);
     const check = (path: string): void => {
       for (let index = 0; index < matchers.length; index++) {
         if (matched[index]) continue;
@@ -439,7 +438,7 @@ function assertPathspecsMatch(
       if (indexRows++ >= ADD_MAX_ROWS_PER_STREAM) {
         throw new GitError("E2BIG", `add index scan exceeds ${ADD_MAX_ROWS_PER_STREAM} rows`);
       }
-      if (!isExcluded(entry.path, excluded)) check(entry.path);
+      check(entry.path);
       if (matched.every(Boolean)) break;
     }
     if (!matched.every(Boolean)) {
