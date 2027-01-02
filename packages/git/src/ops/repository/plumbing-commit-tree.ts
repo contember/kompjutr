@@ -1,6 +1,7 @@
 import { CorruptError, GitError, ObjectNotFoundError } from "../../common/errors.js";
 import type { Person } from "../../common/objects.js";
 import { withGitMutationGuard } from "../../store/core/mutation-guard.js";
+import { sharedRepoStoreMutations } from "../../store/repository/shared.js";
 import type { GitContext, GitIdentity } from "../core/context.js";
 import {
   type CommitIdentities,
@@ -66,6 +67,8 @@ export function commitTreeOwned(
       const identities = resolveIdentity(context, repo, options);
       const identityBytes = validateCommitIdentities(identities);
       requireCommitTreeInputBytes(input.bytes, identityBytes);
+      // The tree may be old and unreachable, and no ref names the commit yet.
+      sharedRepoStoreMutations(repo.store).objectTableOwned().freshenTreeClosure(tree);
       return writeUnpublishedCommitFromTree(repo, tree, {
         message: input.message,
         parent,

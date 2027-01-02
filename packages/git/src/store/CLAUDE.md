@@ -108,7 +108,8 @@ Phases are `roots`, `mark`, `loose`, `packs`, `finish`; the loose and pack
 phases classify and sweep in the same page. Sweep eligibility is 14 days after
 stable classification. Writing an object that is already stored starts them again,
 and code that names a stored object without writing it calls `ObjectTable.freshen`
-(`objects/objects-freshen.ts`).
+(`objects/objects-freshen.ts`). `commitTree` restarts them for its whole tree, not
+for its parents.
 
 Pack code derives from dgit (MIT). Keep the attribution headers when splitting
 or moving it. `../diff/` is a separate LGPL boundary.

@@ -19,6 +19,7 @@ import type {
   OwnedObjectBatch,
 } from "../core/contracts.js";
 import type { PackStore } from "../pack/packs.js";
+import { ensureTreeClosure } from "../trees/tree-closure.js";
 import { createObjectWriteBatch, writeObjects } from "./objects-batch.js";
 import { freshenNamedObjects, freshenTree } from "./objects-freshen.js";
 import {
@@ -184,6 +185,13 @@ export class ObjectTable {
 
   freshenTree(tree: string): boolean {
     return freshenTree(this.#context, tree);
+  }
+
+  /** `freshenTree` for a tree not projected yet; a missing one throws if it has to be read. */
+  freshenTreeClosure(tree: string): void {
+    if (this.freshenTree(tree)) return;
+    ensureTreeClosure(this.#context.db, this.#context.repoId, this.#context.trees, [tree]);
+    this.freshenTree(tree);
   }
 
   /**
