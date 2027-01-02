@@ -575,4 +575,51 @@ describe("public maintenance lifecycle", () => {
       expect(read.bytes).toEqual(file.data);
     },
   );
+
+  it.each<[string, "loose" | "packed", "tree" | "scratch"]>([
+    ["tree", "loose", "tree"],
+    ["tree", "packed", "tree"],
+    ["tree through a scratch index", "loose", "scratch"],
+  ])("keeps an old unreachable %s a new commit names, %s", async (_name, kind, names) => {
+    const storage = new SqliteTestStorage();
+    const clock = new CountingClock(1_800_000_000_000);
+    const dir = "/repo";
+    const { git } = runtime(storage, clock);
+    await createCommittedRepository(storage, clock);
+    const database = new SqliteGitDatabase(inspect(storage));
+    const store = database.openCheckout(database.findCheckout(dir) ?? expect.fail("no checkout"));
+    const file = blobObject("second\n");
+    const below = treeObject([{ mode: "100644", name: "a.txt", oid: file.oid }]);
+    const root = treeObject([{ mode: "40000", name: "d", oid: below.oid }]);
+    const kept = [file, below, root];
+    const other = blobObject("other\n");
+    // Each in a pack of its own: what keeps one must not keep the next by chance.
+    for (const object of [...kept, other]) {
+      if (kind === "packed") await store.packs.ingest(slices(packOf([object]), 1024));
+      else store.write(object.type, object.data);
+    }
+    const sweep = async () => {
+      for (let step = 0; step < 200; step++) {
+        const result = await runtime(storage, clock).git.maintenance({ dir });
+        if (result.status === "complete") return;
+      }
+      throw new Error("maintenance did not complete");
+    };
+    await sweep();
+    clock.value += GC_GRACE_MS + 1;
+
+    const options = { message: "new", tree: root.oid };
+    const commit =
+      names === "scratch"
+        ? await git.withScratchIndex({ dir, name: "s" }, (index) => index.commitTree(options))
+        : await git.commitTree({ dir, ...options });
+    await sweep();
+    await git.updateRef({ dir, ref: "refs/checkpoints/one", value: commit });
+    const reopened = new SqliteGitDatabase(inspect(storage));
+    const after = reopened.openCheckout(reopened.findCheckout(dir) ?? expect.fail("no checkout"));
+    for (const object of kept) expect(after.read(object.oid)?.data).toEqual(object.data);
+    expect(after.read(other.oid)).toBeNull();
+    // The sweep after the ref walks the whole history again.
+    await sweep();
+  });
 });
