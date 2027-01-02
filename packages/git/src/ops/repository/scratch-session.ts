@@ -111,6 +111,7 @@ export class ScratchIndexSession {
         return loaded;
       },
       () => new Map(),
+      undefined,
     );
     return true;
   }

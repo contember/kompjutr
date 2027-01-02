@@ -3,6 +3,7 @@ import { comparePaths, gitParentPath } from "../../common/paths.js";
 import type { SparseWorkspaceRow, SparseWorkspaceSource } from "../../store/core/contracts.js";
 import type { IndexEntry } from "../../store/index.js";
 import type { Repository } from "../repository/repository.js";
+import { isRepositoryMark } from "../worktree/git-entries.js";
 import { hydrateSparseCandidates, sparseCandidatePaths } from "../worktree/sparse-candidates.js";
 import type { WorktreePath } from "../worktree/worktree-io.js";
 import type { AddSources } from "./staging-add.js";
@@ -65,7 +66,7 @@ function trackedRows(rows: readonly SparseWorkspaceRow[]): TrackedAddSources {
 /**
  * The same candidates against `tree` in place of the checkout's index, for a scratch
  * index loaded from it. Null also where a gitlink changed or a new file lies below one,
- * which only the stored rows can tell apart.
+ * which only the stored rows can tell apart, and where another repository has to be refused.
  */
 export function treeAddSources(
   repo: Repository,
@@ -102,7 +103,9 @@ export function treeAddSources(
       const parents = hydrateSparseCandidates(repo, source, baseline, tree, sorted);
       if (parents === null || parents.some((row) => row.current?.mode === "160000")) return null;
     }
-    return { index: addIndexSource(entries, undefined), worktree: trackedRows(rows).worktree };
+    const { worktree } = trackedRows(rows);
+    if (worktree.some((row) => isRepositoryMark(row.path))) return null;
+    return { index: addIndexSource(entries, undefined), worktree };
   } catch (error) {
     if (hasErrorCode(error, "E2BIG")) return null;
     throw error;

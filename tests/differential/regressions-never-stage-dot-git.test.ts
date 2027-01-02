@@ -191,13 +191,16 @@ describe.each(ENGINES)("an entry named .git, %s", (kind) => {
   });
 
   it("stops an add of its exact name that is a glob too", async () => {
-    for (const [name, other] of [
+    for (const [name, other, repository = name] of [
       ["a*b", "a1b"],
       ["s?b", "sub"],
       ["[slug]", "s"],
+      ["d//a*b", "d/a1b"],
+      ["d/./a*b", "d/a1b"],
+      ["[slug]", "s", "[slug]/x[1]"],
     ] as const) {
       const engine = await start(kind, true);
-      writeRepository(engine, name);
+      writeRepository(engine, repository);
       write(engine, other);
       await expect(engine.git.add({ paths: [name] })).rejects.toMatchObject({
         code: "ENESTEDREPO",
@@ -231,16 +234,34 @@ describe.each(ENGINES)("an entry named .git, %s", (kind) => {
     engine.dispose();
   });
 
-  it("stops an add into a scratch index", async () => {
-    const engine = await start(kind, true);
-    writeRepository(engine, "sub");
-    const capture = engine.git.withScratchIndex({ name: "scratch" }, (index) => {
+  const capture = (engine: Engine, add: { paths: string[]; all?: boolean }): Promise<string> =>
+    engine.git.withScratchIndex({ name: "scratch" }, (index) => {
       index.readTree({ tree: "HEAD" });
-      index.add({ paths: ["."], all: true });
+      index.add(add);
       return index.writeTree();
     });
-    await expect(capture).rejects.toMatchObject({ code: "ENESTEDREPO" });
-    engine.dispose();
+  const captures = [{ paths: [], all: true }, { paths: ["."], all: true }, { paths: ["."] }];
+
+  it("stops an add into a scratch index", async () => {
+    for (const add of captures) {
+      const engine = await start(kind, true);
+      writeRepository(engine, "sub");
+      await expect(capture(engine, add)).rejects.toMatchObject({ code: "ENESTEDREPO" });
+      engine.dispose();
+    }
+  });
+
+  it("is left out of a tree written through a scratch index", async () => {
+    for (const add of captures) {
+      const engine = await start(kind, true);
+      engine.write(".gitignore", Buffer.from("sub/\n"), false);
+      writeRepository(engine, "sub");
+      write(engine, ".git/HEAD", ".git/config", "d/.git/config", "new");
+      const tree = await capture(engine, add);
+      const files = await engine.git.lsTree({ ref: tree, recursive: true });
+      expect(files.map(({ path }) => path)).toEqual([".gitignore", "d/t", "new", "t"]);
+      engine.dispose();
+    }
   });
 });
 
@@ -253,6 +274,26 @@ it("looks for repositories above new files in one lookup", async () => {
   expect(stat.mock.calls.length).toBeLessThan(10);
   expect((await engine.git.lsFiles()).length).toBe(302);
   engine.dispose();
+});
+
+it("reads less of a .git at the root when it is ignored", async () => {
+  const entriesRead = async (rules: string): Promise<number> => {
+    const engine = await start("local", true);
+    engine.write(".gitignore", Buffer.from(rules), false);
+    write(engine, ".git/HEAD", ".git/objects/x");
+    let read = 0;
+    const scan = engine.worktree.scanStream.bind(engine.worktree);
+    vi.spyOn(engine.worktree, "scanStream").mockImplementation(function* (...args) {
+      for (const entry of scan(...args)) {
+        if (entry.path.includes("/.git/")) read++;
+        yield entry;
+      }
+    });
+    expect((await engine.git.status()).map(({ path }) => path)).toEqual([".gitignore"]);
+    engine.dispose();
+    return read;
+  };
+  expect(await entriesRead(".git\n")).toBeLessThan(await entriesRead("other\n"));
 });
 
 describe("as in Git", () => {

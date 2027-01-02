@@ -172,7 +172,6 @@ function runAdd(
       (isTracked?.(path) ?? isTrackedDirectory(index, path)) ||
       (!force && isIgnoredDirectory(path)),
     pathspec,
-    specs,
   );
   if (!all && pathspec !== undefined) {
     const selected =
@@ -283,7 +282,7 @@ export function applyAdd(
   limits: AddOperationLimits,
   ignores: () => IgnoreMatcher,
   gitlinksAbove: GitlinksAbove,
-  nested: NestedRepositories,
+  nested: NestedRepositories | undefined,
 ): void {
   const isIgnored = (path: string): boolean => !force && ignores().ignores(path, false);
   const excluded = relativeExcludeRoots(repo.root, options.excludeRoots);
@@ -306,7 +305,7 @@ export function applyAdd(
         if (row.right === undefined) {
           if (isGitEntry(row.path) || isExcluded(row.path, excluded)) continue;
           if (isIgnored(row.path)) continue;
-          nested.staged(row.path);
+          nested?.staged(row.path);
         }
         const conflicted = row.right?.conflicted ?? false;
         if (!conflicted && existing !== undefined && indexMatchesStat(existing, row.left.stat)) {
@@ -331,7 +330,7 @@ export function applyAdd(
       sink.remove(row.path);
     }
     flush();
-    nested.assertNoneStaged();
+    nested?.assertNoneStaged();
   });
 }
 
