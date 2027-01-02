@@ -1,20 +1,9 @@
 import { GitError, hasErrorCode, PathspecNotFoundError } from "../../common/errors.js";
-import {
-  comparePaths,
-  gitParentPath,
-  isExcluded,
-  joinPath,
-  relativeExcludeRoots,
-} from "../../common/paths.js";
+import { comparePaths, isExcluded, joinPath, relativeExcludeRoots } from "../../common/paths.js";
 import { joinSorted } from "../../common/streams.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { applyIndexOwned } from "../../store/checkout/checkout.js";
-import {
-  type IndexScanOptions,
-  type IndexSink,
-  type IndexStore,
-  indexScanOwned,
-} from "../../store/index.js";
+import { type IndexSink, type IndexStore, indexScanOwned } from "../../store/index.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import { type GitlinksAbove, indexGitlinksAbove } from "../worktree/gitlinks.js";
@@ -30,6 +19,7 @@ import {
   type WorktreePath,
   walkWorktreeEntriesStream,
 } from "../worktree/worktree-io.js";
+import { isTrackedPrefix, trackedDirectories } from "./staging-add-index.js";
 import {
   type AddIndexSnapshot,
   type AddOperationLimits,
@@ -461,39 +451,5 @@ function assertPathspecsMatch(
     if (stat !== null) continue;
     if (isTrackedPrefix(index, path)) continue;
     throw new PathspecNotFoundError(path);
-  }
-}
-
-/** A test for directories that hold a tracked path; it asks the index past the bounded set. */
-function trackedDirectories(index: IndexStore): (path: string) => boolean {
-  const directories = new Set<string>();
-  for (const { path } of indexScanOwned(index)) {
-    let parent = gitParentPath(path);
-    while (parent !== "" && !directories.has(parent)) {
-      if (directories.size >= ADD_MAX_ROWS_PER_STREAM)
-        return (path) => isTrackedDirectory(index, path);
-      directories.add(parent);
-      parent = gitParentPath(parent);
-    }
-  }
-  return (path) => directories.has(path);
-}
-
-/** Whether the index holds a path below this one; the scan starts past siblings such as `a-b`. */
-function isTrackedDirectory(index: IndexStore, path: string): boolean {
-  return hasIndexRow(index, { prefix: path, after: { path: `${path}/`, stage: 3 }, pageSize: 1 });
-}
-
-/** Whether the index holds the path, or one below it. */
-function isTrackedPrefix(index: IndexStore, path: string): boolean {
-  return hasIndexRow(index, { prefix: path, pageSize: 1 });
-}
-
-function hasIndexRow(index: IndexStore, options: IndexScanOptions): boolean {
-  const entries = indexScanOwned(index, options);
-  try {
-    return entries.next().done !== true;
-  } finally {
-    entries.return?.();
   }
 }
