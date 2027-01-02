@@ -93,12 +93,14 @@ export function identifyRmWorktree(
 /** Ancestors of selected paths, and those a surviving worktree entry keeps. */
 export interface RmPrunePlan {
   directories: Set<string>;
+  /** Candidates the walk met as real directories; a path through a symlink is not one. */
+  present: Set<string>;
   blocked: Set<string>;
   overflow: boolean;
 }
 
 export function newRmPrunePlan(): RmPrunePlan {
-  return { directories: new Set(), blocked: new Set(), overflow: false };
+  return { directories: new Set(), present: new Set(), blocked: new Set(), overflow: false };
 }
 
 /** Git reports the overflow only after pathspec and safety errors, so it is recorded here. */
@@ -139,7 +141,10 @@ export function* rmWorktreeRemovals(
   }
   const observe = (entry: WorktreePath, removed: boolean): void => {
     if (removed && entry.stat.type !== "dir") return;
-    if (entry.stat.type === "dir" && plan.directories.has(entry.path)) return;
+    if (entry.stat.type === "dir" && plan.directories.has(entry.path)) {
+      plan.present.add(entry.path);
+      return;
+    }
     // The entry blocks itself too: a file may stand where a selected path had a directory.
     blockRmPrune(plan, entry.path);
   };
@@ -175,7 +180,7 @@ export function* rmWorktreeRemovals(
 /** Unblocked candidate directories, deepest first. */
 export function prunedRmDirectories(plan: RmPrunePlan): string[] {
   const pruned: string[] = [];
-  for (const directory of plan.directories) {
+  for (const directory of plan.present) {
     if (plan.blocked.has(directory)) continue;
     pruned.push(directory);
   }

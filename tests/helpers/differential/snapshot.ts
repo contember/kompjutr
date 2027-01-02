@@ -63,9 +63,11 @@ export function kompjutrOperation(engine: Engine): Operation {
   return openRepository(probe(engine), "/").checkout.readOperationState()?.kind ?? null;
 }
 
+/** `unmade` names directories git makes and kompjutr does not; one that is empty is left out. */
 export async function snapshotKompjutr(
   engine: Engine,
   origin: GitFixture | null,
+  unmade: readonly string[] = [],
 ): Promise<Snapshot> {
   const repo = openRepository(probe(engine), "/");
   let head: string | null = null;
@@ -94,7 +96,7 @@ export async function snapshotKompjutr(
       status.exitCode === 0
         ? status.stdout.trimEnd()
         : `exit ${status.exitCode}: ${status.stderr.trimEnd()}`,
-    worktree: engine.read(),
+    worktree: withoutEmpty(engine.read(), unmade),
     operation: repo.checkout.readOperationState()?.kind ?? null,
     upstreams: await kompjutrUpstreams(engine, refs),
     originRefs: origin === null ? [] : gitRefs(origin),
@@ -132,7 +134,6 @@ function localBranches(refs: string[]): string[] {
     .map((name) => name.slice("refs/heads/".length));
 }
 
-/** `unmade` names directories git makes and kompjutr does not; one that is empty is left out. */
 export function snapshotGit(
   fixture: GitFixture,
   origin: GitFixture | null,

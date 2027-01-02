@@ -52,13 +52,14 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
   const visible = new Set<string>(snapshot.visible);
   const ignored = snapshot.ignored;
   const untracked = [...visible].filter((path) => !index.has(path));
+  const kept = [...ignored, ...snapshot.protectedDirectories];
   const directories = cleanableDirectories(
     snapshot.directories,
-    [...index.keys(), ...ignored, ...snapshot.protectedDirectories],
+    [...index.keys(), ...kept],
     new Set([...index.values()].flatMap((entry) => (entry.mode === 0o160000 ? [entry.path] : []))),
   );
   const entries = minimalCleanEntries([
-    ...collapsed.flatMap((entry) => expandAroundIgnored(entry, untracked, ignored)),
+    ...collapsed.flatMap((entry) => expandAroundKept(entry, untracked, kept)),
     ...directories.map((path) => `${path}/`),
   ]);
   return removeAll(repo, worktree, entries, options);
@@ -77,13 +78,13 @@ function untrackedEntries(repo: Repository, worktree: Worktree, options: StatusO
 }
 
 /**
- * A directory that holds an ignored file cannot go as a unit, so replace
- * it with the entries one level down and try again there.
+ * A directory that holds an ignored file or a nested repository cannot go as a
+ * unit, so replace it with the entries one level down and try again there.
  */
-function expandAroundIgnored(entry: string, untracked: string[], ignored: string[]): string[] {
+function expandAroundKept(entry: string, untracked: string[], kept: string[]): string[] {
   if (!entry.endsWith("/")) return [entry];
   const prefix = entry;
-  if (!ignored.some((path) => path.startsWith(prefix))) return [entry];
+  if (!kept.some((path) => path.startsWith(prefix))) return [entry];
   const children = new Set<string>();
   for (const path of untracked) {
     if (!path.startsWith(prefix)) continue;
@@ -91,7 +92,7 @@ function expandAroundIgnored(entry: string, untracked: string[], ignored: string
     const slash = rest.indexOf("/");
     children.add(slash === -1 ? path : `${prefix}${rest.slice(0, slash)}/`);
   }
-  return [...children].flatMap((child) => expandAroundIgnored(child, untracked, ignored));
+  return [...children].flatMap((child) => expandAroundKept(child, untracked, kept));
 }
 
 interface CleanWorktreeSnapshot {

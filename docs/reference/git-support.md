@@ -388,7 +388,8 @@ is a working-tree directory also throws `EISDIR`, even with `force`. A gitlink
 counts as present while its directory is missing, so an update of it staged over
 HEAD needs `force`, and so does content in its directory. Its directory stays in
 either case; Git deletes the content under `force`. A gitlink at the root of a
-registered nested repository matches no pathspec. Removal and
+registered nested repository matches no pathspec. Nothing is removed through a
+symlink that stands for a parent directory. Removal and
 index updates are atomic. Empty parent directories are pruned, but untracked
 contents are retained. Symlinks are removed without following their targets.
 The native client never removes index entries or working-tree paths beneath a
@@ -433,7 +434,8 @@ gitlink gets its index row and no directory; a switch that drops it leaves an
 existing directory in place. A switch without `force` refuses over a file in a
 gitlink's place, which Git overwrites, and over a staged file below a gitlink it
 brings, where Git keeps both in one index. No checkout or hard reset may change
-a gitlink at the root of a registered nested repository (`ECHECKOUTFAIL`). An index written by 0.1.15 or older has no row for
+a gitlink at or above the root of a registered nested repository
+(`ECHECKOUTFAIL`). An index written by 0.1.15 or older has no row for
 a gitlink that checkout skipped, which reads as a staged removal; `reset` brings
 it back.
 
@@ -1031,8 +1033,10 @@ cannot be materialised and fails atomically with `EUNSUPPORTED`.
 
 Conflicts write index stages 1–3 plus marker bytes. A file/directory conflict
 also relocates the file side to a collision-checked `~<label>` path. A merge that
-has to change a gitlink, a fast-forward one included, is refused with
-`EUNSUPPORTED` before anything changes; `checkout` of the same commit works.
+has to add or change a gitlink, a fast-forward one included, is refused with
+`EUNSUPPORTED` before anything changes; `checkout` of the same commit works. One
+that drops a gitlink is refused (`ECHECKOUTFAIL`) while its directory holds
+content, where Git leaves the directory.
 The strict argv runner admits only `merge --continue` and `merge --abort`; merge
 start remains available only through the typed API and pull orchestration.
 
@@ -1075,7 +1079,7 @@ commits them with the operation's message and identities.
 | `--update-refs` | — | ✘ only the checked-out branch is published |
 | `--keep-empty`, `--no-ff` | — | ✘ fixed empty-commit and fast-forward policy |
 | `-X <strategy-option>` | — | ✘ one built-in three-way strategy |
-| `--autostash` | — | ✘ the start requires a clean index and worktree |
+| `--autostash` | — | ✘ the start requires a clean index and worktree; a changed gitlink counts, which Git ignores |
 
 Restrictions, each a stable error rather than a fallback:
 
