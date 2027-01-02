@@ -56,6 +56,7 @@ async function repository(composition: "Durable Object" | "local") {
           workspace.filesystem.writeFiles([{ path, bytes: utf8.encode(text) }]),
         // A fresh database reads storage, never a warm object cache.
         database: () => new SqliteGitDatabase(db),
+        storage,
       };
     }
     const fixture = localFixture();
@@ -69,9 +70,10 @@ async function repository(composition: "Durable Object" | "local") {
       git: workspace.git,
       write: (path: string, text: string) => writeFileSync(join(fixture.root, path), text),
       database: () => workspace.gitDatabase,
+      storage: null,
     };
   };
-  const { dir, git, write, database } = open();
+  const { dir, git, write, database, storage } = open();
   const store = (): CheckoutStore => {
     const opened = database();
     return opened.openCheckout(opened.findCheckout(dir) ?? expect.fail("no checkout"));
@@ -102,7 +104,7 @@ async function repository(composition: "Durable Object" | "local") {
   };
   const stored = (objects: readonly StoredObject[]) =>
     objects.filter(({ oid }) => store().typeAndSize(oid) !== null).map(({ oid }) => oid);
-  return { clock, dir, git, head, store, put, sweep, until, stored };
+  return { clock, dir, git, storage, head, store, put, sweep, until, stored };
 }
 
 const oids = (objects: readonly StoredObject[]) => objects.map(({ oid }) => oid);
@@ -317,9 +319,86 @@ it("keeps the history of an old parent that shares a pack with a reachable objec
   await repo.sweep();
 });
 
+it.each(["loose", "packed"] as const)(
+  "keeps what a commit names that is written again and shares a pack with a reachable object: %s",
+  async (kind) => {
+    const { clock, dir, git, ...repo } = await repository("Durable Object");
+    const twin = await repository("Durable Object");
+    const old = history(2);
+    const { root, objects } = snapshot("old tree\n");
+    const content = [...old.objects, ...objects];
+    await repo.put(kind, content);
+    await twin.put("loose", content);
+    await repo.sweep();
+    clock.value += GC_GRACE_MS + 1;
+    twin.clock.value = clock.value;
+    const options = { dir, message: "new", tree: root.oid, parent: [old.tip.oid] };
+    const oid = await twin.git.commitTree(options);
+    const reachable = blobObject("reachable\n");
+    const same = twin.store().read(oid) ?? expect.fail("no commit");
+    await repo.store().packs.ingest(slices(packOf([reachable, same]), 1024));
+    await git.updateRef({ dir, ref: "refs/tags/blob", value: reachable.oid });
+
+    expect(await git.commitTree(options)).toBe(oid);
+    await repo.sweep();
+    await git.updateRef({ dir, ref: "refs/checkpoints/one", value: oid });
+    expect(repo.stored(content)).toEqual(oids(content));
+    await repo.sweep();
+  },
+);
+
+it("spends one step of a call on each page of recent packs, whatever packs are empty", async () => {
+  const repo = await repository("Durable Object");
+  const victim = blobObject("victim\n");
+  await repo.put("packed", [victim]);
+  await repo.sweep();
+  repo.clock.value += GC_GRACE_MS + 1;
+  for (let pack = 0; pack < 70; pack++) await repo.store().packs.ingest(slices(packOf([]), 1024));
+  const histogram = new Map<string, number>();
+  if (repo.storage === null) throw new Error("no storage");
+  repo.storage.histogram = histogram;
+  await repo.sweep();
+  const reads = [...histogram].filter(([sql]) => sql.includes("maintenance-recent-pack-entries"));
+  expect(reads).toEqual([]);
+  expect(repo.stored([victim])).toEqual([]);
+});
+
+it.each(["loose", "packs"] as const)(
+  "restarts a sweep that an older version left in %s, once",
+  async (phase) => {
+    const repo = await repository("Durable Object");
+    const { clock, dir, git, storage } = repo;
+    if (storage === null) throw new Error("no storage");
+    const kind = phase === "packs" ? "packed" : "loose";
+    const old = history(2);
+    await repo.put(kind, old.objects);
+    await repo.sweep();
+    clock.value += GC_GRACE_MS + 1;
+    const tree = `${repo.head}^{tree}`;
+    const commit = await git.commitTree({ dir, message: "new", tree, parent: [old.tip.oid] });
+    await repo.until(phase);
+    // What 0.1.17 leaves: marks of reachable objects only, and no record of the walk.
+    storage.db.exec(`DELETE FROM git_maintenance_objects WHERE source_mask & 256;
+      DELETE FROM git_meta WHERE key = 'maintenance_recent_walk'`);
+    const epoch = () =>
+      storage.db.prepare("SELECT root_epoch FROM git_maintenance_control").get()?.root_epoch;
+    const before = Number(epoch());
+
+    repo.store();
+    expect(epoch()).toBe(before + 1);
+    repo.store();
+    expect(epoch()).toBe(before + 1);
+    await repo.sweep();
+    await git.updateRef({ dir, ref: "refs/checkpoints/one", value: commit });
+    expect(repo.stored(old.objects)).toEqual(oids(old.objects));
+  },
+);
+
 it("walks every page of recent objects, in the loose store and in one pack", async () => {
   const repo = await repository("Durable Object");
   const histories = [history(2), snapshot("in a pack\n")] as const;
+  const onlyLoose = snapshot("named by the last loose object only\n");
+  await repo.put("packed", onlyLoose.objects);
   for (const { objects } of histories) await repo.put("packed", objects);
   await repo.sweep();
   repo.clock.value += GC_GRACE_MS + 1;
@@ -330,15 +409,15 @@ it("walks every page of recent objects, in the loose store and in one pack", asy
   // The last of its page order: the largest OID, and the last offset of the pack.
   const last = loose.reduce((left, right) => (left.oid > right.oid ? left : right)).oid;
   let attempt = 0;
-  let commit = commitObject(histories[1].root.oid, [histories[0].tip.oid], "0");
+  let commit = commitObject(onlyLoose.root.oid, [], "0");
   while (commit.oid < last) {
-    commit = commitObject(histories[1].root.oid, [histories[0].tip.oid], String(++attempt));
+    commit = commitObject(onlyLoose.root.oid, [], String(++attempt));
   }
-  await repo.put("loose", loose);
+  await repo.put("loose", [...loose, commit]);
   const tree = treeObject([{ mode: "40000", name: "old", oid: histories[1].root.oid }]);
   const parent = commitObject(tree.oid, [histories[0].tip.oid], "in the pack");
   await repo.store().packs.ingest(slices(packOf([...inPack, tree, parent]), 1024));
   await repo.sweep();
-  const kept = [...histories[0].objects, ...histories[1].objects];
+  const kept = [...histories[0].objects, ...histories[1].objects, ...onlyLoose.objects];
   expect(repo.stored(kept)).toEqual(oids(kept));
 });

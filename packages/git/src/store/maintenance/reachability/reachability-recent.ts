@@ -69,14 +69,14 @@ function looseSeeds(db: SqlDatabase, run: RunState, after: string): string[] {
   return oids;
 }
 
-/** The next complete pack that holds nothing reachable and whose grace has not elapsed. */
+/** The next complete pack with entries that holds nothing reachable and whose grace has not elapsed. */
 function nextRecentPack(db: SqlDatabase, run: RunState, after: number): number | null {
   const row = db.one<Record<string, unknown>>(
     `SELECT /* maintenance-recent-pack */ pack.pack_id
        FROM git_pack_meta pack
        LEFT JOIN git_pack_gc_candidates gc_candidate
          ON gc_candidate.repo_id = pack.repo_id AND gc_candidate.pack_id = pack.pack_id
-      WHERE pack.repo_id = ? AND pack.pack_id > ? AND pack.state = 'complete'
+      WHERE pack.repo_id = ? AND pack.pack_id > ? AND pack.state = 'complete' AND pack.count > 0
         AND (gc_candidate.pack_id IS NULL OR gc_candidate.unreachable_since_ms > ?)
         AND NOT ${canonicalMarkSql("pack", "reachable")}
       ORDER BY pack.pack_id LIMIT 1`,
@@ -166,11 +166,8 @@ export function seedRecentRoots(db: SqlDatabase, run: RunState): RunState | null
     const { oids, offset } = packSeeds(db, run.repoId, packId, cursor.offset);
     if (oids.length > 0) return publishSeeds(db, run, oids, String(offset), packId);
   }
-  for (;;) {
-    const next = nextRecentPack(db, run, packId);
-    if (next === null) return null;
-    packId = next;
-    const { oids, offset } = packSeeds(db, run.repoId, packId, -1);
-    if (oids.length > 0) return publishSeeds(db, run, oids, String(offset), packId);
-  }
+  const next = nextRecentPack(db, run, packId);
+  if (next === null) return null;
+  const { oids, offset } = packSeeds(db, run.repoId, next, -1);
+  return publishSeeds(db, run, oids, String(offset), next);
 }

@@ -11,7 +11,7 @@ import { ensureTreeClosure } from "../trees/tree-closure.js";
 import { indexSeededTreeSource } from "../trees/tree-index.js";
 import { freshenObjects } from "./objects-freshen.js";
 import { fulfillLoosePromises } from "./objects-promises.js";
-import { hasObject } from "./objects-query.js";
+import { hasReusableObject } from "./objects-query.js";
 import {
   OBJECT_CHUNK,
   type ObjectWriteContext,
@@ -29,7 +29,7 @@ export function writeObject(
   const oid = hashObject(type, data);
   const commitEntry =
     type === "commit" ? prepareCommitCache({ repoId: context.repoId, oid, data }) : undefined;
-  if (hasObject(context, oid)) {
+  if (hasReusableObject(context, type, oid)) {
     freshenObjects(context, [oid]);
     if (commitEntry !== undefined) {
       requireCommitCacheWrites(insertCommitCaches(context.db, [commitEntry]), 1);
@@ -109,7 +109,7 @@ export function writeObjectStream(
     commitData === undefined
       ? undefined
       : prepareCommitCache({ repoId: context.repoId, oid, data: commitData });
-  if (hasObject(context, oid)) {
+  if (hasReusableObject(context, type, oid)) {
     freshenObjects(context, [oid]);
     if (commitEntry !== undefined) {
       requireCommitCacheWrites(insertCommitCaches(context.db, [commitEntry]), 1);

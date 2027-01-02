@@ -61,6 +61,13 @@ Recent and old are decided by the time the run started, in both the walk and the
 sweep. Otherwise an object could turn old between them. Restarting an object's
 grace adds a root, so it bumps the root epoch.
 
+A commit or tag that is written again while only a pack holds it gets a loose copy.
+Its pack may also hold a reachable object, and then the pack has no age, so nothing
+else would record that the object is recent.
+
+A store an older version wrote may hold a sweep whose mark phase had no such walk.
+The first open restarts it, and records that in `git_meta`.
+
 Maintenance does not repack. Reachable loose objects stay loose: every loose
 object is already zlib-deflated at write, so a full-object pack would save no
 bytes and cost more statements to read. Garbage collection deletes unreachable

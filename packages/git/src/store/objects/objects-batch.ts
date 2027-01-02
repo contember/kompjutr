@@ -136,12 +136,13 @@ function flushObjects(
       staged.filter((object) => object.type === "blob").map((object) => object.oid),
     );
     const fresh: StagedObject[] = [];
+    // A packed commit or tag is stored again, as in `hasReusableObject`.
     for (const row of context.db.iterate(
       `INSERT INTO git_objects (repo_id, oid, type, size)
        SELECT ?, json_extract(j.value, '$.o'), json_extract(j.value, '$.t'),
               json_extract(j.value, '$.s')
          FROM json_each(?) j
-        WHERE NOT EXISTS (
+        WHERE json_extract(j.value, '$.t') IN ('commit', 'tag') OR NOT EXISTS (
           SELECT 1 ${completePackEntriesSql("?", "json_extract(j.value, '$.o')")}
         )
        ON CONFLICT(repo_id, oid) DO NOTHING
