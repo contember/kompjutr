@@ -203,7 +203,8 @@ export function* statusStreamInternal(
     sourceRows++;
     if (row.b?.kind === "tracked" && row.b.entry.mode === 0o160000) gitlinks.add(row.path);
     if (row.a !== undefined || row.b !== undefined) {
-      const matches = matchesStatusPath(row.path, options);
+      const indexMode = row.b?.kind === "tracked" ? row.b.entry.mode : undefined;
+      const matches = matchesStatusPath(row.path, options, indexMode ?? row.a?.mode);
       if (matches || seed !== undefined) {
         if (matches && row.a !== undefined) requireStatusWorktreePath(row.path);
         const detail: BufferedStatusRow | null =

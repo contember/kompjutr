@@ -26,6 +26,7 @@ import {
   compileReadPathspec,
   LS_FILES_INDEX_PAGE,
   type LsFilesOptions,
+  type PathspecRow,
 } from "../worktree/pathspec.js";
 import { isPathspec, type Pathspec } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
@@ -165,7 +166,7 @@ function* selectedLsFilesPaths(
   index: Iterable<IndexEntry>,
   worktree: Iterable<WorktreePath>,
   cached: boolean,
-): Generator<string> {
+): Generator<PathspecRow> {
   const gitlinks = new OpenGitlinks();
   for (const row of joinSorted(index, worktree, {
     left: (entry) => entry.path,
@@ -173,20 +174,20 @@ function* selectedLsFilesPaths(
   })) {
     if (row.left !== undefined) {
       if (row.left.mode === 0o160000) gitlinks.add(row.path);
-      if (cached) yield row.path;
+      if (cached) yield row.left;
     } else if (!isGitEntry(row.path) && !gitlinks.covers(row.path)) {
-      yield row.path;
+      yield { path: row.path };
     }
   }
 }
 
-function* indexPaths(repo: Repository, prefixes: readonly string[] | null): Generator<string> {
+function* indexPaths(repo: Repository, prefixes: readonly string[] | null): Generator<PathspecRow> {
   for (const prefix of prefixes ?? [undefined]) {
     for (const entry of indexScanOwned(repo.checkout, {
       prefix,
       pageSize: LS_FILES_INDEX_PAGE,
     })) {
-      yield entry.path;
+      yield entry;
     }
   }
 }

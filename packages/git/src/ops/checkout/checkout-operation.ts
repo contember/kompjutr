@@ -135,7 +135,7 @@ export function checkoutTreeInternal(
       const existing = row.right;
       if (intersectsExcluded(row.path, options.relativeExcludeRoots)) continue;
       if (entry !== undefined || existing === undefined || options.prune === false) continue;
-      if (!pathspec.matches(existing.path)) continue;
+      if (!pathspec.matches(existing.path, existing.mode)) continue;
       removals.remove(existing.path, existing.mode === GITLINK);
     }
     prunePlan = removals.finish();
@@ -165,7 +165,7 @@ export function checkoutTreeInternal(
       { a: (entry) => entry.path, b: (entry) => entry.path, c: (entry) => entry.path },
     )) {
       const entry = row.a;
-      if (entry === undefined || !pathspec.matches(entry.path)) continue;
+      if (entry === undefined || !pathspec.matches(entry.path, entry.mode)) continue;
       if (intersectsExcluded(entry.path, options.relativeExcludeRoots)) continue;
       const sameIndex =
         row.b !== undefined &&

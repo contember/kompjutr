@@ -38,6 +38,16 @@ interface GlobPathspec {
 
 type ReadPathspec = LiteralPathspec | GlobPathspec;
 
+/** The mode tells a submodule, which `sub/` names as well as a directory. */
+export interface PathspecRow {
+  readonly path: string;
+  readonly mode?: string | number;
+}
+
+function isGitlink(mode: PathspecRow["mode"]): boolean {
+  return mode === 0o160000 || mode === "160000";
+}
+
 /** A compiled default pathspec and the indexed prefixes that can cover it. */
 export class CompiledReadPathspec {
   readonly scanPrefixes: readonly string[] | null;
@@ -59,12 +69,12 @@ export class CompiledReadPathspec {
   }
 
   /** Filter bounded source rows, deduplicate conflict stages, and restore Git byte order. */
-  collect(rows: Iterable<string>): string[] {
+  collect(rows: Iterable<PathspecRow>): string[] {
     const unique = new Set<string>();
     const out: string[] = [];
     let matcherWork = 0;
 
-    for (const path of rows) {
+    for (const { path, mode } of rows) {
       if (unique.has(path)) continue;
 
       let matched = this.#all;
@@ -73,7 +83,7 @@ export class CompiledReadPathspec {
         for (const pattern of this.#patterns) {
           const result =
             pattern.kind === "literal"
-              ? matchLiteral(pattern, bytes, this.#limits.maxMatcherWork - matcherWork)
+              ? matchLiteral(pattern, bytes, mode, this.#limits.maxMatcherWork - matcherWork)
               : pattern.pattern.match(bytes, this.#limits.maxMatcherWork - matcherWork);
           matcherWork += result.work;
           if (matcherWork > this.#limits.maxMatcherWork) {
@@ -95,13 +105,13 @@ export class CompiledReadPathspec {
   }
 
   /** Match one path while bounding cumulative work across a streaming operation. */
-  matches(path: string): boolean {
+  matches(path: string, mode?: PathspecRow["mode"]): boolean {
     if (this.#all) return true;
     const bytes = utf8.encode(path);
     for (const pattern of this.#patterns) {
       const result =
         pattern.kind === "literal"
-          ? matchLiteral(pattern, bytes, this.#limits.maxMatcherWork - this.#matchedWork)
+          ? matchLiteral(pattern, bytes, mode, this.#limits.maxMatcherWork - this.#matchedWork)
           : pattern.pattern.match(bytes, this.#limits.maxMatcherWork - this.#matchedWork);
       this.#matchedWork += result.work;
       if (this.#matchedWork > this.#limits.maxMatcherWork) {
@@ -176,6 +186,7 @@ export function compileReadPathspec(options?: LsFilesOptions): CompiledReadPaths
 function matchLiteral(
   pattern: LiteralPathspec,
   path: Uint8Array,
+  mode: PathspecRow["mode"],
   maxWork: number,
 ): { matched: boolean; work: number } {
   let work = 1;
@@ -190,7 +201,7 @@ function matchLiteral(
   work++;
   if (work > maxWork) return { matched: false, work };
   if (path.byteLength === pattern.bytes.byteLength) {
-    return { matched: !pattern.directoryOnly, work };
+    return { matched: !pattern.directoryOnly || isGitlink(mode), work };
   }
   return { matched: !pattern.exact && path[pattern.bytes.byteLength] === 0x2f, work };
 }

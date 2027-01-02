@@ -12,7 +12,7 @@ import {
   snapshotGit,
   snapshotKompjutr,
 } from "./snapshot.js";
-import { createWorld, type DifferentialWorld, GITLINK_PATHS, type Outcome } from "./world.js";
+import { createWorld, type DifferentialWorld, gitlinkPaths, type Outcome } from "./world.js";
 
 export interface Divergence {
   /** Zero-based index of the op after which the sides disagreed. */
@@ -95,7 +95,7 @@ function gitSnapshot(world: DifferentialWorld): Snapshot {
 }
 
 function unmadeDirectories(world: DifferentialWorld): readonly string[] {
-  return world.start === "clone-gitlinks" ? GITLINK_PATHS : [];
+  return gitlinkPaths(world.start);
 }
 
 /** Replay a fixed op list. */

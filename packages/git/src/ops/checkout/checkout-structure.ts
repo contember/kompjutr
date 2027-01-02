@@ -128,7 +128,7 @@ export function restoreStructuralConflicts(
       target === undefined &&
       row.b !== undefined &&
       options.prune !== false &&
-      (options.pathspec?.matches(row.b.path) ?? matchesPaths(row.b.path, options.paths))
+      (options.pathspec?.matches(row.b.path, row.b.mode) ?? matchesPaths(row.b.path, options.paths))
     ) {
       let replacingLeaf: ActiveLeaf | undefined;
       for (let index = activeLeaves.length - 1; index >= 0; index--) {

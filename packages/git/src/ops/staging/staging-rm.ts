@@ -325,6 +325,8 @@ function normalizeRmSpecs(paths: readonly string[]): {
   const directories = new Map<string, RmSpec>();
   const globs: RmSpec[] = [];
   for (const raw of paths) {
+    // As in Git, only a path such as `.` names the repository's root.
+    if (/^\/*$/.test(raw)) throw new GitError("EINVAL", `'${raw}' is not a pathspec`);
     let path: string;
     let directoryOnly: boolean;
     path = raw;
@@ -415,8 +417,7 @@ function visitMatchingRmSpecs(
   // `sub/` names a submodule as well as a directory.
   if (gitlink) found(specs.directories.get(path));
   for (const spec of specs.globs) {
-    // `s*/` names a submodule `s*` as well as a directory.
-    if (spec.matcher?.matches(path) || (gitlink && path === spec.path)) found(spec);
+    if (spec.matcher?.matches(path, gitlink ? GITLINK : undefined)) found(spec);
   }
   for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
     const prefix = path.slice(0, slash);

@@ -52,7 +52,7 @@ function* groupedAddIndexRows(
 ): Generator<AddIndexPath> {
   let current: AddIndexPath | null = null;
   for (const entry of entries) {
-    if (pathspec !== undefined && !pathspec.matches(entry.path)) continue;
+    if (pathspec !== undefined && !pathspec.matches(entry.path, entry.mode)) continue;
     if (current === null || current.path !== entry.path) {
       if (current !== null) yield current;
       current = {

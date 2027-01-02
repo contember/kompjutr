@@ -1,14 +1,14 @@
 import { GitError, PathspecNotFoundError } from "../../common/errors.js";
 import { comparePaths, lowerBoundPath } from "../../common/paths.js";
-import { type CompiledReadPathspec, compileReadPathspec } from "./pathspec.js";
+import { type CompiledReadPathspec, compileReadPathspec, type PathspecRow } from "./pathspec.js";
 import { hasGlobSyntax, type Pathspec, pathspecPath } from "./pathspec-prefix.js";
 
 export const MAX_COMPILED_PATHS = 32_768;
 
 /** One immutable exact/prefix pathspec projection in Git byte order. */
 export interface CompiledPathspecMatcher {
-  /** Preserve checkout's historical raw-exact and trailing-slash prefix semantics. */
-  matches(path: string): boolean;
+  /** With its mode, a submodule matches a pattern that is its own name and a slash. */
+  matches(path: string, mode?: PathspecRow["mode"]): boolean;
   /** Preserve the walker's normalized exact semantics for files and symlinks. */
   matchesEntry(path: string): boolean;
   /** Whether the directory itself or any possible descendant can match. */
@@ -44,8 +44,8 @@ class ByteOrderedPathspecMatcher implements CompiledPathspecMatcher {
     this.#walkPrefixes = this.#checkoutPrefixes.filter((path) => path !== "" && path !== ".");
   }
 
-  matches(path: string): boolean {
-    if (this.#glob !== undefined) return this.#glob.matches(path);
+  matches(path: string, mode?: PathspecRow["mode"]): boolean {
+    if (this.#glob !== undefined) return this.#glob.matches(path, mode);
     return (
       this.#checkoutAll ||
       containsByteOrdered(this.#exact, path) ||
@@ -89,7 +89,7 @@ export function compilePathspecs(paths: readonly Pathspec[] | undefined): Compil
 /** Fail on the first pathspec that matches no path in any of the sources. */
 export function requirePathspecsMatched(
   specs: readonly Pathspec[],
-  sources: readonly Iterable<{ readonly path: string }>[],
+  sources: readonly Iterable<PathspecRow>[],
 ): void {
   const matchers = specs.map((spec) => compilePathspecs([spec]));
   const matched = specs.map(() => false);
@@ -97,7 +97,7 @@ export function requirePathspecsMatched(
   for (const source of sources) {
     for (const entry of source) {
       for (let index = 0; index < specs.length; index++) {
-        if (matched[index] !== true && matchers[index]?.matches(entry.path) === true) {
+        if (matched[index] !== true && matchers[index]?.matches(entry.path, entry.mode) === true) {
           matched[index] = true;
           unmatched--;
         }

@@ -113,6 +113,10 @@ export function trySparsePathRestore(
     const all = sparseCandidatePaths(repo, marks, head, tree);
     if (all === null || hasNestedPaths(all)) return false;
     const selected = all.filter((path) => pathspec.matches(path));
+    // Selected only if it is a submodule, which is the full checkout's to restore.
+    if (all.some((path) => pathspec.matches(path, GITLINK) && !pathspec.matches(path))) {
+      return false;
+    }
     if (selected.length === 0) return true;
     const rows = hydrateSparseCandidates(repo, source, head, tree, selected);
     plan = rows === null ? null : planRestore(rows);
