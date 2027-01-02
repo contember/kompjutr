@@ -20,6 +20,7 @@ const rootShardCount = rootShardWeights.length;
 const differentialFiles = [
   { name: "regressions-sparse-checkout", weight: 143 },
   { name: "random", weight: 109 },
+  { name: "regressions-pathspec-folder", weight: 45 },
 ];
 const packSlices = [
   "full-object pack stream|delta|real git packs",

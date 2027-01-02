@@ -67,6 +67,8 @@ export function applyGit(fixture: GitFixture, op: Op): Outcome {
       return CLEAN;
     case "add":
       return run(fixture, op, ["add", "--", ...op.paths]);
+    case "cli":
+      return run(fixture, op, ["-C", op.cwd, ...op.argv]);
     case "addAll":
       return run(fixture, op, ["add", op.update === true ? "--update" : "--all"]);
     case "snapshot": {

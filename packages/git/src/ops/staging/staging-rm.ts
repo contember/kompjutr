@@ -8,7 +8,8 @@ import { MAX_INDEX_PATH_BYTES } from "../../store/schema/schema.js";
 import { requireSharedMutationScope } from "../core/mutation-scope.js";
 import type { Repository } from "../repository/repository.js";
 import { treeStream } from "../tree/tree-stream.js";
-import { canonicalPathspec, namesDirectory, unsupportedPathspec } from "../worktree/pathspec.js";
+import { canonicalPathspec, unsupportedPathspec } from "../worktree/pathspec.js";
+import { namesDirectory } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
 import {
   type CompiledPathspecMatcher,

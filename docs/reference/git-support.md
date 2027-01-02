@@ -448,7 +448,8 @@ a gitlink at or above the root of a registered nested repository
 a gitlink that checkout skipped, which reads as a staged removal; `reset` brings
 it back.
 
-The argv runner resolves pathspecs from `cwd`; path checkout updates index and
+The argv runner resolves pathspecs from `cwd`, whose own name is never a
+pattern; path checkout updates index and
 worktree, while restore is worktree-only. An explicit restore source removes a
 selected tracked worktree path that is absent from that source.
 

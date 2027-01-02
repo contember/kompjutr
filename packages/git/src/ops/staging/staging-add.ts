@@ -24,6 +24,7 @@ import {
   compilePathspecs,
   hasGlobSyntax,
   indexMatchesStat,
+  pathspecPath,
   type WorktreePath,
   walkWorktreeEntriesStream,
 } from "../worktree/worktree-io.js";
@@ -106,7 +107,7 @@ export function addLiteralPaths(
     const preflight =
       options.force === true
         ? { ignored: [] }
-        : preflightLiteralAdd(repo, worktree, specs, options.excludeRoots);
+        : preflightLiteralAdd(repo, worktree, specs.map(pathspecPath), options.excludeRoots);
     runAdd(repo, worktree, options, specs, context, repo.checkout, preflight.ignores);
     return preflight.ignored.length === 0
       ? { outcome: "staged" }
@@ -161,16 +162,16 @@ function runAdd(
   let pathspec: CompiledPathspecMatcher | undefined;
   pathspec = all ? undefined : compilePathspecs(specs);
   const gitlinksAbove = indexGitlinksAbove(index);
-  if (!all) assertOutsideGitlinks(gitlinksAbove, specs);
+  if (!all) assertOutsideGitlinks(gitlinksAbove, specs.map(pathspecPath));
   if (!all && pathspec !== undefined) {
     const selected =
       index === repo.checkout && !specs.some(hasGlobSyntax)
-        ? selectAddPaths(repo, specs, context)
+        ? selectAddPaths(repo, specs.map(pathspecPath), context)
         : null;
     // A selection is unavailable when a spec has a symlink ancestor, so that
     // case always reaches the check below.
     if (selected !== null) {
-      assertSelectedPathspecsMatch(specs, selected);
+      assertSelectedPathspecsMatch(specs.map(pathspecPath), selected);
       applyAdd(
         repo,
         worktree,
@@ -188,7 +189,7 @@ function runAdd(
       );
       return;
     }
-    assertNoSymlinkLeadingPath(repo, worktree, specs);
+    assertNoSymlinkLeadingPath(repo, worktree, specs.map(pathspecPath));
     assertPathspecsMatch(repo, worktree, specs, index, options.excludeRoots, pruneDirectory);
   }
 
@@ -446,15 +447,16 @@ function assertPathspecsMatch(
   }
   for (const spec of specs) {
     if (hasGlobSyntax(spec)) {
-      if (!globMatches.get(spec)) throw new PathspecNotFoundError(spec);
+      if (!globMatches.get(spec)) throw new PathspecNotFoundError(pathspecPath(spec));
       continue;
     }
     if (spec === "") continue;
-    const absolute = joinPath(repo.root, spec);
+    const path = pathspecPath(spec);
+    const absolute = joinPath(repo.root, path);
     const stat = worktree.stat(absolute);
     if (stat !== null) continue;
-    if (isTrackedPrefix(index, spec)) continue;
-    throw new PathspecNotFoundError(spec);
+    if (isTrackedPrefix(index, path)) continue;
+    throw new PathspecNotFoundError(path);
   }
 }
 

@@ -19,8 +19,8 @@ export async function capture(run: () => Promise<Outcome>): Promise<Outcome> {
   }
 }
 
-async function cli(git: Git, argv: string[]): Promise<Outcome> {
-  const result = await git.runCli({ argv, cwd: "/" });
+async function cli(git: Git, argv: string[], cwd = "/"): Promise<Outcome> {
+  const result = await git.runCli({ argv, cwd });
   if (result.exitCode === 0) return CLEAN;
   return { kind: "failed", detail: `exit ${result.exitCode}: ${result.stderr.trim()}` };
 }
@@ -52,6 +52,8 @@ export async function applyKompjutr(engine: Engine, op: Op): Promise<Outcome> {
     case "add":
       await git.add({ paths: op.paths });
       return CLEAN;
+    case "cli":
+      return cli(git, op.argv, `/${op.cwd}`);
     case "addAll":
       await git.add({ paths: [], all: true, trackedOnly: op.update === true });
       return CLEAN;

@@ -2,6 +2,7 @@ import { utf8, utf8Decoder } from "../../common/bytes.js";
 import { GitError } from "../../common/errors.js";
 import { comparePaths } from "../../common/streams.js";
 import { type ByteGlobPattern, compileByteGlob } from "../../ignore/pattern.js";
+import { hasGlobSyntax, namesDirectory, pathspecParts } from "./pathspec-prefix.js";
 
 export const MAX_LS_FILES_WILDCARD_TOKENS = 4_096;
 export const MAX_LS_FILES_MATCHER_WORK = 32 * 1024 * 1024;
@@ -127,11 +128,13 @@ export function compileReadPathspec(options?: LsFilesOptions): CompiledReadPaths
     const raw = Reflect.get(paths, index);
     if (typeof raw !== "string") throw new GitError("EINVAL", "ls-files paths must be strings");
     if (raw === "") throw new GitError("EINVAL", "empty ls-files pathspec");
-    if (raw.startsWith("/") || raw.startsWith(":")) throw unsupportedPathspec();
+    const { path, literalLength } = pathspecParts(raw);
+    if (literalLength === 0 && /^[/:]/.test(path)) throw unsupportedPathspec();
 
-    validatedUtf8Length(raw);
+    validatedUtf8Length(path);
 
-    const normalized = canonicalPathspec(raw);
+    const normalized = canonicalPathspec(path);
+    if (literalLength > 0 && normalized !== path) throw unsupportedPathspec();
     if (normalized === "." || normalized === "") {
       all = true;
       continue;
@@ -145,7 +148,11 @@ export function compileReadPathspec(options?: LsFilesOptions): CompiledReadPaths
 
     // Git compares the letters first; a pattern it cannot parse then matches nothing.
     if (addLiteral(patterns, normalized)) all = true;
-    const glob = compileByteGlob(utf8.encode(normalized), { slashSensitive: false });
+    if (literalLength > 0 && !hasGlobSyntax(raw)) continue;
+    const pattern =
+      normalized.slice(0, literalLength).replace(/[*?[\\]/g, "\\$&") +
+      normalized.slice(literalLength);
+    const glob = compileByteGlob(utf8.encode(pattern), { slashSensitive: false });
     if (glob === null) continue;
 
     if (glob.literal === null) {
@@ -298,12 +305,6 @@ function addExact(patterns: ReadPathspec[], path: string): void {
     directoryOnly: false,
     exact: true,
   });
-}
-
-/** As Git normalizes it: `a/.` and `a/b/..` end in a slash like `a/`. */
-export function namesDirectory(raw: string): boolean {
-  const last = raw.slice(raw.lastIndexOf("/") + 1);
-  return last === "" || last === "." || last === "..";
 }
 
 export function canonicalPathspec(raw: string): string {

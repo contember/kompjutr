@@ -12,9 +12,9 @@ import { operationRefLogMetadata } from "../core/ref-log.js";
 import { treeOf } from "../repository/reads.js";
 import { type Repository, resolveHeadOwned } from "../repository/repository.js";
 import { treeStream } from "../tree/tree-stream.js";
+import { hasGlobSyntax, pathspecPath } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
 import { compilePathspecs, requirePathspecsMatched } from "../worktree/worktree-io.js";
-import { hasGlobSyntax } from "../worktree/worktree-io-pathspec.js";
 import { branch } from "./refs-branches.js";
 import {
   type CarryFindings,
@@ -156,8 +156,9 @@ function checkoutInternal(
 }
 
 /** Whether a plain pathspec names a file or directory of the tree, read without a tree walk. */
-function namesTreePath(repo: Repository, tree: string, path: string): boolean {
-  if (hasGlobSyntax(path) || !isCanonicalGitPath(path)) return false;
+function namesTreePath(repo: Repository, tree: string, spec: string): boolean {
+  const path = pathspecPath(spec);
+  if (hasGlobSyntax(spec) || !isCanonicalGitPath(path)) return false;
   return repo.resolveTreePath(tree, path) !== null;
 }
 

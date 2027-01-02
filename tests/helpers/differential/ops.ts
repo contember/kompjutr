@@ -24,6 +24,8 @@ export type Op =
   | { op: "status" }
   /** The whole worktree over `ref`'s tree as a commit at `refs/snapshots/<name>`, through a scratch index. */
   | { op: "snapshot"; name: string; ref: string; update?: boolean }
+  /** A command line run in a folder of the repository. */
+  | { op: "cli"; cwd: string; argv: string[] }
   // -- refs
   | { op: "branch"; name: string; startPoint?: string; force?: boolean }
   | { op: "branchDelete"; name: string; force?: boolean }

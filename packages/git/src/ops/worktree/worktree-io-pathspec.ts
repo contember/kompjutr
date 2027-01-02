@@ -1,17 +1,9 @@
 import { GitError, PathspecNotFoundError } from "../../common/errors.js";
 import { comparePaths, lowerBoundPath } from "../../common/paths.js";
-import { type CompiledReadPathspec, compileReadPathspec, namesDirectory } from "./pathspec.js";
+import { type CompiledReadPathspec, compileReadPathspec } from "./pathspec.js";
+import { hasGlobSyntax, pathspecPath } from "./pathspec-prefix.js";
 
 export const MAX_COMPILED_PATHS = 32_768;
-
-export function hasGlobSyntax(path: string): boolean {
-  return /[*?[\\]/.test(path);
-}
-
-/** Give a resolved pattern the closing slash of its input back; without it, it selects more. */
-export function restorePatternSlash(input: string, path: string): string {
-  return path !== "" && namesDirectory(input) && hasGlobSyntax(path) ? `${path}/` : path;
-}
 
 /** One immutable exact/prefix pathspec projection in Git byte order. */
 export interface CompiledPathspecMatcher {
@@ -31,11 +23,12 @@ class ByteOrderedPathspecMatcher implements CompiledPathspecMatcher {
   readonly #walkPrefixes: string[];
   readonly #glob: CompiledReadPathspec | undefined;
 
-  constructor(paths: readonly string[] | undefined) {
+  constructor(specs: readonly string[] | undefined) {
     this.#glob =
-      paths?.some(hasGlobSyntax) && !paths.includes("")
-        ? compileReadPathspec({ paths })
+      specs?.some(hasGlobSyntax) && !specs.includes("")
+        ? compileReadPathspec({ paths: specs })
         : undefined;
+    const paths = specs?.map(pathspecPath);
     this.#checkoutAll =
       paths === undefined || paths.length === 0 || paths.includes("") || paths.includes(".");
     this.#walkAll =
@@ -113,7 +106,7 @@ export function requirePathspecsMatched(
     }
   }
   const first = specs.find((_, index) => matched[index] !== true);
-  if (first !== undefined) throw new PathspecNotFoundError(first);
+  if (first !== undefined) throw new PathspecNotFoundError(pathspecPath(first));
 }
 
 function validateCompiledPathspecs(paths: readonly string[] | undefined): void {

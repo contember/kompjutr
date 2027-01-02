@@ -1,5 +1,4 @@
 import { GitError, hasErrorCode } from "../../common/errors.js";
-import { joinPath, normalizePath, relativeTo } from "../../common/paths.js";
 import { stageZero } from "../../ops/checkout/checkout.js";
 import { type GitContext, openRepository } from "../../ops/core/context.js";
 import { requireSharedMutationScope } from "../../ops/core/mutation-scope.js";
@@ -9,7 +8,7 @@ import { checkoutCommit } from "../../ops/refs/refs.js";
 import type { Repository } from "../../ops/repository/repository.js";
 import { repositoryMutations } from "../../ops/repository/repository.js";
 import { treeStream } from "../../ops/tree/tree-stream.js";
-import { requirePathspecsMatched, restorePatternSlash } from "../../ops/worktree/worktree-io.js";
+import { requirePathspecsMatched, resolvePathspec } from "../../ops/worktree/worktree-io.js";
 import { promisorFetchFailure } from "../network/network-output.js";
 import { boundedPublishedGitCliResult, gitCliResult } from "../result.js";
 import type { GitCliResult, ResolvedGitCliRunOptions } from "../types.js";
@@ -78,15 +77,14 @@ export function resolveMutationPaths(
 ): ResolvedAddPath[] {
   const paths: ResolvedAddPath[] = [];
   for (const input of inputs) {
-    const absolute = input.startsWith("/") ? normalizePath(input) : joinPath(cwd, input);
-    const path = relativeTo(repo.root, absolute);
+    const path = resolvePathspec(repo.root, cwd, input);
     if (path === null) {
       throw new GitError(
         "EPATHOUTSIDE",
         `${input}: '${input}' is outside repository at '${repo.root}'`,
       );
     }
-    paths.push({ input, path: restorePatternSlash(input, path) });
+    paths.push({ input, path });
   }
   return paths;
 }
