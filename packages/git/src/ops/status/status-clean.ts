@@ -47,7 +47,16 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
   const collapsed = untrackedEntries(repo, worktree, statusOptions);
   if (options.directories !== true) {
     const files = collapsed.filter((entry) => !entry.endsWith("/"));
-    const nested = nestedRepositoriesAbove(repo, worktree, index, files);
+    // Only `paths` leads below an untracked directory.
+    const above = new Set(files.flatMap(ancestorsOf));
+    dropTracked(above, index);
+    const nested =
+      above.size === 0
+        ? above
+        : nestedRepositories(
+            index,
+            snapshotCleanWorktree(repo, worktree, options, ignores).gitEntries,
+          );
     return removeAll(
       repo,
       worktree,
@@ -72,8 +81,11 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
     new Set([...index.values()].flatMap((entry) => (entry.mode === 0o160000 ? [entry.path] : []))),
   );
   // As in Git, a directory in the place of a tracked file stays with all it holds, unless
-  // something ignored and selected below it makes its content count one by one.
-  const opened = new Set(snapshot.opening.flatMap(ancestorsOf));
+  // something ignored and selected below it makes its content count one by one. Git does not
+  // look into another repository for that.
+  const opened = new Set(
+    snapshot.opening.filter((path) => !isWithin(path, nested)).flatMap(ancestorsOf),
+  );
   const replaced = new Set(
     snapshot.directories.filter((path) => index.has(path) && !opened.has(path)),
   );
@@ -172,7 +184,7 @@ function snapshotCleanWorktree(
       if (path === null || path === "") continue;
       if (ignoredRoot !== null && !path.startsWith(`${ignoredRoot}/`)) ignoredRoot = null;
       if (isExcluded(path, excludedPaths)) continue;
-      if (ignoredRoot === null && isGitEntry(path)) {
+      if ((ignoredRoot === null || path === `${ignoredRoot}/.git`) && isGitEntry(path)) {
         if (isWithinGitEntry(path)) continue;
         retain(path);
         gitEntries.push(path);
@@ -248,21 +260,6 @@ function nestedRepositories(
   const nested = new Set(gitEntries.map(gitParentPath).filter((path) => path !== ""));
   dropTracked(nested, index);
   return nested;
-}
-
-/** The same without a worktree walk; only `paths` leads below an untracked directory. */
-function nestedRepositoriesAbove(
-  repo: Repository,
-  worktree: Worktree,
-  index: ReadonlyMap<string, unknown>,
-  files: readonly string[],
-): Set<string> {
-  const directories = new Set(files.flatMap(ancestorsOf));
-  dropTracked(directories, index);
-  for (const path of directories) {
-    if (worktree.stat(joinPath(repo.root, `${path}/.git`)) === null) directories.delete(path);
-  }
-  return directories;
 }
 
 function dropTracked(directories: Set<string>, index: ReadonlyMap<string, unknown>): void {

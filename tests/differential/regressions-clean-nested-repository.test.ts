@@ -33,6 +33,25 @@ const SHAPES: Record<string, Op[]> = {
   "one in another": [...repository("sub"), ...repository("sub/inner")],
   "in the place of a tracked file": [{ op: "remove", path: "t" }, ...repository("t")],
   "ignored file in it": [...repository("sub"), write("sub/a.log", "l\n")],
+  "beside work in the place of a tracked file": [
+    { op: "remove", path: "t" },
+    ...repository("t/r"),
+    write("t/r/a.log", "l\n"),
+    write("t/work/x", "x\n"),
+  ],
+  "with an ignored directory, in the place of a tracked file": [
+    write(".gitignore", "node_modules/\n"),
+    { op: "remove", path: "t" },
+    ...repository("t/r"),
+    write("t/r/node_modules/a", "x\n"),
+    write("t/work/x", "x\n"),
+  ],
+  "ignored itself, in the place of a tracked file": [
+    write(".gitignore", "node_modules/\n"),
+    { op: "remove", path: "t" },
+    ...repository("t/node_modules"),
+    write("t/work/x", "x\n"),
+  ],
   "a tracked file in it": [
     write("sub/tracked", "x\n"),
     { op: "add", paths: ["sub/tracked"] },
