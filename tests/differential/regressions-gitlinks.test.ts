@@ -1,11 +1,14 @@
 // Submodule entries through the commands that materialise a tree. The index keeps one row
 // per gitlink, so the commit after a clone or a switch names the same submodules.
 
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Op } from "../helpers/differential/ops.js";
 import { expectAgreement } from "../helpers/differential/run.js";
+import { createWorld } from "../helpers/differential/world.js";
 
 const write = (path: string, text: string): Op => ({ op: "write", path, content: { text } });
+/** kompjutr makes no local branch from a remote one on its own. */
+const FEATURE: Op = { op: "branch", name: "feature", startPoint: "origin/feature" };
 const COMMIT: Op = { op: "commit", message: "after" };
 const COMMIT_ALL: Op[] = [write("loose.txt", "loose\n"), { op: "addAll" }, COMMIT];
 
@@ -18,6 +21,7 @@ const SCENARIOS: Record<string, Op[]> = {
   ],
   "a commit of everything": COMMIT_ALL,
   "a switch to a branch with other submodules and back": [
+    FEATURE,
     { op: "checkout", ref: "feature" },
     { op: "status" },
     ...COMMIT_ALL,
@@ -30,7 +34,7 @@ const SCENARIOS: Record<string, Op[]> = {
     { op: "checkoutNew", name: "topic", startPoint: "origin/feature" },
     ...COMMIT_ALL,
   ],
-  "a forced switch": [{ op: "checkout", ref: "feature", force: true }, ...COMMIT_ALL],
+  "a forced switch": [FEATURE, { op: "checkout", ref: "feature", force: true }, ...COMMIT_ALL],
   "a hard reset": [{ op: "reset", hard: true }, ...COMMIT_ALL],
   "a mixed reset, then everything added": [{ op: "reset" }, ...COMMIT_ALL],
   "a restore of the submodule path": [
@@ -62,7 +66,14 @@ const SCENARIOS: Record<string, Op[]> = {
     ...COMMIT_ALL,
   ],
   "a removed submodule": [{ op: "rm", paths: ["sub"] }, COMMIT],
+  "a removal over a staged submodule update": [
+    { op: "checkoutPaths", ref: "origin/feature", paths: ["sub"] },
+    { op: "rm", paths: ["sub"] },
+    { op: "rm", paths: ["sub"], cached: true },
+  ],
+  "a removal of a submodule named as a directory": [{ op: "rm", paths: ["sub/"] }, COMMIT],
   "content in the submodule's directory": [
+    FEATURE,
     write("sub/inner.txt", "inner\n"),
     { op: "status" },
     ...COMMIT_ALL,
@@ -72,7 +83,17 @@ const SCENARIOS: Record<string, Op[]> = {
     write("sub/inner.txt", "inner\n"),
     { op: "add", paths: ["sub/inner.txt"] },
   ],
+  "a glob inside a submodule named to add": [
+    write("sub/inner.txt", "inner\n"),
+    { op: "add", paths: ["sub/*"] },
+  ],
+  "a clean with content in the submodule's directory": [
+    write("sub/inner.txt", "inner\n"),
+    write("loose/file.txt", "loose\n"),
+    { op: "clean", directories: true },
+  ],
   "a file in the submodule's place": [
+    FEATURE,
     write("sub", "a file\n"),
     { op: "status" },
     { op: "addAll" },
@@ -85,4 +106,30 @@ describe("submodule entries", () => {
   it.each(Object.entries(SCENARIOS))("%s", async (_name, ops) => {
     await expectAgreement({ start: "clone-gitlinks", ops });
   });
+
+  it.each(["local", "durable-object"] as const)(
+    "no command lists or cleans what lies in a submodule, %s",
+    async (kind) => {
+      const world = await createWorld("clone-gitlinks", kind);
+      try {
+        const { git } = world.engine;
+        for (const path of ["sub/inner.txt", "loose.txt"]) {
+          world.engine.write(path, Buffer.from("x\n"), false);
+        }
+        for (const untrackedFiles of ["normal", "all"] as const) {
+          const rows = await git.status({ untrackedFiles });
+          expect(rows.map((row) => row.path)).toEqual(["loose.txt"]);
+        }
+        expect(await git.status({ paths: ["sub/inner.txt"] })).toEqual([]);
+        expect(await git.lsFiles({ others: true })).toEqual(["loose.txt"]);
+        for (const directories of [false, true]) {
+          expect(await git.clean({ paths: ["sub", "sub/inner.txt"], directories })).toEqual([]);
+        }
+        const left = world.engine.read().map((entry) => entry.path);
+        expect(left).toContain("sub/inner.txt");
+      } finally {
+        await world.dispose();
+      }
+    },
+  );
 });

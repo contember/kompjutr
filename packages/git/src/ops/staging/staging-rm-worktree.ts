@@ -52,7 +52,10 @@ export function identifyRmWorktree(
         !indexMatchesStat(candidate.index, candidate.worktree.stat),
     );
     for (const candidate of batch) {
-      if (
+      if (candidate.index?.mode === 0o160000) {
+        const found = candidate.worktree?.stat.type;
+        candidate.worktreeMatchesIndex = found === undefined || found === "dir";
+      } else if (
         !candidate.conflicted &&
         candidate.index !== undefined &&
         candidate.worktree !== undefined &&

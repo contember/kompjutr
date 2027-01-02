@@ -12,6 +12,7 @@ import { applyIndexOwned } from "../../store/checkout/checkout.js";
 import { type IndexScanOptions, type IndexStore, indexScanOwned } from "../../store/index.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
+import { type GitlinksAbove, indexGitlinksAbove } from "../worktree/gitlinks.js";
 import type { Worktree } from "../worktree/worktree.js";
 import {
   type CompiledPathspecMatcher,
@@ -26,7 +27,6 @@ import {
   type AddOperationLimits,
   addIndexSource,
   boundedAddWorktreeRows,
-  indexGitlinksAbove,
   retainStageCandidate,
   type StageCandidateBatch,
   stageCandidates,
@@ -154,7 +154,8 @@ function runAdd(
   const pruneDirectory = force && !trackedOnly ? undefined : skipsDirectory;
   let pathspec: CompiledPathspecMatcher | undefined;
   pathspec = all ? undefined : compilePathspecs(specs);
-  if (!all) assertOutsideGitlinks(index, specs);
+  const gitlinksAbove = indexGitlinksAbove(index);
+  if (!all) assertOutsideGitlinks(gitlinksAbove, specs);
   if (!all && pathspec !== undefined) {
     const selected =
       index === repo.checkout && !specs.some(hasGlobSyntax)
@@ -177,6 +178,7 @@ function runAdd(
         index,
         limits,
         ignores,
+        gitlinksAbove,
       );
       return;
     }
@@ -202,6 +204,7 @@ function runAdd(
         index,
         limits,
         ignores,
+        gitlinksAbove,
       );
       return;
     }
@@ -227,6 +230,7 @@ function runAdd(
     index,
     limits,
     ignores,
+    gitlinksAbove,
   );
 }
 
@@ -240,6 +244,7 @@ function applyAdd(
   index: IndexStore,
   limits: AddOperationLimits,
   ignores: () => IgnoreMatcher,
+  gitlinksAbove: GitlinksAbove,
 ): void {
   const isIgnored = (path: string): boolean => !force && ignores().ignores(path, false);
   const excluded = relativeExcludeRoots(repo.root, options.excludeRoots);
@@ -247,7 +252,6 @@ function applyAdd(
   const pending: StageCandidateBatch = {
     rows: [],
   };
-  const gitlinksAbove = indexGitlinksAbove(index);
   applyIndexOwned(index, (sink) => {
     const flush = (): void => stageCandidates(repo, worktree, pending, sink, gitlinksAbove);
     for (const row of joinSorted(
@@ -312,9 +316,9 @@ function uniqueSpecs(paths: readonly string[]): string[] {
   return out;
 }
 
-function assertOutsideGitlinks(index: IndexStore, specs: readonly string[]): void {
-  const literal = specs.filter((spec) => !hasGlobSyntax(spec));
-  for (const [spec, gitlink] of indexGitlinksAbove(index)(literal)) {
+/** As Git does, a glob is refused too when its text names a gitlink's directory. */
+function assertOutsideGitlinks(gitlinksAbove: GitlinksAbove, specs: readonly string[]): void {
+  for (const [spec, gitlink] of gitlinksAbove(specs)) {
     throw new GitError("EPATHSPEC", `pathspec '${spec}' is in submodule '${gitlink}'`);
   }
 }

@@ -17,8 +17,9 @@ import {
 } from "../../common/rows.js";
 import { joinSorted } from "../../common/streams.js";
 import { loadIgnoreMatcher } from "../../ignore/index.js";
-import { indexScanOwned } from "../../store/index.js";
+import { type IndexEntry, indexScanOwned } from "../../store/index.js";
 import type { Repository } from "../repository/repository.js";
+import { OpenGitlinks } from "../worktree/gitlinks.js";
 import {
   compileReadPathspec,
   LS_FILES_INDEX_PAGE,
@@ -110,7 +111,7 @@ export function lsFilesWithWorktree(
   const ignores = selection.excludeStandard
     ? loadIgnoreMatcher(worktree, repo.root, { excludeRoots })
     : undefined;
-  const index = uniqueIndexPaths(repo, null);
+  const index = uniqueIndexEntries(repo);
   const walked = walkWorktreeEntriesStream(worktree, repo.root, {
     excludeRoots,
     ignores,
@@ -144,45 +145,36 @@ function lsFilesExcludeRoots(root: string, paths: readonly string[] | undefined)
   return coalesced;
 }
 
-function* uniqueIndexPaths(
-  repo: Repository,
-  prefixes: readonly string[] | null,
-): Generator<string> {
+function* uniqueIndexEntries(repo: Repository): Generator<IndexEntry> {
   let previous: string | undefined;
-  for (const path of indexPaths(repo, prefixes)) {
-    if (path === previous) continue;
-    previous = path;
-    yield path;
+  for (const entry of indexScanOwned(repo.checkout, { pageSize: LS_FILES_INDEX_PAGE })) {
+    if (entry.path === previous) continue;
+    previous = entry.path;
+    yield entry;
   }
 }
 
 function* selectedLsFilesPaths(
-  index: Iterable<string>,
+  index: Iterable<IndexEntry>,
   worktree: Iterable<WorktreePath>,
   cached: boolean,
 ): Generator<string> {
+  const gitlinks = new OpenGitlinks();
   for (const row of joinSorted(index, worktree, {
-    left: (path) => path,
+    left: (entry) => entry.path,
     right: (entry) => entry.path,
   })) {
     if (row.left !== undefined) {
+      if (row.left.mode === 0o160000) gitlinks.add(row.path);
       if (cached) yield row.path;
-    } else if (row.right !== undefined) {
+    } else if (!gitlinks.covers(row.path)) {
       yield row.path;
     }
   }
 }
 
 function* indexPaths(repo: Repository, prefixes: readonly string[] | null): Generator<string> {
-  if (prefixes === null) {
-    for (const entry of indexScanOwned(repo.checkout, {
-      pageSize: LS_FILES_INDEX_PAGE,
-    })) {
-      yield entry.path;
-    }
-    return;
-  }
-  for (const prefix of prefixes) {
+  for (const prefix of prefixes ?? [undefined]) {
     for (const entry of indexScanOwned(repo.checkout, {
       prefix,
       pageSize: LS_FILES_INDEX_PAGE,

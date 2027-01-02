@@ -8,6 +8,7 @@ import type { SparseTrackerSeedEntry } from "../../store/sparse/capability.js";
 import type { TargetEntry } from "../checkout/checkout.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
+import { indexGitlinksAbove } from "../worktree/gitlinks.js";
 import { hydrateSparseCandidates, sparseCandidatePaths } from "../worktree/sparse-candidates.js";
 import { gitModeFor, type Worktree } from "../worktree/worktree.js";
 import {
@@ -144,6 +145,7 @@ function prepareSparseStatus(
     if (options.includeIgnored === true || !ignored) reportableUntracked.push(path);
   }
 
+  const inGitlinks = indexGitlinksAbove(repo.checkout)(reportableUntracked);
   let ancestorFacts = new Map<string, SparseIndexAncestorFact>();
   if (untrackedMode === "normal" && reportableUntracked.length !== 0) {
     try {
@@ -187,7 +189,7 @@ function prepareSparseStatus(
       if (detail !== null) buffered.push(detail);
     }
     if (untracked && untrackedMode !== "no") {
-      if (options.includeIgnored !== true && ignored) {
+      if (inGitlinks.has(path) || (options.includeIgnored !== true && ignored)) {
         retained.set(path, SPARSE_WORKTREE_DIRTY);
       } else {
         const reportedPath =

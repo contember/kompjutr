@@ -30,6 +30,7 @@ import {
   rmWorktreeRemovals,
 } from "./staging-rm-worktree.js";
 
+const GITLINK = 0o160000;
 const RM_MAX_PATHSPECS = 10_000;
 
 export interface RmOptions {
@@ -161,11 +162,8 @@ function scanRmSelection(
   for (const row of rmRows(repo, worktree, specs, excluded, excludeRoots)) {
     const selected = row.b;
     if (selected === undefined) continue;
-    noteRmMatches(
-      specs,
-      selected.path,
-      row.c?.stat.type === "dir" && selected.entry?.mode !== 0o160000,
-    );
+    const gitlink = selected.entry?.mode === GITLINK;
+    noteRmMatches(specs, selected.path, gitlink, row.c?.stat.type === "dir" && !gitlink);
     if (!mode.cached) noteRmPruneAncestors(prune, selected.path);
     if (retained !== undefined) {
       if (retained.length === RM_WINDOW_ROWS) retained = undefined;
@@ -197,7 +195,8 @@ function rmCandidateUnsafe(candidate: RmCandidate, cached: boolean): GitError | 
     candidate.head.oid === entry.oid &&
     Number.parseInt(candidate.head.mode, 8) === entry.mode;
   // Git skips a path that already vanished from the worktree, with or without --cached.
-  const missingWorktree = candidate.worktree === undefined;
+  // A gitlink never had a directory of ours, so its absence proves nothing.
+  const missingWorktree = candidate.worktree === undefined && entry.mode !== GITLINK;
   const safe =
     missingWorktree ||
     (cached
@@ -273,7 +272,7 @@ function* rmSelectedPages(
     for (const entry of page) {
       if (entry.path === previousPath) continue;
       previousPath = entry.path;
-      if (matchesRmSpecs(specs, entry.path) && !isExcluded(entry.path, excluded)) {
+      if (matchesRmSpecs(specs, entry) && !isExcluded(entry.path, excluded)) {
         selected.push(entry.path);
       }
     }
@@ -289,7 +288,7 @@ function* rmIndexPaths(
 ): Generator<RmIndexPath> {
   let current: RmIndexPath | null = null;
   for (const entry of boundedRmRows(indexScanOwned(repo.checkout), "index")) {
-    if (!matchesRmSpecs(specs, entry.path) || isExcluded(entry.path, excluded)) continue;
+    if (!matchesRmSpecs(specs, entry) || isExcluded(entry.path, excluded)) continue;
     if (current === null || current.path !== entry.path) {
       if (current !== null) yield current;
       current = {
@@ -362,14 +361,19 @@ function normalizeRmSpecs(paths: readonly string[]): {
   };
 }
 
-function matchesRmSpecs(specs: RmSpecIndex, path: string): boolean {
-  return visitMatchingRmSpecs(specs, path, () => {});
+function matchesRmSpecs(specs: RmSpecIndex, entry: IndexEntry): boolean {
+  return visitMatchingRmSpecs(specs, entry.path, entry.mode === GITLINK, () => {});
 }
 
-function noteRmMatches(specs: RmSpecIndex, path: string, worktreeDirectory: boolean): void {
-  visitMatchingRmSpecs(specs, path, (spec) => {
+function noteRmMatches(
+  specs: RmSpecIndex,
+  path: string,
+  gitlink: boolean,
+  worktreeDirectory: boolean,
+): void {
+  visitMatchingRmSpecs(specs, path, gitlink, (spec) => {
     spec.matched = true;
-    if (spec.matcher === undefined && (spec.directoryOnly || path !== spec.path)) {
+    if (spec.matcher === undefined && ((spec.directoryOnly && !gitlink) || path !== spec.path)) {
       spec.directoryMatch = true;
     }
     if (
@@ -385,6 +389,7 @@ function noteRmMatches(specs: RmSpecIndex, path: string, worktreeDirectory: bool
 function visitMatchingRmSpecs(
   specs: RmSpecIndex,
   path: string,
+  gitlink: boolean,
   visit: (spec: RmSpec) => void,
 ): boolean {
   let matched = false;
@@ -396,6 +401,8 @@ function visitMatchingRmSpecs(
   found(specs.files.get(""));
   found(specs.directories.get(""));
   found(specs.files.get(path));
+  // `sub/` names a submodule as well as a directory.
+  if (gitlink) found(specs.directories.get(path));
   for (const spec of specs.globs) {
     if (spec.matcher?.matches(path)) found(spec);
   }

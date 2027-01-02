@@ -232,6 +232,18 @@ function keptBelowTaken(d: Divergence): boolean {
   return taken.length > 0 && differsOnlyOn(d, new Set([...taken, ...kept]));
 }
 
+function hasGitlink(index: string[], path: string): boolean {
+  return index.some((row) => row.startsWith("160000 ") && indexPath(row) === path);
+}
+
+/** git took the moved-away gitlink out; kompjutr kept it, or found nothing to add. */
+function gitlinkLeft(d: Divergence, path: string): boolean {
+  if (d.outcomes.git.kind !== "clean") return false;
+  if (d.field === "outcome") return refused(d, /^EPATHSPEC:/);
+  if (d.after === null) return false;
+  return hasGitlink(d.after.kompjutr.index, path) && !hasGitlink(d.after.git.index, path);
+}
+
 const INTEGRATIONS: Op["op"][] = ["merge", "pull", "cherryPick", "revert", "rebase"];
 
 /** The mutations git-support.md lists as refused while an integration is pending. */
@@ -337,12 +349,13 @@ export const KNOWN: KnownDivergence[] = [
     matches: (d) => refused(d, /^EUNSUPPORTED: (merge|rebase) cannot materiali[sz]e gitlink /),
   },
   {
-    id: "gitlink-move",
-    reason: "harness: git moves the empty directory it made for the gitlink; kompjutr made none",
-    fields: ["outcome"],
-    matches: ({ op, prior }) =>
-      op.op === "mv" &&
-      prior.index.some((row) => row.startsWith("160000 ") && row.endsWith(`\t${op.from}`)),
+    id: "gitlink-absent",
+    reason:
+      "intentional: kompjutr makes no directory for a gitlink, so a missing one is no removal; " +
+      "a move takes its content and leaves the gitlink (git-support.md, git add)",
+    fields: ["outcome", "index", "status"],
+    matches: (d) =>
+      d.op.op === "mv" && hasGitlink(d.prior.index, d.op.from) && gitlinkLeft(d, d.op.from),
   },
 ];
 

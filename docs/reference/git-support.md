@@ -361,8 +361,9 @@ exists and therefore counts as a match even when it is skipped; `force: true`
 stages it. A pathspec with a symlink as a leading directory fails with
 `EPATHSPEC` (`is beyond a symbolic link`) before the index changes, as Git does.
 So does a path inside a submodule (`is in submodule`); a directory or whole-tree
-add skips what lies below a gitlink and keeps the gitlink. To take a submodule
-out of the index, use `rm()`.
+add skips what lies below a gitlink and keeps the gitlink, also when its
+directory is gone or was moved away, where Git stages the removal. To take a
+submodule out of the index, use `rm()`.
 
 ### `git rm` — `rm()`
 

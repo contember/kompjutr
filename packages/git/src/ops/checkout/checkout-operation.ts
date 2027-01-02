@@ -15,9 +15,9 @@ import {
 } from "./checkout-removals.js";
 import {
   discardUnmergedPaths,
-  planWorktreeRemovalBatches,
   ReplacedIndexPaths,
   restoreStructuralConflicts,
+  WorktreeRemovalBatcher,
 } from "./checkout-structure.js";
 import {
   bareIndexEntry,
@@ -144,7 +144,10 @@ export function checkoutTreeInternal(
 
   const written: TargetEntry[] = [];
   const candidates: CheckoutCandidate[] = [];
-  const gitlinkFiles: string[] = [];
+  const gitlinkFiles = new WorktreeRemovalBatcher(repo.root);
+  const removeFiles = (paths: string[] | undefined): void => {
+    if (paths !== undefined) worktree.removeFiles(paths);
+  };
   applyIndexOwned(index, (sink) => {
     for (const row of joinSorted3(
       boundedCheckoutSourceRows(target(), options.maxSourceRowsPerPass, "tree"),
@@ -171,7 +174,7 @@ export function checkoutTreeInternal(
       if (options.preserveMatchingIndex === true && sameIndex) continue;
       if (entry.mode === "160000") {
         // The index names the submodule's commit; its content is never checked out.
-        if (row.c !== undefined) gitlinkFiles.push(entry.path);
+        if (row.c !== undefined) removeFiles(gitlinkFiles.push(entry.path));
         if (!sameIndex) sink.putReplacing(bareIndexEntry(entry));
         continue;
       }
@@ -183,5 +186,5 @@ export function checkoutTreeInternal(
     flushCheckoutCandidates(repo, worktree, candidates, written, sink, writeBudget);
     flushCheckoutWrites(repo, worktree, written, sink, writeBudget);
   });
-  for (const batch of planWorktreeRemovalBatches(repo, gitlinkFiles)) worktree.removeFiles(batch);
+  removeFiles(gitlinkFiles.take());
 }

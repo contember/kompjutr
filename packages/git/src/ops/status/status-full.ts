@@ -6,6 +6,7 @@ import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { MAX_INDEX_PATH_BYTES } from "../../store/schema/schema.js";
 import type { Repository } from "../repository/repository.js";
 import { treeStream } from "../tree/tree-stream.js";
+import { OpenGitlinks } from "../worktree/gitlinks.js";
 import type { Worktree } from "../worktree/worktree.js";
 import {
   createWorktreeHashCursor,
@@ -153,9 +154,10 @@ export function* statusStreamInternal(
   let sourceRows = 0;
   let collapsedIgnored: string | null = null;
   let collapsedUntracked: string | null = null;
+  const gitlinks = new OpenGitlinks();
   const observeUntracked = (candidate: string): void => {
     seed?.observeUntracked(candidate);
-    if (untrackedMode === "no") return;
+    if (untrackedMode === "no" || gitlinks.covers(candidate)) return;
     const ignored = ignores.ignores(candidate, false);
     if (isExcluded(candidate, excludedPaths) || (options.includeIgnored !== true && ignored))
       return;
@@ -195,6 +197,7 @@ export function* statusStreamInternal(
     { a: (entry) => entry.path, b: (entry) => entry.path, c: (entry) => entry.path },
   )) {
     sourceRows++;
+    if (row.b?.kind === "tracked" && row.b.entry.mode === 0o160000) gitlinks.add(row.path);
     if (row.a !== undefined || row.b !== undefined) {
       const matches = matchesStatusPath(row.path, options);
       if (matches || seed !== undefined) {
