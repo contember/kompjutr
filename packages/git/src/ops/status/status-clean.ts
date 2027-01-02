@@ -30,6 +30,8 @@ import {
  * Ignored files are never touched, and a directory holding one is not
  * removed whole — its untracked contents are removed around it, which is
  * what `git clean -d` does.
+ *
+ * Another repository's directory stays whole, and so does any entry named `.git`.
  */
 export function clean(repo: Repository, worktree: Worktree, options: CleanOptions = {}): string[] {
   const index = stagedIndex(repo, STATUS_MAX_PATHS);
@@ -45,28 +47,49 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
   const collapsed = untrackedEntries(repo, worktree, statusOptions);
   if (options.directories !== true) {
     const files = collapsed.filter((entry) => !entry.endsWith("/"));
-    return removeAll(repo, worktree, files, options);
+    // Only `paths` leads below an untracked directory.
+    const above = new Set(files.flatMap(ancestorsOf));
+    dropTracked(above, index);
+    const nested = nestedRepositories(index, gitEntriesIn(repo, worktree, above));
+    return removeAll(
+      repo,
+      worktree,
+      files.filter((path) => !isGitEntry(path) && !isWithin(path, nested)),
+      options,
+    );
   }
 
   const snapshot = snapshotCleanWorktree(repo, worktree, options, ignores);
   const visible = new Set<string>(snapshot.visible);
   const untracked = [...visible].filter((path) => !index.has(path));
-  const kept = [...snapshot.ignored, ...snapshot.unselected, ...snapshot.protectedDirectories];
+  const kept = [
+    ...snapshot.ignored,
+    ...snapshot.unselected,
+    ...snapshot.protectedDirectories,
+    ...snapshot.gitEntries,
+  ];
+  const nested = nestedRepositories(index, snapshot.gitEntries);
   const directories = cleanableDirectories(
     snapshot.directories,
     [...index.keys(), ...kept],
     new Set([...index.values()].flatMap((entry) => (entry.mode === 0o160000 ? [entry.path] : []))),
   );
   // As in Git, a directory in the place of a tracked file stays with all it holds, unless
-  // something ignored and selected below it makes its content count one by one.
-  const opened = new Set(snapshot.opening.flatMap(ancestorsOf));
+  // something ignored and selected below it makes its content count one by one. Git does not
+  // look into another repository for that.
+  const opened = new Set(
+    snapshot.opening.filter((path) => !isWithin(path, nested)).flatMap(ancestorsOf),
+  );
   const replaced = new Set(
     snapshot.directories.filter((path) => index.has(path) && !opened.has(path)),
   );
   const entries = minimalCleanEntries([
     ...collapsed.flatMap((entry) => expandAroundKept(entry, untracked, kept)),
     ...directories.map((path) => `${path}/`),
-  ]).filter((entry) => !isWithin(stripSlash(entry), replaced));
+  ]).filter((entry) => {
+    const path = stripSlash(entry);
+    return !isWithin(path, replaced) && !isWithin(path, nested) && !isGitEntry(path);
+  });
   return removeAll(repo, worktree, entries, options);
 }
 
@@ -109,6 +132,8 @@ interface CleanWorktreeSnapshot {
   unselected: string[];
   directories: string[];
   protectedDirectories: string[];
+  /** Every file or directory named `.git`. */
+  gitEntries: string[];
 }
 
 /** Classify files and otherwise invisible empty directories in one paged traversal. */
@@ -124,6 +149,7 @@ function snapshotCleanWorktree(
   const opening: string[] = [];
   const unselected = new Map<string, string>();
   const directories: string[] = [];
+  const gitEntries: string[] = [];
   const selected = new Set<string>();
   const excludedPaths = relativeExcludeRoots(repo.root, options.excludeRoots);
   const protectedDirectories = [...excludedPaths];
@@ -152,6 +178,12 @@ function snapshotCleanWorktree(
       if (path === null || path === "") continue;
       if (ignoredRoot !== null && !path.startsWith(`${ignoredRoot}/`)) ignoredRoot = null;
       if (isExcluded(path, excludedPaths)) continue;
+      if ((ignoredRoot === null || path === `${ignoredRoot}/.git`) && isGitEntry(path)) {
+        if (isWithinGitEntry(path)) continue;
+        retain(path);
+        gitEntries.push(path);
+        continue;
+      }
       if (entry.type === "dir") {
         if (ignoredRoot !== null) continue;
         if (ignores.ignores(path, true)) {
@@ -201,7 +233,52 @@ function snapshotCleanWorktree(
     unselected: [...unselected.values()],
     directories,
     protectedDirectories,
+    gitEntries,
   };
+}
+
+/** Whether the path is named `.git`, or lies below such an entry. */
+function isGitEntry(path: string): boolean {
+  return `/${path}/`.includes("/.git/");
+}
+
+function isWithinGitEntry(path: string): boolean {
+  return isGitEntry(gitParentPath(path));
+}
+
+/** As in Git, a directory with tracked files below it is no repository of its own. */
+function nestedRepositories(
+  index: ReadonlyMap<string, unknown>,
+  gitEntries: readonly string[],
+): Set<string> {
+  const nested = new Set(gitEntries.map(gitParentPath).filter((path) => path !== ""));
+  dropTracked(nested, index);
+  return nested;
+}
+
+/** The `.git` entries directly in the directories; the walk enters only what leads to them. */
+function gitEntriesIn(
+  repo: Repository,
+  worktree: Worktree,
+  directories: ReadonlySet<string>,
+): string[] {
+  if (directories.size === 0) return [];
+  const root = worktree.realpath(repo.root);
+  const leads = new Set([...directories].flatMap((path) => [path, ...ancestorsOf(path)]));
+  const entries: string[] = [];
+  const pruneDirectory = (path: string) => !leads.has(relativeTo(root, path) ?? "");
+  for (const entry of worktree.scanStream(root, { pruneDirectory })) {
+    const path = relativeTo(root, entry.path);
+    if (path?.endsWith("/.git") && directories.has(gitParentPath(path))) entries.push(path);
+  }
+  return entries;
+}
+
+function dropTracked(directories: Set<string>, index: ReadonlyMap<string, unknown>): void {
+  for (const path of index.keys()) {
+    if (directories.size === 0) return;
+    for (const above of ancestorsOf(path)) directories.delete(above);
+  }
 }
 
 /** Include empty directories that status cannot report because Git tracks no directories. */
