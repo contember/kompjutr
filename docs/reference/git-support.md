@@ -492,13 +492,16 @@ removal that exceed 8 KiB fail with `E2BIG` before removal, including in dry-run
 mode.
 
 A directory in the place of a tracked file stays with all it holds, as in Git,
-unless `paths` names something below it. With `directories`, and an ignored file
-anywhere in such a directory, Git removes untracked files there that `status`
-does not list; kompjutr keeps those.
+unless `paths` names something below it. An ignored file anywhere in such a
+directory ends that: with `directories`, Git then removes the untracked content
+around it, which `status` does not list. kompjutr removes the directories around
+it and keeps the files beside it.
 
 A directory goes whole only if `paths` selects everything in it, so a glob that
 matches just its name removes nothing below it. Git takes the directory for some
-of these globs, such as `*/`.
+of these globs, such as `*/`. Git also takes a directory named by `paths` without
+`-d`; kompjutr needs `directories` for it, and without that `dir`, `dir/` and
+`dir/*` remove nothing from an untracked directory.
 
 ### `git diff` — `diff()`, `diffSummary()`
 

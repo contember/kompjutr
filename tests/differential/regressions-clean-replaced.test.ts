@@ -69,6 +69,51 @@ describe("clean below a directory in a tracked file's place", () => {
     },
   );
 
+  it.each(["t*", "[ab]", "src/*", "app/[slug]"])(
+    "takes the untracked directory %s literally",
+    async (name) => {
+      for (const ignored of [true, false]) {
+        const ops: Op[] = [
+          ...BASE,
+          write("t0", "t\n"),
+          write("a", "a\n"),
+          write("src/main.ts", "m\n"),
+          write("app/s", "s\n"),
+          { op: "addAll" },
+          { op: "commit", message: "two" },
+          write("t1/secret.log", "s\n"),
+          write("src/b/x.log", "s\n"),
+          write(`${name}/f`, "f\n"),
+          write(`${name}/deep/f`, "f\n"),
+        ];
+        if (ignored) ops.push(write(`${name}/k.log`, "k\n"));
+        await expectAgreement({ start: "init", ops: [...ops, { op: "clean", directories: true }] });
+      }
+    },
+  );
+
+  it.each(["local", "durable-object"] as const)(
+    "keeps the siblings of a nested repository, %s",
+    async (kind) => {
+      const engine = createEngine(kind);
+      try {
+        await engine.git.init();
+        engine.write("t", Buffer.from("t\n"), false);
+        await engine.git.add({ paths: ["t"] });
+        await engine.git.commit({ message: "one" });
+        engine.remove("t");
+        engine.write("t/c/x", Buffer.from("x\n"), false);
+        await engine.git.init({ dir: "/t/n" });
+        for (const paths of [undefined, ["t"], ["t/"], ["t/*"], ["*"]]) {
+          expect(await engine.git.clean({ directories: true, paths })).toEqual([]);
+        }
+        expect(engine.read().map((entry) => entry.path)).toContain("t/c/x");
+      } finally {
+        engine.dispose();
+      }
+    },
+  );
+
   it.each(["local", "durable-object"] as const)("names what it removes, %s", async (kind) => {
     const engine = createEngine(kind);
     try {
