@@ -143,14 +143,9 @@ export function compileReadPathspec(options?: LsFilesOptions): CompiledReadPaths
     }
     wildcardTokens += additionalStructure;
 
-    const glob = compileByteGlob(utf8.encode(normalized), {
-      slashSensitive: false,
-      unmatchedClassLiteral: true,
-    });
-    const escaped = normalized.includes("\\");
-    if (escaped) {
-      addLiteral(patterns, normalized);
-    }
+    // Git compares the letters first; a pattern it cannot parse then matches nothing.
+    if (addLiteral(patterns, normalized)) all = true;
+    const glob = compileByteGlob(utf8.encode(normalized), { slashSensitive: false });
     if (glob === null) continue;
 
     if (glob.literal === null) {
@@ -158,9 +153,7 @@ export function compileReadPathspec(options?: LsFilesOptions): CompiledReadPaths
       continue;
     }
 
-    const decoded = utf8Decoder.decode(glob.literal);
-    if (escaped) addExact(patterns, decoded);
-    else if (addLiteral(patterns, decoded)) all = true;
+    if (normalized.includes("\\")) addExact(patterns, utf8Decoder.decode(glob.literal));
   }
 
   const hasGlob = patterns.some((pattern) => pattern.kind === "glob");

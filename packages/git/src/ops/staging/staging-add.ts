@@ -306,7 +306,7 @@ function normalizeAddSpecs(paths: string[]): string[] {
     let spec: string;
     spec = raw.trim();
     while (spec.startsWith("./")) spec = spec.slice(2);
-    spec = spec.replace(/\/+$/, "");
+    if (!hasGlobSyntax(spec)) spec = spec.replace(/\/+$/, "");
     if (spec === ".") spec = "";
     if (!out.includes(spec)) out.push(spec);
     else continue;

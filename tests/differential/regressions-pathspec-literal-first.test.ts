@@ -1,0 +1,63 @@
+// Git compares a pathspec with a path letter by letter before it reads it as a pattern,
+// and a pattern with an unclosed bracket matches nothing.
+
+import { describe, it } from "vitest";
+import type { Op } from "../helpers/differential/ops.js";
+import { expectAgreement } from "../helpers/differential/run.js";
+
+const write = (path: string, text: string): Op => ({ op: "write", path, content: { text } });
+const TRACKED = ["t*", "tab", "[ab]/in", "a", "c[/f", "c[x", "s*/in", "sub/in", "subx"];
+const BASE: Op[] = [
+  ...TRACKED.map((path) => write(path, "one\n")),
+  { op: "addAll" },
+  { op: "commit", message: "one" },
+];
+const SPECS = ["t*", "[ab]", "[ab]/", "c[", "c[/", "c[*", "c[?", "s*", "s*/", "su*/", "[", "t\\*"];
+
+describe("a pathspec is a name before it is a pattern", () => {
+  const edited = [...BASE, ...TRACKED.map((path) => write(path, "two\n"))];
+  for (const path of SPECS) {
+    it.each<[string, Op[]]>([
+      ["add", [...edited, { op: "add", paths: [path] }, { op: "status" }]],
+      ["reset", [...edited, { op: "addAll" }, { op: "reset", paths: [path] }, { op: "status" }]],
+      [
+        "checkout",
+        [...edited, { op: "checkoutPaths", ref: "HEAD", paths: [path] }, { op: "status" }],
+      ],
+      ["rm", [...BASE, { op: "rm", paths: [path] }, { op: "status" }]],
+      ["rm -r", [...BASE, { op: "rm", paths: [path], recursive: true }, { op: "status" }]],
+    ])(`%s ${path}`, async (_name, ops) => {
+      await expectAgreement({ start: "init", ops });
+    });
+  }
+
+  it("rm of a name only its directory has asks for recursive", async () => {
+    const ops: Op[] = [
+      write("z*/in", "one\n"),
+      { op: "addAll" },
+      { op: "commit", message: "one" },
+      { op: "rm", paths: ["z*"] },
+    ];
+    await expectAgreement({ start: "init", ops });
+  });
+});
+
+describe("clean with a pathspec that is also a name", () => {
+  const untracked = ["n[/x", "n[y", "n*/x", "nb", "nc/x"].map((path) => write(path, "x\n"));
+  it.each(["n[", "n[/", "n[?", "n[*", "n*"])("%s", async (path) => {
+    const clean: Op = { op: "clean", directories: true, paths: [path] };
+    await expectAgreement({ start: "init", ops: [...BASE, ...untracked, clean] });
+  });
+
+  it.each(["t*", "t*/", "c[x", "c[x/"])("keeps a directory in the place of %s", async (path) => {
+    const name = path.replace("/", "");
+    const ops: Op[] = [
+      ...BASE,
+      { op: "remove", path: name },
+      write(`${name}/c/x`, "x\n"),
+      { op: "status" },
+      { op: "clean", directories: true, paths: [path] },
+    ];
+    await expectAgreement({ start: "init", ops });
+  });
+});

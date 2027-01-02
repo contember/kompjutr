@@ -58,6 +58,8 @@ interface RmSpec {
   directoryOnly: boolean;
   matched: boolean;
   directoryMatch: boolean;
+  /** The path, or the pattern, matched on its own; as in Git that needs no `recursive`. */
+  patternMatch: boolean;
   worktreeDirectory: boolean;
 }
 
@@ -91,7 +93,7 @@ export function rm(repo: Repository, worktree: Worktree, options: RmOptions): vo
       );
     }
     if (!spec.matched) throw new PathspecNotFoundError(displayRmSpec(spec));
-    if (!recursive && spec.directoryMatch) throw rmDirectoryError(spec);
+    if (!recursive && spec.directoryMatch && !spec.patternMatch) throw rmDirectoryError(spec);
   }
   if (scan.hashFailure !== undefined) throw scan.hashFailure.error;
   if (scan.unsafe !== undefined) throw scan.unsafe;
@@ -330,13 +332,15 @@ function normalizeRmSpecs(paths: readonly string[]): {
       throw new GitError("E2BIG", `rm pathspec exceeds ${MAX_INDEX_PATH_BYTES} UTF-8 bytes`);
     }
     if (hasGlobSyntax(path)) {
-      if (globs.some((spec) => spec.path === path)) continue;
+      if (globs.some((spec) => spec.path === path && spec.directoryOnly === directoryOnly))
+        continue;
       const spec: RmSpec = {
         path,
-        matcher: compilePathspecs([path]),
-        directoryOnly: false,
+        matcher: compilePathspecs([directoryOnly ? `${path}/` : path]),
+        directoryOnly,
         matched: false,
         directoryMatch: false,
+        patternMatch: false,
         worktreeDirectory: false,
       };
       globs.push(spec);
@@ -350,6 +354,7 @@ function normalizeRmSpecs(paths: readonly string[]): {
       directoryOnly,
       matched: false,
       directoryMatch: false,
+      patternMatch: false,
       worktreeDirectory: false,
     };
     seen.set(path, spec);
@@ -373,9 +378,8 @@ function noteRmMatches(
 ): void {
   visitMatchingRmSpecs(specs, path, gitlink, (spec) => {
     spec.matched = true;
-    if (spec.matcher === undefined && ((spec.directoryOnly && !gitlink) || path !== spec.path)) {
-      spec.directoryMatch = true;
-    }
+    if (spec.matcher !== undefined && !path.startsWith(`${spec.path}/`)) spec.patternMatch = true;
+    else if ((spec.directoryOnly && !gitlink) || path !== spec.path) spec.directoryMatch = true;
     if (
       !spec.directoryOnly &&
       worktreeDirectory &&

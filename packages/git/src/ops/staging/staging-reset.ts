@@ -9,7 +9,7 @@ import { operationRefLogMetadata } from "../core/ref-log.js";
 import type { Repository } from "../repository/repository.js";
 import { repositoryMutations } from "../repository/repository.js";
 import type { Worktree } from "../worktree/worktree.js";
-import { compilePathspecs } from "../worktree/worktree-io.js";
+import { compilePathspecs, hasGlobSyntax } from "../worktree/worktree-io.js";
 
 export interface ResetOptions {
   /** Unstage these paths back to `ref`, leaving the working tree alone. */
@@ -114,7 +114,7 @@ function normalizeSpecs(paths: string[]): string[] {
   for (const raw of paths) {
     let spec = raw;
     while (spec.startsWith("./")) spec = spec.slice(2);
-    spec = spec.replace(/\/+$/, "");
+    if (!hasGlobSyntax(spec)) spec = spec.replace(/\/+$/, "");
     if (spec === ".") spec = "";
     if (!out.includes(spec)) out.push(spec);
   }

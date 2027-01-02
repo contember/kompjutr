@@ -15,6 +15,7 @@ import {
   statusFormatOptions,
 } from "../../ops/status/status-format.js";
 import type { StatusDetail } from "../../ops/status/status-rows.js";
+import { restorePatternSlash } from "../../ops/worktree/worktree-io.js";
 import { promisorFetchFailure } from "../network/network-output.js";
 import {
   type GitCliOutputContext,
@@ -374,7 +375,7 @@ function resolveDiffPaths(
     if (path === null) {
       throw new GitError("EINVAL", `diff path '${input}' is outside repository at '${root}'`);
     }
-    return path;
+    return restorePatternSlash(input, path);
   });
 }
 
@@ -391,7 +392,7 @@ function resolveLiteralPaths(
     if (path === null) {
       throw new GitError("EINVAL", `${command} path '${input}' is outside repository at '${root}'`);
     }
-    return path;
+    return restorePatternSlash(input, path);
   });
 }
 

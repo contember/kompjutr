@@ -1298,7 +1298,9 @@ MiB. There is no global operation byte ledger.
 
 - Pathspecs for add, rm, reset, checkout/restore, clean, status, diff, and
   `lsFiles({ paths })` accept bounded default `*`, `?`, bracket-class, and `**`
-  globs. Wildcards cross `/`. No operation accepts `:(exclude)`, `:(icase)`,
+  globs. Wildcards cross `/`. As in Git, a pathspec selects the path of exactly
+  that name and everything below it before it is read as a pattern, and a pattern
+  with an unclosed `[` selects nothing else. No operation accepts `:(exclude)`, `:(icase)`,
   or leading `:/` magic.
 - Paths order by UTF-8 bytes, matching Git and SQLite `BINARY` — never by
   JavaScript string comparison.

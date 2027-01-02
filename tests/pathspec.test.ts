@@ -357,12 +357,12 @@ describe("ls-files pathspec", () => {
     workspace.repo.checkout.indexPut(indexEntry("a", oid));
     workspace.repo.checkout.indexPut(indexEntry("b", oid));
 
-    expect(lsFiles(workspace.repo, { paths: ["?"], limits: { maxMatcherWork: 2 } })).toEqual([
+    expect(lsFiles(workspace.repo, { paths: ["?"], limits: { maxMatcherWork: 6 } })).toEqual([
       "a",
       "b",
     ]);
     expect(() =>
-      lsFiles(workspace.repo, { paths: ["?"], limits: { maxMatcherWork: 1 } }),
+      lsFiles(workspace.repo, { paths: ["?"], limits: { maxMatcherWork: 5 } }),
     ).toThrowError(expect.objectContaining({ code: "E2BIG" }));
   });
 });

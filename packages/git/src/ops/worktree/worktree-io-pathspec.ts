@@ -8,6 +8,11 @@ export function hasGlobSyntax(path: string): boolean {
   return /[*?[\\]/.test(path);
 }
 
+/** Give a resolved pattern the closing slash of its input back; without it, it selects more. */
+export function restorePatternSlash(input: string, path: string): string {
+  return path !== "" && input.endsWith("/") && hasGlobSyntax(input) ? `${path}/` : path;
+}
+
 /** One immutable exact/prefix pathspec projection in Git byte order. */
 export interface CompiledPathspecMatcher {
   /** Preserve checkout's historical raw-exact and trailing-slash prefix semantics. */

@@ -21,6 +21,7 @@ export {
   hasGlobSyntax,
   MAX_COMPILED_PATHS,
   requirePathspecsMatched,
+  restorePatternSlash,
 } from "./worktree-io-pathspec.js";
 export {
   type WorktreePath,

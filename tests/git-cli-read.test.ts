@@ -431,6 +431,8 @@ describe("git diff --name-only -z", () => {
       ["diff", "-z", "--name-only", "HEAD", "--", "src"],
       ["diff", "HEAD", "--name-only", "-z"],
       ["diff", "--name-only", "-z", "--", "src/*.ts"],
+      ["diff", "--name-only", "-z", "--", "sr*/"],
+      ["status", "--porcelain", "--", "sr*/"],
       ["diff", "--name-only"],
       ["diff", "-z"],
     ]) {

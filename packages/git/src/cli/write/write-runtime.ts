@@ -9,7 +9,7 @@ import { checkoutCommit } from "../../ops/refs/refs.js";
 import type { Repository } from "../../ops/repository/repository.js";
 import { repositoryMutations } from "../../ops/repository/repository.js";
 import { treeStream } from "../../ops/tree/tree-stream.js";
-import { requirePathspecsMatched } from "../../ops/worktree/worktree-io.js";
+import { requirePathspecsMatched, restorePatternSlash } from "../../ops/worktree/worktree-io.js";
 import { promisorFetchFailure } from "../network/network-output.js";
 import { boundedPublishedGitCliResult, gitCliResult } from "../result.js";
 import type { GitCliResult, ResolvedGitCliRunOptions } from "../types.js";
@@ -86,7 +86,7 @@ export function resolveMutationPaths(
         `${input}: '${input}' is outside repository at '${repo.root}'`,
       );
     }
-    paths.push({ input, path });
+    paths.push({ input, path: restorePatternSlash(input, path) });
   }
   return paths;
 }
