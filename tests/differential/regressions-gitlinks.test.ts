@@ -72,6 +72,30 @@ const SCENARIOS: Record<string, Op[]> = {
     { op: "rm", paths: ["sub"], cached: true },
   ],
   "a removal of a submodule named as a directory": [{ op: "rm", paths: ["sub/"] }, COMMIT],
+  "a removal with content in the submodule's directory": [
+    write("sub/inner.txt", "inner\n"),
+    { op: "rm", paths: ["sub"] },
+    { op: "rm", paths: ["sub"], recursive: true },
+    { op: "rm", paths: ["sub"], cached: true },
+  ],
+  "a removal where a file stands at the directory above": [
+    write("dir", "mine\n"),
+    { op: "rm", paths: ["dir/x.txt"] },
+  ],
+  "a hard reset over a file in the submodule's place": [
+    write("sub", "a file\n"),
+    { op: "reset", hard: true },
+    ...COMMIT_ALL,
+  ],
+  "a forced switch over a file in the submodule's place": [
+    FEATURE,
+    write("sub", "a file\n"),
+    { op: "checkout", ref: "feature", force: true },
+  ],
+  "a restore over a file in the submodule's place": [
+    write("sub", "a file\n"),
+    { op: "checkoutPaths", ref: "HEAD", paths: ["sub"] },
+  ],
   "content in the submodule's directory": [
     FEATURE,
     write("sub/inner.txt", "inner\n"),
@@ -127,6 +151,45 @@ describe("submodule entries", () => {
         }
         const left = world.engine.read().map((entry) => entry.path);
         expect(left).toContain("sub/inner.txt");
+      } finally {
+        await world.dispose();
+      }
+    },
+  );
+
+  it.each(["local", "durable-object"] as const)(
+    "a switch never drops work in the place of a submodule it brings, %s",
+    async (kind) => {
+      const world = await createWorld("clone-gitlinks", kind);
+      try {
+        const { engine } = world;
+        const git = (...argv: string[]) => engine.git.runCli({ argv });
+        expect((await git("checkout", "-b", "plain", "origin/main~1")).exitCode).toBe(0);
+        engine.write("sub/work.txt", Buffer.from("work\n"), false);
+        await engine.git.add({ paths: [], all: true });
+        expect((await git("checkout", "-b", "linked", "origin/main")).stderr).toMatch(
+          /local changes to sub\/work\.txt would be overwritten/,
+        );
+        expect(await engine.git.lsFiles()).toContain("sub/work.txt");
+        expect(engine.read().map((entry) => entry.path)).toContain("sub/work.txt");
+      } finally {
+        await world.dispose();
+      }
+    },
+  );
+
+  it.each(["local", "durable-object"] as const)(
+    "a forced removal keeps the submodule's content and a file above it, %s",
+    async (kind) => {
+      const world = await createWorld("clone-gitlinks", kind);
+      try {
+        const { engine } = world;
+        engine.write("sub/inner.txt", Buffer.from("inner\n"), false);
+        engine.write("libs", Buffer.from("mine\n"), false);
+        await engine.git.rm({ paths: ["sub", "libs/dep"], force: true });
+        expect((await engine.git.lsFiles()).filter((path) => /^(sub|libs)/.test(path))).toEqual([]);
+        const left = engine.read().map((entry) => entry.path);
+        expect(left).toEqual(expect.arrayContaining(["sub/inner.txt", "libs"]));
       } finally {
         await world.dispose();
       }

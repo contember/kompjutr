@@ -109,11 +109,13 @@ type Weighted = [number, () => Op];
 export class Generator {
   readonly #random: Random;
   readonly #network: boolean;
+  readonly #paths: readonly string[];
   #counter = 0;
 
   constructor(seed: number, start: WorldStart) {
     this.#random = new Random(seed);
     this.#network = start.startsWith("clone");
+    this.#paths = start === "clone-gitlinks" ? [...PATHS, "sub", "sub/in.txt"] : PATHS;
   }
 
   next(view: View): Op {
@@ -325,7 +327,7 @@ export class Generator {
   }
 
   #path(): string {
-    return this.#random.pick(PATHS);
+    return this.#random.pick(this.#paths);
   }
 
   #existing(view: View): string {

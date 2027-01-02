@@ -53,8 +53,10 @@ export function identifyRmWorktree(
     );
     for (const candidate of batch) {
       if (candidate.index?.mode === 0o160000) {
-        const found = candidate.worktree?.stat.type;
-        candidate.worktreeMatchesIndex = found === undefined || found === "dir";
+        candidate.worktreeMatchesIndex =
+          candidate.worktree === undefined ||
+          (candidate.worktree.stat.type === "dir" &&
+            worktree.scan(joinPath(repo.root, candidate.path), { limit: 1 }).length === 0);
       } else if (
         !candidate.conflicted &&
         candidate.index !== undefined &&
@@ -133,12 +135,13 @@ export function* rmWorktreeRemovals(
   excludeRoots: readonly string[] | undefined,
 ): Generator<string> {
   for (const root of relativeExcludeRoots(repo.root, excludeRoots)) {
-    blockRmPrune(plan, root, true);
+    blockRmPrune(plan, root);
   }
   const observe = (entry: WorktreePath, removed: boolean): void => {
     if (removed && entry.stat.type !== "dir") return;
     if (entry.stat.type === "dir" && plan.directories.has(entry.path)) return;
-    blockRmPrune(plan, entry.path, entry.stat.type === "dir");
+    // The entry blocks itself too: a file may stand where a selected path had a directory.
+    blockRmPrune(plan, entry.path);
   };
   const entries = boundedRmRows(
     walkWorktreeEntriesStream(worktree, repo.root, {
@@ -183,10 +186,9 @@ export function prunedRmDirectories(plan: RmPrunePlan): string[] {
   return pruned;
 }
 
-function blockRmPrune(plan: RmPrunePlan, path: string, includeSelf: boolean): void {
+function blockRmPrune(plan: RmPrunePlan, path: string): void {
   const parts = path.split("/");
-  let depth = includeSelf ? parts.length : parts.length - 1;
-  for (; depth > 0; depth--) {
+  for (let depth = parts.length; depth > 0; depth--) {
     const directory = parts.slice(0, depth).join("/");
     if (!plan.directories.has(directory) || plan.blocked.has(directory)) continue;
     plan.blocked.add(directory);

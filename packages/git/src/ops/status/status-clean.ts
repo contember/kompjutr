@@ -1,5 +1,11 @@
 import { GitError } from "../../common/errors.js";
-import { isExcluded, joinPath, relativeExcludeRoots, relativeTo } from "../../common/paths.js";
+import {
+  gitParentPath,
+  isExcluded,
+  joinPath,
+  relativeExcludeRoots,
+  relativeTo,
+} from "../../common/paths.js";
 import { comparePaths } from "../../common/streams.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { requireSharedMutationScope } from "../core/mutation-scope.js";
@@ -49,7 +55,7 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
   const directories = cleanableDirectories(
     snapshot.directories,
     [...index.keys(), ...ignored, ...snapshot.protectedDirectories],
-    [...index.values()].flatMap((entry) => (entry.mode === 0o160000 ? [entry.path] : [])),
+    new Set([...index.values()].flatMap((entry) => (entry.mode === 0o160000 ? [entry.path] : []))),
   );
   const entries = minimalCleanEntries([
     ...collapsed.flatMap((entry) => expandAroundIgnored(entry, untracked, ignored)),
@@ -169,7 +175,7 @@ function snapshotCleanWorktree(
 function cleanableDirectories(
   directories: string[],
   protectedPaths: string[],
-  gitlinks: string[],
+  gitlinks: ReadonlySet<string>,
 ): string[] {
   const protectedDirectories = new Set<string>();
   const protect = (path: string): void => {
@@ -193,9 +199,15 @@ function cleanableDirectories(
     }
   };
   for (const path of protectedPaths) protect(path);
-  return directories.filter(
-    (path) => !protectedDirectories.has(path) && !isExcluded(path, gitlinks),
-  );
+  return directories.filter((path) => !protectedDirectories.has(path) && !isWithin(path, gitlinks));
+}
+
+function isWithin(path: string, roots: ReadonlySet<string>): boolean {
+  if (roots.size === 0) return false;
+  for (let parent = path; parent !== ""; parent = gitParentPath(parent)) {
+    if (roots.has(parent)) return true;
+  }
+  return false;
 }
 
 function minimalCleanEntries(entries: string[]): string[] {
