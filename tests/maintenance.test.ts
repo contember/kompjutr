@@ -6,6 +6,8 @@ import { SqliteGitDatabase } from "../packages/git/src/store/index.js";
 import { readMaintenanceRunView } from "../packages/git/src/store/maintenance/state.js";
 import { GC_GRACE_MS } from "../packages/git/src/store/maintenance/sweep.js";
 import { TestDatabase } from "./helpers/db.js";
+import { blobObject, packOf, treeObject } from "./helpers/fetch-pack.js";
+import { slices } from "./helpers/git.js";
 import { SqliteTestStorage } from "./helpers/storage.js";
 
 const IDENTITY = { name: "Maintenance Fixture", email: "maintenance@example.com" };
@@ -529,4 +531,48 @@ describe("public maintenance lifecycle", () => {
     });
     expect(read.bytes).toEqual(utf8.encode("a.txt\n"));
   });
+
+  it.each(["loose", "packed"])(
+    "keeps old unreachable %s blobs that a written tree names",
+    async (kind) => {
+      const storage = new SqliteTestStorage();
+      const clock = new CountingClock(1_800_000_000_000);
+      const dir = "/repo";
+      const { git } = runtime(storage, clock);
+      await createCommittedRepository(storage, clock);
+      const database = new SqliteGitDatabase(inspect(storage));
+      const store = database.openCheckout(database.findCheckout(dir) ?? expect.fail("no checkout"));
+      const file = blobObject("old\n");
+      const old = treeObject([{ mode: "100644", name: "a.txt", oid: file.oid }]);
+      if (kind === "packed") {
+        // Writing the tree again keeps its own pack; the blob's is another one.
+        for (const object of [file, old]) {
+          await store.packs.ingest(slices(packOf([object]), 1024));
+        }
+      } else for (const { type, data } of [file, old]) store.write(type, data);
+      const sweep = async () => {
+        for (let step = 0; step < 100; step++) {
+          const result = await runtime(storage, clock).git.maintenance({ dir });
+          if (result.status === "complete") return;
+        }
+        throw new Error("maintenance did not complete");
+      };
+      await sweep();
+      clock.value += GC_GRACE_MS + 1;
+
+      const tree = await git.withScratchIndex({ dir, name: "s" }, (scratch) => {
+        scratch.readTree({ tree: old.oid });
+        return scratch.writeTree();
+      });
+      const commit = await git.commitTree({ dir, tree, message: "old" });
+      await sweep();
+      await git.updateRef({ dir, ref: "refs/checkpoints/one", value: commit });
+      const read = await runtime(storage, clock).git.catFile({
+        dir,
+        oid: commit,
+        filepath: "a.txt",
+      });
+      expect(read.bytes).toEqual(file.data);
+    },
+  );
 });

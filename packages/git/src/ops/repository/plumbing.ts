@@ -184,6 +184,10 @@ export function writeTreeOwned(repo: Repository, index: IndexStore = repo.checko
       });
       const missing = repo.store.missing(requiredObjects);
       if (missing[0] !== undefined) throw new ObjectNotFoundError(missing[0]);
+      // Nothing but the returned tree may name these blobs until a ref does.
+      sharedRepoStoreMutations(repo.store)
+        .objectTableOwned()
+        .freshen([...requiredObjects]);
       return writeObjectsOwned(repo.store, (batch) =>
         buildTreeInBatch(batch, indexScanOwned(index, { pageSize: WRITE_TREE_INDEX_PAGE })),
       );

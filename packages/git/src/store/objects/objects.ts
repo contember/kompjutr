@@ -20,7 +20,7 @@ import type {
 } from "../core/contracts.js";
 import type { PackStore } from "../pack/packs.js";
 import { createObjectWriteBatch, writeObjects } from "./objects-batch.js";
-import { freshenObjects, freshenTree } from "./objects-freshen.js";
+import { freshenNamedObjects, freshenTree } from "./objects-freshen.js";
 import {
   hasAllObjects,
   hasObject,
@@ -179,7 +179,7 @@ export class ObjectTable {
 
   /** Keep stored objects a caller is about to name, though it did not write them. */
   freshen(oids: readonly string[]): void {
-    freshenObjects(this.#context, oids);
+    freshenNamedObjects(this.#context, oids);
   }
 
   freshenTree(tree: string): boolean {
