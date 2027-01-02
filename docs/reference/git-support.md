@@ -340,8 +340,9 @@ loads HEAD's tree, adds the whole worktree and writes the result takes the same
 window, stores no index rows and rebuilds only the changed directories. It then
 checks only the changed entries for missing objects, and the row and entry limits
 of `readTree()` and `writeTree()` do not apply. Any other tree or use of the
-scratch index stores the rows and uses the full scan, and so does a tree that
-names anything maintenance counts down on.
+scratch index stores the rows and uses the full scan. While maintenance counts
+down on unreachable objects, loading HEAD's tree restarts the grace period of
+those it names.
 `add()` never reseals the tracker. Initial checkout stores each written file's
 inode, mtime, and revision in the index, so the first add after a clone hashes
 nothing; ordinary checkout and the local drive store NULL stat data.

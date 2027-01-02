@@ -43,11 +43,11 @@ export class ScratchIndexSession {
         return;
       }
       const tree = treeOf(this.repo, this.repo.revParse(options.tree));
-      // A commit trusts HEAD's objects, and maintenance keeps them unless it still counts
-      // down on some. Any other tree gets the full write, which checks the entries and
-      // freshens the trees.
+      // A commit trusts HEAD's objects, and freshening keeps maintenance from deleting what
+      // the snapshot takes over unwritten. Any other tree gets the full write, which checks
+      // the entries and freshens the trees.
       const objects = sharedRepoStoreMutations(this.repo.store).objectTableOwned();
-      if (tree !== this.repo.headTree() || objects.treeAwaitsCollection(tree)) {
+      if (tree !== this.repo.headTree() || !objects.freshenTree(tree)) {
         this.#pending = null;
         readTreeOwned(this.repo, this.context.worktree, options, this.index);
         return;

@@ -29,11 +29,12 @@ export function freshenObjects(context: ObjectDatabaseContext, oids: readonly st
 }
 
 /**
- * Whether maintenance counts down on `tree` or anything below it, so that a caller who
- * names the tree without writing it would lose a part. A live root does not prove live
- * content: a new commit reuses subtrees and blobs that were already unreachable.
+ * Freshen `tree` and everything it names, for a caller who reuses the tree without writing
+ * its parts again. A live root does not prove live content: a new commit reuses subtrees and
+ * blobs that were already unreachable. False when maintenance counts down on something and
+ * the tree is not projected, so that what it names is unknown.
  */
-export function treeAwaitsCollection(context: ObjectDatabaseContext, tree: string): boolean {
+export function freshenTree(context: ObjectDatabaseContext, tree: string): boolean {
   const { db, repoId } = context;
   const counting = db.one<{ loose: number; packed: number; projected: number }>(
     `SELECT EXISTS (SELECT 1 FROM git_loose_gc_candidates WHERE repo_id = ?) AS loose,
@@ -45,8 +46,8 @@ export function treeAwaitsCollection(context: ObjectDatabaseContext, tree: strin
     repoId,
     tree,
   );
-  if (counting === undefined || counting.loose + counting.packed === 0) return false;
-  if (counting.projected === 0) return true;
+  if (counting === undefined || counting.loose + counting.packed === 0) return true;
+  if (counting.projected === 0) return false;
   const named = `WITH RECURSIVE named(oid, is_tree) AS (
       SELECT ?, 1
       UNION
@@ -58,23 +59,26 @@ export function treeAwaitsCollection(context: ObjectDatabaseContext, tree: strin
          AND source.repo_id = ? AND source.tree_oid = named.oid
          AND entry.source_key = source.source_key AND entry.mode <> '160000'
     )`;
-  const loose = db.scalar(
-    `${named} SELECT EXISTS (SELECT 1 FROM named CROSS JOIN git_loose_gc_candidates candidate
-        WHERE candidate.repo_id = ? AND candidate.oid = named.oid)`,
-    tree,
-    repoId,
-    repoId,
-  );
-  if (loose === 1 || counting.packed === 0) return loose === 1;
-  return (
-    db.scalar(
-      `${named} SELECT EXISTS (SELECT 1 FROM named WHERE EXISTS (
-          SELECT 1 FROM git_pack_gc_candidates WHERE repo_id = ? AND pack_id = (
-            SELECT pack_id FROM (${canonicalPackEntrySql("?", "named.oid")}))))`,
+  if (counting.loose === 1) {
+    db.run(
+      `${named} DELETE FROM git_loose_gc_candidates
+        WHERE repo_id = ? AND oid IN (SELECT oid FROM named)`,
+      tree,
+      repoId,
+      repoId,
+    );
+  }
+  if (counting.packed === 1) {
+    db.run(
+      `${named} DELETE FROM git_pack_gc_candidates
+        WHERE repo_id = ? AND pack_id IN (
+          SELECT (SELECT pack_id FROM (${canonicalPackEntrySql("?", "named.oid")})) FROM named
+        )`,
       tree,
       repoId,
       repoId,
       repoId,
-    ) === 1
-  );
+    );
+  }
+  return true;
 }
