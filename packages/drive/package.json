@@ -1,6 +1,6 @@
 {
   "name": "@kompjutr/drive",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "description": "Filesystem contracts for the kompjutr Git engine.",
   "license": "MIT",
   "repository": {
