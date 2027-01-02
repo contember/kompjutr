@@ -7,6 +7,7 @@ import type { LooseRow, RunState, SliceResult } from "./sweep-contracts.js";
 import {
   eligibilityTime,
   progress,
+  REACHABLE_MARK_SQL,
   requireStableEpoch,
   stripUnmarkedTreeProjections,
   sweepCutoff,
@@ -15,7 +16,7 @@ import {
 } from "./sweep-shared.js";
 
 const LOOSE_COLUMNS = `object.repo_id, object.oid, candidate.unreachable_since_ms,
-  mark.oid IS NOT NULL AS marked,
+  mark.oid IS NOT NULL AND ${REACHABLE_MARK_SQL} AS marked,
   coalesce((SELECT sum(length(chunk.data)) FROM git_object_chunks chunk
     WHERE chunk.repo_id = object.repo_id AND chunk.oid = object.oid), 0) AS stored_bytes`;
 
@@ -52,7 +53,6 @@ function readLooseActions(
   db: SqlDatabase,
   repoId: number,
   run: RunState,
-  nowMs: number,
   pageRows: number,
 ): LooseRow[] {
   const rows: LooseRow[] = [];
@@ -64,14 +64,15 @@ function readLooseActions(
        LEFT JOIN git_maintenance_objects mark
          ON mark.repo_id = object.repo_id AND mark.run_id = ? AND mark.oid = object.oid
       WHERE object.repo_id = ? AND object.oid > ?
-        AND CASE WHEN mark.oid IS NOT NULL
+        AND CASE WHEN mark.oid IS NOT NULL AND ${REACHABLE_MARK_SQL}
                  THEN candidate.oid IS NOT NULL
-                 ELSE candidate.oid IS NULL OR candidate.unreachable_since_ms <= ? END
+                 ELSE candidate.oid IS NULL
+                   OR (mark.oid IS NULL AND candidate.unreachable_since_ms <= ?) END
       ORDER BY object.oid COLLATE BINARY LIMIT ?`,
     run.runId,
     repoId,
     run.cursorText ?? "",
-    sweepCutoff(nowMs),
+    sweepCutoff(run.startedMs),
     pageRows,
   )) {
     rows.push(readLooseRow(row, repoId));
@@ -139,10 +140,13 @@ function deleteLooseObjects(db: SqlDatabase, repoId: number, oids: readonly stri
   bumpRepositorySourceGeneration(db, repoId);
 }
 
-function nextLooseEligibility(db: SqlDatabase, repoId: number): number | null {
+// A candidate past the cutoff was kept for a recent object, which has a later candidate row.
+function nextLooseEligibility(db: SqlDatabase, repoId: number, run: RunState): number | null {
   const since = db.scalar<unknown>(
-    "SELECT min(unreachable_since_ms) FROM git_loose_gc_candidates WHERE repo_id = ?",
+    `SELECT min(unreachable_since_ms) FROM git_loose_gc_candidates
+      WHERE repo_id = ? AND unreachable_since_ms > ?`,
     repoId,
+    sweepCutoff(run.startedMs),
   );
   return since === null
     ? null
@@ -156,9 +160,15 @@ export function advanceLoose(
   nowMs: number,
   pageRows: number,
 ): SliceResult {
-  const page = readLooseActions(db, repoId, run, nowMs, pageRows);
+  const page = readLooseActions(db, repoId, run, pageRows);
   if (page.length === 0) {
-    const updated = transitionPhase(db, repoId, run, "packs", nextLooseEligibility(db, repoId));
+    const updated = transitionPhase(
+      db,
+      repoId,
+      run,
+      "packs",
+      nextLooseEligibility(db, repoId, run),
+    );
     return {
       progress: progress(updated, updated.phase, "phase-complete"),
       storageChanged: false,

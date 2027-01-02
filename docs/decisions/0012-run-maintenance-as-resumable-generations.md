@@ -45,6 +45,22 @@ a complete stable mark. Collection starts 14 days after its first unreachable
 observation, and retained reflog expiry happens before that clock starts. There
 is no zero-grace public option.
 
+An old object is kept while a recent one names it, as Git does. A recent object is
+an unreachable one that has no candidate record yet, or whose grace has not
+elapsed; in a pack, every object of a recent pack is. A new commit may name a
+parent that has been unreachable for months, and a maintenance run may come before
+the ref does. So when the `mark` phase has marked everything reachable and the run
+has something to delete, it queues the recent objects page by page and walks from
+them too. These marks are told apart by one source bit. They block deletion, but
+they withdraw no candidate record and do not count as reachable, so an old object
+goes in the same run as the last recent object that named it. Nothing may point at
+a recent object, so missing or malformed content below one ends the walk there
+instead of failing the run.
+
+Recent and old are decided by the time the run started, in both the walk and the
+sweep. Otherwise an object could turn old between them. Restarting an object's
+grace adds a root, so it bumps the root epoch.
+
 Maintenance does not repack. Reachable loose objects stay loose: every loose
 object is already zlib-deflated at write, so a full-object pack would save no
 bytes and cost more statements to read. Garbage collection deletes unreachable
@@ -80,6 +96,10 @@ phase exit clear the cursor.
   delta-producing compaction exists.
 - No maintenance step owns a pack, so ordinary ingest's pending-pack cleanup
   and pack sweeping need no maintenance exclusions.
+- A run with something to delete also walks the recent garbage. A run without it
+  pays one query.
+- An unreachable object in a mixed pack has no age of its own. It keeps nothing
+  outside its pack unless a recent object names it.
 - Mixed packs can retain unreachable objects until a later compaction design.
 
 ## Alternatives considered
@@ -88,6 +108,10 @@ phase exit clear the cursor.
   normal repository work across multiple invocations.
 - **Sweep immediately after one mark.** Gives deleted history no recovery margin
   beyond reflog retention and amplifies any clock or classification defect.
+- **Restart the grace of everything a new commit names, when it is written.** It
+  covers one caller at a time, and each new one can forget it. A parent needs its
+  whole history walked inside the commit: 10.8 s and 2,453 statements for 8,000
+  commits.
 - **Rewrite mixed packs in the first collector.** Combines pack compaction and
   source switching into one larger destructive mechanism.
 - **Repack reachable loose objects into full-object packs.** Measured on a

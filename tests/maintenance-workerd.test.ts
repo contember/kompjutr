@@ -28,6 +28,7 @@ const EXPECTED = {
   reachableObjects: 14,
   merge: { whole: MERGE, paged: MERGE },
   rebase: { whole: REBASE, paged: REBASE },
+  keptHistory: ["new", "forgotten", "forgotten root"],
 };
 
 it("collects a repository with pending operations to the end under Node", async () => {

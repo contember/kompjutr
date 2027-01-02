@@ -635,7 +635,7 @@ reads, and promisor hydration. Tree/blob display remains ✘.
 | `git symbolic-ref -q <ref>`, `for-each-ref --format=%(symref) <ref>` | `readRef({ ref })` | ★ ~ exact raw `HEAD` or full `refs/...`; returns `symbolic`, `direct`, or `absent` without following the target or checking object existence |
 | `git rev-list --left-right --count <current>...<upstream>` | `divergence({ current, upstream })` | ★ ~ returns exact `ahead`/`behind` plus `identical`, `ahead`, `behind`, `diverged`, `unrelated`, or `shallow` |
 | `git merge-base --all <current> <incoming>` | `mergeBase()` | ★ ~ returns every bounded best base plus `already-merged`, `fast-forward`, `divergent`, `unrelated`, or `shallow` classification |
-| `git read-tree`, `git write-tree`, `git commit-tree` | `readTree()`, `writeTree()`, `commitTree()` | ★ ✔ ordinary calls target the checkout index; `commitTree()` writes one detached authenticated commit and moves no ref; an old unreachable tree it names gets a new maintenance grace period with all its content |
+| `git read-tree`, `git write-tree`, `git commit-tree` | `readTree()`, `writeTree()`, `commitTree()` | ★ ✔ ordinary calls target the checkout index; `commitTree()` writes one detached authenticated commit and moves no ref; maintenance keeps the old unreachable tree and parents it names, with all their content and history, while the commit is inside its grace period |
 | `GIT_INDEX_FILE=<throwaway>` around those commands | `withScratchIndex({ name }, callback)` | ★ ~ the synchronous callback receives `readTree`, `add`, `writeTree`, `commitTree`, and `replaySnapshot`; all scratch rows are transaction-scoped and no index file or persistent alternate index exists |
 | `git diff --binary --full-index <snap>^ <snap>` then `git apply --3way --cached` | `scratch.replaySnapshot({ snapshot, onto })` | ★ ~ index-only replay while all objects share one store; clean results return a tree, conflicts return physical stage rows and change no index or ref; generated conflict bytes may remain as unreferenced loose objects for maintenance. ✘ textual patch interchange |
 | general `git rev-list`, ref enumeration through `git for-each-ref` | — | ✘ the bounded reads above do not expose general enumeration |
@@ -1170,8 +1170,13 @@ cold reopen.
 `maintenance({ dir? })` advances one durable repository-scoped action. Repeated
 calls snapshot roots from every linked checkout, mark logical and physical
 reachability, then classify and sweep loose objects and packs, deleting storage
-whose fixed 14-day grace period has elapsed. Reachable loose objects stay loose;
-nothing is repacked. The operation has no public page-size, grace, or
+whose fixed 14-day grace period had elapsed when the run started. An older
+unreachable object stays while an unreachable object still inside its own grace
+period names it, directly or through others, as in `git gc`. So a commit from
+`commitTree()` keeps its tree and its parents' history until a ref names it or its
+14 days pass. Packs are kept or deleted whole: an unreachable object that shares a
+pack with a reachable one stays, but does not keep what it names elsewhere.
+Reachable loose objects stay loose; nothing is repacked. The operation has no public page-size, grace, or
 pack-tuning options.
 
 The result is discriminated by `status: "progress" | "complete"`. It reports the
