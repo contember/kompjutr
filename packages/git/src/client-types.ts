@@ -116,23 +116,32 @@ export interface GitDirOptions {
   dir?: string;
 }
 
+/** Callers name paths by strings; only the command line has the other form of a pathspec. */
+interface GitPathOptions {
+  paths?: string[];
+}
+
+export type CallerLogOptions = LogOptions & GitPathOptions;
+export type CallerStatusOptions = StatusOptions & GitPathOptions;
+export type CallerStatusReportOptions = StatusReportOptions & GitPathOptions;
 export type GitAbortableNetworkOptions = AbortableNetworkOptions;
 export type GitCloneOptions = CloneOptions;
 export type GitPromisorAuth = AuthCallback;
 export type GitFetchOptions = GitDirOptions & FetchOptions;
 export type GitLsRemoteOptions = GitDirOptions & LsRemoteOptions;
 export type GitInitOptions = InitOptions;
-export type GitDiffOptions = DiffOptions & GitDirOptions;
-export type GitLogOptions = LogOptions & GitDirOptions;
+export type GitDiffOptions = DiffOptions & GitPathOptions & GitDirOptions;
+export type GitLogOptions = CallerLogOptions & GitDirOptions;
 export type GitShowOptions = ShowOptions & GitDirOptions;
 export type GitShowResult = ShowResult;
 export type GitCleanOptions = Omit<CleanOptions, "excludeRoots" | "ignores"> & GitDirOptions;
-export type GitStatusOptions = Omit<StatusOptions, "excludeRoots" | "ignores"> & GitDirOptions;
-export type GitStatusReportOptions = Omit<StatusReportOptions, "excludeRoots" | "ignores"> &
+export type GitStatusOptions = Omit<CallerStatusOptions, "excludeRoots" | "ignores"> &
   GitDirOptions;
-export type GitAddOptions = Omit<AddOptions, "excludeRoots"> & GitDirOptions;
+export type GitStatusReportOptions = Omit<CallerStatusReportOptions, "excludeRoots" | "ignores"> &
+  GitDirOptions;
+export type GitAddOptions = Omit<AddOptions, "excludeRoots"> & GitPathOptions & GitDirOptions;
 export type GitRmOptions = Omit<RmOptions, "excludeRoots"> & GitDirOptions;
-export type GitResetOptions = ResetOptions & GitDirOptions;
+export type GitResetOptions = ResetOptions & GitPathOptions & GitDirOptions;
 export type GitCommitOptions = CommitOptions & GitDirOptions;
 export type GitRevParseOptions = GitDirOptions & { ref: string };
 export type GitMergeOptions = MergeOptions & GitDirOptions;
@@ -148,7 +157,7 @@ export type GitBranchDeleteOptions = BranchDeleteOptions & GitDirOptions;
 export type GitBranchRenameOptions = BranchRenameOptions & GitDirOptions;
 export type GitTagOptions = TagOptions & GitDirOptions;
 export type GitTagDeleteOptions = TagDeleteOptions & GitDirOptions;
-export type GitCheckoutOptions = CheckoutOptions & GitDirOptions;
+export type GitCheckoutOptions = CheckoutOptions & GitPathOptions & GitDirOptions;
 export type GitConfigGetOptions = ConfigGetOptions & GitDirOptions;
 export type GitConfigSetOptions = ConfigSetOptions & GitDirOptions;
 export type GitRemoteAddOptions = RemoteAddOptions & GitDirOptions;
@@ -164,7 +173,7 @@ export type GitUpdateRefOptions = UpdateRefOptions & GitDirOptions;
 export type GitDivergenceOptions = DivergenceOptions & GitDirOptions;
 export type GitMergeBaseOptions = MergeBaseOptions & GitDirOptions;
 export type GitLsFilesOptions = Omit<LsFilesWorktreeOptions, "excludeRoots"> &
-  GitDirOptions & { ref?: string };
+  GitDirOptions & { ref?: string; paths?: readonly string[] };
 export type GitLsTreeOptions = LsTreeOptions & GitDirOptions & { ref: string; path?: string };
 export type GitReadRefOptions = ReadRefOptions & GitDirOptions;
 export type GitRefLogOptions = RefLogReadOptions & GitDirOptions;
@@ -187,7 +196,7 @@ export interface GitStatusReport {
 }
 
 export type GitScratchReadTreeOptions = ReadTreeOptions;
-export type GitScratchAddOptions = Omit<AddOptions, "excludeRoots">;
+export type GitScratchAddOptions = Omit<AddOptions, "excludeRoots"> & GitPathOptions;
 export type GitScratchCommitTreeOptions = CommitTreeOptions;
 export type GitScratchReplaySnapshotOptions = ReplaySnapshotOptions;
 

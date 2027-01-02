@@ -15,7 +15,7 @@ import {
   statusFormatOptions,
 } from "../../ops/status/status-format.js";
 import type { StatusDetail } from "../../ops/status/status-rows.js";
-import { resolvePathspec } from "../../ops/worktree/worktree-io.js";
+import { type Pathspec, resolvePathspec } from "../../ops/worktree/worktree-io.js";
 import { promisorFetchFailure } from "../network/network-output.js";
 import {
   type GitCliOutputContext,
@@ -367,7 +367,7 @@ function resolveDiffPaths(
   root: string,
   cwd: string,
   inputs: readonly string[] | undefined,
-): string[] | undefined {
+): Pathspec[] | undefined {
   if (inputs === undefined) return undefined;
   return inputs.map((input) => {
     const path = resolvePathspec(root, cwd, input);
@@ -383,7 +383,7 @@ function resolveLiteralPaths(
   cwd: string,
   inputs: readonly string[] | undefined,
   command: string,
-): string[] | undefined {
+): Pathspec[] | undefined {
   if (inputs === undefined) return undefined;
   return inputs.map((input) => {
     const path = resolvePathspec(root, cwd, input);

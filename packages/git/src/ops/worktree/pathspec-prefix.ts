@@ -1,35 +1,41 @@
 // What a command line path owes to the current folder is a name, as in Git, never a pattern.
-// Such a pathspec carries the length of that part in front, between NULs no path can hold.
 
-import { GitError } from "../../common/errors.js";
 import { joinPath, normalizePath, relativeTo } from "../../common/paths.js";
 
-const PREFIXED = /^\0(\d+)\0/;
 const GLOB = /[*?[\\]/;
 
-export interface PathspecParts {
-  path: string;
-  /** How much of the path is compared as a name only. */
-  literalLength: number;
+/** A pathspec whose first `literalLength` characters are compared as a name only. */
+export class FolderPathspec {
+  constructor(
+    readonly path: string,
+    readonly literalLength: number,
+  ) {}
 }
 
-export function pathspecParts(spec: string): PathspecParts {
-  const marker = PREFIXED.exec(spec);
-  if (marker === null) return { path: spec, literalLength: 0 };
-  const path = spec.slice(marker[0].length);
-  const literalLength = Number(marker[1]);
-  if (literalLength > path.length) throw new GitError("EINVAL", "pathspec prefix exceeds its path");
-  return { path, literalLength };
+/** A type of its own, so that no comparison can take the folder's part for a pattern unnoticed. */
+export type Pathspec = string | FolderPathspec;
+
+export function isPathspec(value: unknown): value is Pathspec {
+  return typeof value === "string" || value instanceof FolderPathspec;
 }
 
-/** The repository path of a pathspec, without the mark of its literal part. */
-export function pathspecPath(spec: string): string {
-  return pathspecParts(spec).path;
+export function pathspecPath(spec: Pathspec): string {
+  return typeof spec === "string" ? spec : spec.path;
 }
 
-export function hasGlobSyntax(spec: string): boolean {
-  const { path, literalLength } = pathspecParts(spec);
-  return GLOB.test(path.slice(literalLength));
+/** Without the repeated ones. */
+export function uniquePathspecs(specs: Iterable<Pathspec>): Pathspec[] {
+  const unique = new Map<string, Pathspec>();
+  for (const spec of specs) {
+    const literalLength = typeof spec === "string" ? 0 : spec.literalLength;
+    const key = `${literalLength} ${pathspecPath(spec)}`;
+    if (!unique.has(key)) unique.set(key, spec);
+  }
+  return [...unique.values()];
+}
+
+export function hasGlobSyntax(spec: Pathspec): boolean {
+  return GLOB.test(typeof spec === "string" ? spec : spec.path.slice(spec.literalLength));
 }
 
 /** As Git normalizes it: `a/.` and `a/b/..` end in a slash like `a/`. */
@@ -39,22 +45,25 @@ export function namesDirectory(raw: string): boolean {
 }
 
 /** The pathspec a command line path names, or null outside the repository. */
-export function resolvePathspec(root: string, cwd: string, input: string): string | null {
+export function resolvePathspec(root: string, cwd: string, input: string): Pathspec | null {
   const absolute = input.startsWith("/");
-  if (climbsAboveRoot(absolute ? "/" : normalizePath(cwd), input)) return null;
+  const current = absolute ? "" : (relativeTo(root, normalizePath(cwd)) ?? "");
+  if (climbsAboveRoot(current, input)) return null;
   const path = relativeTo(root, absolute ? normalizePath(input) : joinPath(cwd, input));
   if (path === null) return null;
-  const folder = absolute ? "" : keptFolder(relativeTo(root, normalizePath(cwd)) ?? "", input);
+  const folder = keptFolder(current, input);
   const literal = path === folder || folder === "" ? folder : `${folder}/`;
   // Without its closing slash, a pattern selects more.
   const closing = path !== "" && namesDirectory(input) && GLOB.test(path.slice(literal.length));
   const resolved = closing ? `${path}/` : path;
-  return GLOB.test(literal) ? `\0${literal.length}\0${resolved}` : resolved;
+  return GLOB.test(literal) || literal.startsWith(":")
+    ? new FolderPathspec(resolved, literal.length)
+    : resolved;
 }
 
-/** As Git, and unlike a file system, which stays at its root. */
-function climbsAboveRoot(from: string, input: string): boolean {
-  let depth = from === "/" ? 0 : from.split("/").length - 1;
+/** As Git: a path that leaves the repository is refused also when it comes back. */
+function climbsAboveRoot(folder: string, input: string): boolean {
+  let depth = folder === "" ? 0 : folder.split("/").length;
   for (const segment of input.split("/")) {
     if (segment === "" || segment === ".") continue;
     depth += segment === ".." ? -1 : 1;

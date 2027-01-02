@@ -1,7 +1,7 @@
 import { GitError, PathspecNotFoundError } from "../../common/errors.js";
 import { comparePaths, lowerBoundPath } from "../../common/paths.js";
 import { type CompiledReadPathspec, compileReadPathspec } from "./pathspec.js";
-import { hasGlobSyntax, pathspecPath } from "./pathspec-prefix.js";
+import { hasGlobSyntax, type Pathspec, pathspecPath } from "./pathspec-prefix.js";
 
 export const MAX_COMPILED_PATHS = 32_768;
 
@@ -23,7 +23,7 @@ class ByteOrderedPathspecMatcher implements CompiledPathspecMatcher {
   readonly #walkPrefixes: string[];
   readonly #glob: CompiledReadPathspec | undefined;
 
-  constructor(specs: readonly string[] | undefined) {
+  constructor(specs: readonly Pathspec[] | undefined) {
     this.#glob =
       specs?.some(hasGlobSyntax) && !specs.includes("")
         ? compileReadPathspec({ paths: specs })
@@ -81,14 +81,14 @@ class ByteOrderedPathspecMatcher implements CompiledPathspecMatcher {
 }
 
 /** Compile once when one pathspec list is reused across joins or walks. */
-export function compilePathspecs(paths: readonly string[] | undefined): CompiledPathspecMatcher {
+export function compilePathspecs(paths: readonly Pathspec[] | undefined): CompiledPathspecMatcher {
   validateCompiledPathspecs(paths);
   return new ByteOrderedPathspecMatcher(paths);
 }
 
 /** Fail on the first pathspec that matches no path in any of the sources. */
 export function requirePathspecsMatched(
-  specs: readonly string[],
+  specs: readonly Pathspec[],
   sources: readonly Iterable<{ readonly path: string }>[],
 ): void {
   const matchers = specs.map((spec) => compilePathspecs([spec]));
@@ -109,7 +109,7 @@ export function requirePathspecsMatched(
   if (first !== undefined) throw new PathspecNotFoundError(pathspecPath(first));
 }
 
-function validateCompiledPathspecs(paths: readonly string[] | undefined): void {
+function validateCompiledPathspecs(paths: readonly Pathspec[] | undefined): void {
   if (paths === undefined) return;
   if (paths.length > MAX_COMPILED_PATHS) {
     throw new GitError("E2BIG", `compiled pathspec exceeds ${MAX_COMPILED_PATHS} paths`);

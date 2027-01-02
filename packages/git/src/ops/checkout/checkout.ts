@@ -3,6 +3,7 @@
 import type { IndexStore } from "../../store/index.js";
 import type { Repository } from "../repository/repository.js";
 import { treeStream } from "../tree/tree-stream.js";
+import type { Pathspec } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
 import { checkoutTreeInternal } from "./checkout-operation.js";
 import { checkoutInternalOptions, readOnlyIndex, targetFromIndex } from "./checkout-support.js";
@@ -65,7 +66,7 @@ export function checkoutWorktreePathsExcluding(
   repo: Repository,
   worktree: Worktree,
   treeOid: string | null,
-  paths: string[],
+  paths: Pathspec[],
   excludeRoots: readonly string[],
 ): void {
   checkoutTreeExcluding(
@@ -82,7 +83,7 @@ export function checkoutWorktreePathsExcluding(
 export function checkoutIndexPathsExcluding(
   repo: Repository,
   worktree: Worktree,
-  paths: string[],
+  paths: Pathspec[],
   excludeRoots: readonly string[],
 ): void {
   checkoutTreeInternal(

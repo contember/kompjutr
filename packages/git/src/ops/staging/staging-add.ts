@@ -18,12 +18,14 @@ import {
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import { type GitlinksAbove, indexGitlinksAbove } from "../worktree/gitlinks.js";
+import { uniquePathspecs } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
 import {
   type CompiledPathspecMatcher,
   compilePathspecs,
   hasGlobSyntax,
   indexMatchesStat,
+  type Pathspec,
   pathspecPath,
   type WorktreePath,
   walkWorktreeEntriesStream,
@@ -49,7 +51,7 @@ const ADD_MAX_ROWS_PER_STREAM = 50_000;
 
 export interface AddOptions {
   /** Repo-relative pathspecs. Empty is a no-op, like `git add` with no arguments. */
-  paths: string[];
+  paths: Pathspec[];
   /** Stage every change under the repository, ignoring `paths`. */
   all?: boolean;
   /** Restrict `all` to paths already in the index — `add -u` and `commit -a`. */
@@ -103,7 +105,7 @@ export function addLiteralPaths(
       throw new GitError("EINVAL", "literal add requires explicit paths");
     }
     compilePathspecs(options.paths);
-    const specs = uniqueSpecs(options.paths);
+    const specs = uniquePathspecs(options.paths);
     const preflight =
       options.force === true
         ? { ignored: [] }
@@ -119,7 +121,7 @@ function runAdd(
   repo: Repository,
   worktree: Worktree,
   options: AddOptions,
-  specs: string[],
+  specs: Pathspec[],
   context: Pick<GitContext, "selectedPaths" | "sparseWorkspace"> | undefined,
   index: IndexStore,
   preloadedIgnores?: IgnoreMatcher,
@@ -301,27 +303,16 @@ export function applyAdd(
 }
 
 /** Repo-relative pathspecs, without the "./" and trailing-slash noise. */
-function normalizeAddSpecs(paths: string[]): string[] {
-  const out: string[] = [];
-  for (const raw of paths) {
-    let spec: string;
-    spec = raw.trim();
-    while (spec.startsWith("./")) spec = spec.slice(2);
-    if (!hasGlobSyntax(spec)) spec = spec.replace(/\/+$/, "");
-    if (spec === ".") spec = "";
-    if (!out.includes(spec)) out.push(spec);
-    else continue;
-  }
-  return out;
-}
-
-function uniqueSpecs(paths: readonly string[]): string[] {
-  const out: string[] = [];
-  for (const path of paths) {
-    if (out.includes(path)) continue;
-    out.push(path);
-  }
-  return out;
+function normalizeAddSpecs(paths: readonly Pathspec[]): Pathspec[] {
+  return uniquePathspecs(
+    paths.map((raw) => {
+      if (typeof raw !== "string") return raw;
+      let spec = raw.trim();
+      while (spec.startsWith("./")) spec = spec.slice(2);
+      if (!hasGlobSyntax(spec)) spec = spec.replace(/\/+$/, "");
+      return spec === "." ? "" : spec;
+    }),
+  );
 }
 
 /** As Git does, a glob is refused too when its text names a gitlink's directory. */
@@ -404,13 +395,13 @@ function assertNoSymlinkLeadingPath(
 function assertPathspecsMatch(
   repo: Repository,
   worktree: Worktree,
-  specs: string[],
+  specs: Pathspec[],
   index: IndexStore,
   excludeRoots: readonly string[] | undefined,
   pruneDirectory: ((path: string) => boolean) | undefined,
 ): void {
   const globSpecs = specs.filter(hasGlobSyntax);
-  const globMatches = new Map<string, boolean>();
+  const globMatches = new Map<Pathspec, boolean>();
   if (globSpecs.length > 0) {
     const matchers = globSpecs.map((spec) => compilePathspecs([spec]));
     const matched = matchers.map(() => false);

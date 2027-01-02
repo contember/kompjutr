@@ -22,6 +22,7 @@ import { matchesPaths } from "../checkout/checkout.js";
 import { diffTrees } from "../diff/diff.js";
 import { statusFormatOptions } from "../status/status-format.js";
 import { compileReadPathspec, type LsFilesOptions } from "../worktree/pathspec.js";
+import { isPathspec, type Pathspec } from "../worktree/pathspec-prefix.js";
 import {
   type PrunedCommitWalkDecision,
   type Repository,
@@ -45,7 +46,7 @@ export interface CommitView {
 export interface LogOptions {
   ref?: string;
   depth?: number;
-  paths?: string[];
+  paths?: Pathspec[];
   firstParent?: boolean;
 }
 
@@ -121,7 +122,7 @@ export function log(repo: Repository, options: LogOptions = {}): CommitView[] {
 function pathLog(
   repo: Repository,
   oid: string,
-  paths: string[],
+  paths: readonly Pathspec[],
   options: LogOptions,
 ): CommitView[] {
   const selected: CommitView[] = [];
@@ -145,7 +146,7 @@ function validateLogOptions(options: LogOptions): void {
   }
   if (options.paths !== undefined) {
     for (const path of options.paths) {
-      if (typeof path !== "string") throw new GitError("EINVAL", "log paths must be strings");
+      if (!isPathspec(path)) throw new GitError("EINVAL", "log paths must be strings");
     }
   }
 }
@@ -188,7 +189,7 @@ function pathHistoryDecision(
   repo: Repository,
   oid: string,
   commit: Commit,
-  paths: string[],
+  paths: readonly Pathspec[],
   boundary: ReadonlySet<string> | undefined,
   firstParent = false,
 ): PrunedCommitWalkDecision {
@@ -219,7 +220,7 @@ function treesDifferAtPaths(
   repo: Repository,
   before: string | null,
   after: string | null,
-  paths: string[],
+  paths: readonly Pathspec[],
 ): boolean {
   for (const row of repo.walkTreeDiff(before, after)) {
     if (matchesPaths(row.path, paths)) return true;

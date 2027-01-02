@@ -1,6 +1,7 @@
 // A command line path starts with the current folder, which Git compares as a name only.
 
 import { describe, expect, it } from "vitest";
+import { pathspecPath, resolvePathspec } from "../../packages/git/src/ops/worktree/worktree-io.js";
 import type { Op } from "../helpers/differential/ops.js";
 import { expectAgreement } from "../helpers/differential/run.js";
 import { createWorld } from "../helpers/differential/world.js";
@@ -13,6 +14,7 @@ const FOLDERS: [folder: string, sibling: string][] = [
   ["p/[slug]/q", "p/s/q"],
   ["a\\", "a"],
   ["c[x", "cx"],
+  [":f", "f"],
 ];
 const NAMES = ["a", "b1", "b2", "d/in", "[s].ts", "s.ts", "[d]/in", "b?/in"];
 const INPUTS = [
@@ -45,7 +47,7 @@ function setup([folder, sibling]: [string, string]): Op[] {
 describe.each(FOLDERS)("in the folder %s beside %s", (...pair) => {
   const cwd = pair[0];
   const cli = (...argv: string[]): Op => ({ op: "cli", cwd, argv });
-  const inputs = cwd === "*" || cwd === "a\\" ? INPUTS.slice(0, 4) : INPUTS;
+  const inputs = cwd === "*" || cwd === "a\\" || cwd === ":f" ? INPUTS.slice(0, 4) : INPUTS;
   it.each(inputs.map((paths) => [paths.join(" "), paths] as const))("%s", async (_name, paths) => {
     await expectAgreement({
       start: "init",
@@ -87,21 +89,51 @@ describe.each(FOLDERS)("in the folder %s beside %s", (...pair) => {
       });
   });
 
-  it("lists what Git lists", async () => {
-    const world = await createWorld("init", "local");
+  // What `..` leaves is no name any more: this pattern reaches the sibling, and only there.
+  it("takes a pattern beside the folder", async () => {
+    const beside = pair[1].split("/").at(-1);
+    await expectAgreement({
+      start: "init",
+      setup: setup(pair),
+      ops: [["add"], ["reset"], ["restore"], ["checkout", "HEAD"]].map((argv) =>
+        cli(...argv, "--", cwd.includes("/") ? `../../${beside}*/q/b*` : `../${beside}*/b*`),
+      ),
+    });
+  });
+
+  it.each(["local", "durable-object"] as const)("lists what Git lists, %s", async (engine) => {
+    const world = await createWorld("init", engine);
     try {
       for (const op of setup(pair)) {
         await world.applyKompjutr(op);
         world.applyGit(op);
       }
+      for (const op of [{ op: "addAll" }, { op: "commit", message: "two" }] satisfies Op[]) {
+        await world.applyKompjutr(op);
+        world.applyGit(op);
+      }
+      for (const op of setup(pair).filter((op) => op.op === "write")) {
+        const edited: Op = { ...op, content: { text: "three\n" } };
+        await world.applyKompjutr(edited);
+        world.applyGit(edited);
+      }
+      const logs = [["log"], ["log", "-1"], ["log", "HEAD~1..HEAD"]].map(([name = "", ...rest]) => [
+        name,
+        "--format=%s",
+        ...rest,
+      ]);
       const reads = [["ls-files"], ["diff", "--name-only"], ["status", "--short"]];
       for (const argv of [
         ["ls-files"],
+        ...logs.flatMap((log) =>
+          [["a"], ["."], ["d"], ["nope", "b1"], ["nope"]].map((p) => [...log, "--", ...p]),
+        ),
         ...reads.flatMap((r) => INPUTS.map((p) => [...r, "--", ...p])),
       ]) {
         const ours = await world.engine.git.runCli({ argv, cwd: `/${cwd}` });
-        expect([argv, ours.stdout.trim()]).toEqual([
+        expect([argv, ours.stderr, ours.stdout.trim()]).toEqual([
           argv,
+          "",
           world.mirror.git("-C", cwd, ...argv).trim(),
         ]);
       }
@@ -109,4 +141,43 @@ describe.each(FOLDERS)("in the folder %s beside %s", (...pair) => {
       await world.dispose();
     }
   });
+});
+
+it("gives a caller's NUL no meaning", async () => {
+  const world = await createWorld("init", "local");
+  try {
+    for (const op of setup(["[x]", "x"])) await world.applyKompjutr(op);
+    const { git } = world.engine;
+    const before = await git.status({ untrackedFiles: "all" });
+    for (const path of ["\0" + "0\0", "\0" + "4\0[x]/b*"]) {
+      await git.clean({ paths: [path] }).catch(() => {});
+      for (const run of [
+        () => git.checkout({ ref: "HEAD", paths: [path] }),
+        () => git.rm({ paths: [path], force: true }),
+        () => git.add({ paths: [path] }),
+      ]) {
+        await expect(run()).rejects.toThrow();
+      }
+      expect(await git.status({ untrackedFiles: "all" })).toEqual(before);
+    }
+  } finally {
+    await world.dispose();
+  }
+});
+
+// Git cannot run at the root of the filesystem, and its absolute paths are not ours.
+it.each([
+  ["/r", "/r/[x]", "b*", "[x]/b*", 4],
+  ["/r", "/r/[x]", "../[x]/b*", "[x]/b*", 0],
+  ["/r", "/r/[x]", "/r/[x]/b*", "[x]/b*", 0],
+  ["/r", "/r/[x]/d", "../b*", "[x]/b*", 4],
+  ["/r", "/r/[x]", "../../r/a", null, 0],
+  ["/r", "/r", "../r/a", null, 0],
+  ["/r", "/r", "/s/a", null, 0],
+  ["/", "/[x]", "../../a", null, 0],
+  ["/", "/[x]", "/../a", null, 0],
+] as const)("in %s, %s resolves %s", (root, cwd, input, path, literalLength) => {
+  const spec = resolvePathspec(root, cwd, input);
+  expect(spec === null ? null : pathspecPath(spec)).toBe(path);
+  expect(typeof spec === "object" ? (spec?.literalLength ?? 0) : 0).toBe(literalLength);
 });

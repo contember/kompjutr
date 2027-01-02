@@ -6,6 +6,7 @@ import type { SparseWorkspaceRow } from "../../store/core/contracts.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import type { TargetEntry } from "../tree/tree-stream.js";
+import type { Pathspec } from "../worktree/pathspec-prefix.js";
 import { hydrateSparseCandidates, sparseCandidatePaths } from "../worktree/sparse-candidates.js";
 import type { Worktree } from "../worktree/worktree.js";
 import { type CompiledPathspecMatcher, compilePathspecs } from "../worktree/worktree-io.js";
@@ -100,7 +101,7 @@ export function trySparsePathRestore(
   repo: Repository,
   worktree: Worktree,
   tree: string,
-  specs: readonly string[],
+  specs: readonly Pathspec[],
 ): boolean {
   const marks = settleSparseTracker(context, repo, worktree);
   const source = context.sparseWorkspace;

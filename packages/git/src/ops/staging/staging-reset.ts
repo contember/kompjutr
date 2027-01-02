@@ -8,12 +8,13 @@ import { requireSharedMutationScope } from "../core/mutation-scope.js";
 import { operationRefLogMetadata } from "../core/ref-log.js";
 import type { Repository } from "../repository/repository.js";
 import { repositoryMutations } from "../repository/repository.js";
+import { type Pathspec, uniquePathspecs } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
 import { compilePathspecs, hasGlobSyntax } from "../worktree/worktree-io.js";
 
 export interface ResetOptions {
   /** Unstage these paths back to `ref`, leaving the working tree alone. */
-  paths?: string[];
+  paths?: Pathspec[];
   /** Move the current branch to `ref` and rewrite index and working tree. */
   hard?: boolean;
   /** Commit-ish to reset to. Defaults to HEAD. */
@@ -109,14 +110,14 @@ function targetTree(repo: Repository, ref?: string): string | null {
   return commit === null ? null : repo.readCommit(commit).tree;
 }
 
-function normalizeSpecs(paths: string[]): string[] {
-  const out: string[] = [];
-  for (const raw of paths) {
-    let spec = raw;
-    while (spec.startsWith("./")) spec = spec.slice(2);
-    if (!hasGlobSyntax(spec)) spec = spec.replace(/\/+$/, "");
-    if (spec === ".") spec = "";
-    if (!out.includes(spec)) out.push(spec);
-  }
-  return out;
+function normalizeSpecs(paths: readonly Pathspec[]): Pathspec[] {
+  return uniquePathspecs(
+    paths.map((raw) => {
+      if (typeof raw !== "string") return raw;
+      let spec = raw;
+      while (spec.startsWith("./")) spec = spec.slice(2);
+      if (!hasGlobSyntax(spec)) spec = spec.replace(/\/+$/, "");
+      return spec === "." ? "" : spec;
+    }),
+  );
 }

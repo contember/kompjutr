@@ -15,6 +15,7 @@ import type {
 } from "../core/kinds.js";
 import { validateMergePath } from "../merge/merge-state.js";
 import type { Repository } from "../repository/repository.js";
+import type { Pathspec } from "../worktree/pathspec-prefix.js";
 import { gitModeFor, type Worktree } from "../worktree/worktree.js";
 import {
   type CompiledPathspecMatcher,
@@ -131,7 +132,7 @@ interface PendingStatusIndexGroup {
 
 export interface StatusOptions {
   /** Restrict to these repo-relative pathspecs. */
-  paths?: string[];
+  paths?: Pathspec[];
   pathspec?: CompiledPathspecMatcher;
   /** Roots of repositories nested inside this one; their files are theirs. */
   excludeRoots?: string[];

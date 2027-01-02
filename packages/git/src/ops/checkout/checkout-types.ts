@@ -1,8 +1,9 @@
+import type { Pathspec } from "../worktree/pathspec-prefix.js";
 import type { CompiledPathspecMatcher } from "../worktree/worktree-io.js";
 
 export interface CheckoutOptions {
   /** Restrict the update to these repo-relative pathspecs. */
-  paths?: string[];
+  paths?: Pathspec[];
   /** Remove tracked files that the target tree does not have. */
   prune?: boolean;
   /** Keep local changes to entries that are identical in the index and target. */

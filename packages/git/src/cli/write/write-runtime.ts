@@ -8,14 +8,18 @@ import { checkoutCommit } from "../../ops/refs/refs.js";
 import type { Repository } from "../../ops/repository/repository.js";
 import { repositoryMutations } from "../../ops/repository/repository.js";
 import { treeStream } from "../../ops/tree/tree-stream.js";
-import { requirePathspecsMatched, resolvePathspec } from "../../ops/worktree/worktree-io.js";
+import {
+  type Pathspec,
+  requirePathspecsMatched,
+  resolvePathspec,
+} from "../../ops/worktree/worktree-io.js";
 import { promisorFetchFailure } from "../network/network-output.js";
 import { boundedPublishedGitCliResult, gitCliResult } from "../result.js";
 import type { GitCliResult, ResolvedGitCliRunOptions } from "../types.js";
 
 export interface ResolvedAddPath {
   input: string;
-  path: string;
+  path: Pathspec;
 }
 
 /**

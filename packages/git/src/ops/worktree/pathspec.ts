@@ -2,7 +2,7 @@ import { utf8, utf8Decoder } from "../../common/bytes.js";
 import { GitError } from "../../common/errors.js";
 import { comparePaths } from "../../common/streams.js";
 import { type ByteGlobPattern, compileByteGlob } from "../../ignore/pattern.js";
-import { hasGlobSyntax, namesDirectory, pathspecParts } from "./pathspec-prefix.js";
+import { hasGlobSyntax, isPathspec, namesDirectory, type Pathspec } from "./pathspec-prefix.js";
 
 export const MAX_LS_FILES_WILDCARD_TOKENS = 4_096;
 export const MAX_LS_FILES_MATCHER_WORK = 32 * 1024 * 1024;
@@ -14,7 +14,7 @@ export interface LsFilesLimits {
 }
 
 export interface LsFilesOptions {
-  paths?: readonly string[];
+  paths?: readonly Pathspec[];
   limits?: LsFilesLimits;
 }
 
@@ -126,9 +126,11 @@ export function compileReadPathspec(options?: LsFilesOptions): CompiledReadPaths
 
   for (let index = 0; index < paths.length; index++) {
     const raw = Reflect.get(paths, index);
-    if (typeof raw !== "string") throw new GitError("EINVAL", "ls-files paths must be strings");
+    if (!isPathspec(raw)) {
+      throw new GitError("EINVAL", "ls-files paths must be strings");
+    }
     if (raw === "") throw new GitError("EINVAL", "empty ls-files pathspec");
-    const { path, literalLength } = pathspecParts(raw);
+    const { path, literalLength } = typeof raw === "string" ? { path: raw, literalLength: 0 } : raw;
     if (literalLength === 0 && /^[/:]/.test(path)) throw unsupportedPathspec();
 
     validatedUtf8Length(path);

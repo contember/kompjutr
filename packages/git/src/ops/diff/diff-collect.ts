@@ -17,7 +17,6 @@ import {
   compilePathspecs,
   createWorktreeHashCursor,
   hasGlobSyntax,
-  pathspecPath,
   walkWorktreeEntriesStream,
 } from "../worktree/worktree-io.js";
 import { hydrateChanges } from "./diff-hydrate.js";
@@ -224,7 +223,7 @@ function boundedSparsePendingChanges(
   options: SelectedDiffOptions,
   sparseWorkspace: SparseWorkspaceSource | undefined,
 ): PendingChange[] | null {
-  if (options.paths?.some((path) => hasGlobSyntax(path) || pathspecPath(path) !== path)) {
+  if (options.paths?.some((path) => hasGlobSyntax(path) || typeof path !== "string")) {
     return null;
   }
   const fromTreeOid = resolveFrom(repo, options);
