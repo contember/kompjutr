@@ -70,6 +70,8 @@ export type OpKind = Op["op"];
 export type WorldStart = "init" | "init-unsealed" | "clone" | "clone-gitlinks";
 
 export interface Scenario {
+  /** Played before `ops` without comparing the sides; each op must succeed on both. */
+  setup?: readonly Op[];
   start: WorldStart;
   /** The kompjutr composition; the local one when absent. */
   engine?: EngineKind;

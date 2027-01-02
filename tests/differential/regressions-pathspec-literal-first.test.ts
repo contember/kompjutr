@@ -34,20 +34,26 @@ const SPECS = [
 
 describe("a pathspec is a name before it is a pattern", () => {
   const edited = [...BASE, ...TRACKED.map((path) => write(path, "two\n"))];
-  for (const path of SPECS) {
-    it.each<[string, Op[]]>([
-      ["add", [...edited, { op: "add", paths: [path] }, { op: "status" }]],
-      ["reset", [...edited, { op: "addAll" }, { op: "reset", paths: [path] }, { op: "status" }]],
-      [
-        "checkout",
-        [...edited, { op: "checkoutPaths", ref: "HEAD", paths: [path] }, { op: "status" }],
-      ],
-      ["rm", [...BASE, { op: "rm", paths: [path] }, { op: "status" }]],
-      ["rm -r", [...BASE, { op: "rm", paths: [path], recursive: true }, { op: "status" }]],
-    ])(`%s ${path}`, async (_name, ops) => {
-      await expectAgreement({ start: "init", ops });
+  // One scenario for several commands: setting a repository up costs more than running them.
+  it.each(SPECS)("add, reset and checkout %s", async (path) => {
+    const ops: Op[] = [
+      { op: "add", paths: [path] },
+      { op: "addAll" },
+      { op: "reset", paths: [path] },
+      { op: "checkoutPaths", ref: "HEAD", paths: [path] },
+    ];
+    await expectAgreement({ start: "init", setup: edited, ops });
+  });
+
+  // What the first one removes is gone for the second one; what it refuses is not.
+  it.each(SPECS)("rm and rm -r %s", async (path) => {
+    const rm: Op = { op: "rm", paths: [path] };
+    await expectAgreement({
+      start: "init",
+      setup: BASE,
+      ops: [rm, { ...rm, recursive: true }],
     });
-  }
+  });
 
   it("rm of a name only its directory has asks for recursive", async () => {
     const ops: Op[] = [
@@ -74,9 +80,9 @@ describe("rm where a tracked file is a directory now", () => {
   for (const path of ["z[", "z[/", "z*", "z*/", "d", "d/"]) {
     const rm: Op = { op: "rm", paths: [path], recursive: true, force: true };
     it(`refuses ${path}, even with force`, () =>
-      expectAgreement({ start: "init", ops: [...ops, rm] }));
+      expectAgreement({ start: "init", setup: ops, ops: [rm] }));
     it(`drops the index entries of ${path} with cached`, () =>
-      expectAgreement({ start: "init", ops: [...ops, { ...rm, cached: true }] }));
+      expectAgreement({ start: "init", setup: ops, ops: [{ ...rm, cached: true }] }));
   }
 });
 
@@ -84,7 +90,7 @@ describe("clean with a pathspec that is also a name", () => {
   const untracked = ["n[/x", "n[y", "n*/x", "nb", "nc/x"].map((path) => write(path, "x\n"));
   it.each(["n[", "n[/", "n[?", "n[*", "n*", "n[/."])("%s", async (path) => {
     const clean: Op = { op: "clean", directories: true, paths: [path] };
-    await expectAgreement({ start: "init", ops: [...BASE, ...untracked, clean] });
+    await expectAgreement({ start: "init", setup: [...BASE, ...untracked], ops: [clean] });
   });
 
   it.each(["t*", "t*/", "c[x", "c[x/"])("keeps a directory in the place of %s", async (path) => {
