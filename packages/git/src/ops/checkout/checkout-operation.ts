@@ -37,7 +37,7 @@ import {
 } from "./checkout-support.js";
 import type { CheckoutInternalOptions } from "./checkout-types.js";
 import { flushCheckoutWrites } from "./checkout-writes.js";
-import { isDirectory } from "./nested-scope.js";
+import { isStandingRoot } from "./nested-scope.js";
 
 const GITLINK = 0o160000;
 
@@ -73,7 +73,7 @@ function requireExcludedUntouched(
       const replaced = roots.some(
         (root) =>
           (root === path || root.startsWith(`${path}/`)) &&
-          isDirectory(worktree, joinPath(repo.root, root)),
+          isStandingRoot(repo, worktree, joinPath(repo.root, root)),
       );
       if (!replaced) continue;
     }

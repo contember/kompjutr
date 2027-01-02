@@ -315,6 +315,62 @@ describe.each(ENGINES)("files shared with an inner repository, %s", (kind) => {
     }
   });
 
+  it("a tracked symlink above a root is no directory in its place", async () => {
+    for (const argv of [
+      ["reset", "--hard"],
+      ["checkout", "-f", "main"],
+      ["restore", "."],
+      ["checkout", "HEAD", "--", "."],
+    ]) {
+      const world = await createWorld("init", kind);
+      try {
+        for (const side of [kompjutrSide(world), gitSide(world)]) {
+          side.write("src/x/a", "one\n");
+          side.write("top", "one\n");
+          await side.initInner();
+          side.remove("src");
+          side.write("lib/x/a", "one\n");
+        }
+        world.engine.symlink("src", "lib");
+        symlinkSync("lib", join(world.mirror.dir, "src"));
+        for (const side of [kompjutrSide(world), gitSide(world)]) {
+          for (const step of [
+            ["add", "-A"],
+            ["commit", "-m", "base"],
+          ])
+            expect(await side.run(step)).toBe(0);
+          side.write("top", "two\n");
+          expect(await side.run(argv)).toBe(0);
+        }
+        await expectSame(world);
+      } finally {
+        await world.dispose();
+      }
+    }
+  });
+
+  it("a symlink out of the workspace above a root stands in the way of nothing", async () => {
+    const world = await createWorld("init", kind);
+    try {
+      const side = kompjutrSide(world);
+      side.write("top", "one\n");
+      for (const step of [
+        ["add", "-A"],
+        ["commit", "-m", "base"],
+      ])
+        expect(await side.run(step)).toBe(0);
+      side.write("src/x/own", "inner\n");
+      await side.initInner();
+      side.remove("src");
+      world.engine.symlink("src", "/etc");
+      side.write("top", "two\n");
+      expect(await side.run(["checkout", "HEAD", "--", "top"])).toBe(0);
+      expect(await side.run(["reset", "--hard"])).toBe(0);
+    } finally {
+      await world.dispose();
+    }
+  });
+
   it("a symlink loop above a root that is gone stands in the way of nothing", async () => {
     for (const argv of [
       ["reset", "--hard", "base"],
