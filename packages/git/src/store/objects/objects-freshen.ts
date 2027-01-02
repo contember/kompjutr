@@ -1,5 +1,5 @@
 import { canonicalPackEntrySql } from "../pack/canonical.js";
-import type { ObjectDatabaseContext } from "./objects-shared.js";
+import { type ObjectDatabaseContext, OID_PROBE_PAGE } from "./objects-shared.js";
 
 /**
  * Restart the grace period of objects a caller writes again, as Git freshens the
@@ -81,4 +81,19 @@ export function freshenTree(context: ObjectDatabaseContext, tree: string): boole
     );
   }
   return true;
+}
+
+/** Freshen a list of any length. It costs one read where maintenance counts down on nothing. */
+export function freshenNamedObjects(context: ObjectDatabaseContext, oids: readonly string[]): void {
+  if (oids.length === 0) return;
+  const counting = context.db.scalar<number>(
+    `SELECT EXISTS (SELECT 1 FROM git_loose_gc_candidates WHERE repo_id = ?)
+         OR EXISTS (SELECT 1 FROM git_pack_gc_candidates WHERE repo_id = ?)`,
+    context.repoId,
+    context.repoId,
+  );
+  if (counting !== 1) return;
+  for (let from = 0; from < oids.length; from += OID_PROBE_PAGE) {
+    freshenObjects(context, oids.slice(from, from + OID_PROBE_PAGE));
+  }
 }
