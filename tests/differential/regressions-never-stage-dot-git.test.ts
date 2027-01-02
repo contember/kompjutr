@@ -1,0 +1,221 @@
+// A real `.git` in the worktree belongs to another tool: it is never listed or staged, and
+// `add` refuses the repository that holds it. Git would stage a submodule link there.
+
+import { describe, expect, it } from "vitest";
+import { createEngine, type Engine, type EngineKind } from "../helpers/differential/engine.js";
+import type { Op } from "../helpers/differential/ops.js";
+import { expectAgreement } from "../helpers/differential/run.js";
+
+const ENGINES: EngineKind[] = ["local", "durable-object"];
+const text = Buffer.from("x\n");
+
+function write(engine: Engine, ...paths: string[]): void {
+  for (const path of paths) engine.write(path, text, false);
+}
+
+function writeRepository(engine: Engine, path: string): void {
+  write(engine, `${path}/!first`, `${path}/.git/HEAD`, `${path}/.git/objects/info/x`);
+  write(engine, `${path}/below/file.ts`, `${path}/file`);
+}
+
+/** One commit of `t` and `d/t`; `sealed` lets the Durable Object take its sparse paths. */
+async function start(kind: EngineKind, sealed: boolean): Promise<Engine> {
+  const engine = createEngine(kind);
+  await engine.git.init();
+  write(engine, "t", "d/t");
+  await engine.git.add({ paths: [], all: true });
+  await engine.git.commit({ message: "one" });
+  if (sealed) await engine.git.status();
+  return engine;
+}
+
+describe.each(ENGINES)("an entry named .git, %s", (kind) => {
+  for (const sealed of [true, false]) {
+    it(`is never listed, tracker sealed ${sealed}`, async () => {
+      const engine = await start(kind, sealed);
+      write(engine, ".git/HEAD", ".git/objects/x", ".gitx", "d/.git/HEAD", "new/file");
+      const paths = async (untrackedFiles: "normal" | "all") =>
+        (await engine.git.status({ untrackedFiles })).map(({ path }) => path);
+      expect(await paths("all")).toEqual([".gitx", "new/file"]);
+      expect(await paths("normal")).toEqual([".gitx", "new/"]);
+      expect(await engine.git.lsFiles({ others: true })).toEqual([".gitx", "new/file"]);
+      engine.dispose();
+    });
+
+    it(`is never staged, tracker sealed ${sealed}`, async () => {
+      for (const add of [
+        { paths: [], all: true },
+        { paths: ["."] },
+        { paths: ["."], force: true },
+        { paths: [".git", ".git/HEAD", "d/.git", "d/.git/HEAD", "new"] },
+        { paths: ["*"] },
+      ]) {
+        const engine = await start(kind, sealed);
+        write(engine, ".git/HEAD", ".git/objects/x", "d/.git/HEAD", "new/file");
+        await engine.git.add(add);
+        expect(await engine.git.lsFiles()).toEqual(["d/t", "new/file", "t"]);
+        engine.dispose();
+      }
+    });
+
+    it.each([
+      { paths: [], all: true },
+      { paths: ["."] },
+      { paths: ["."], force: true },
+      { paths: ["sub"] },
+      { paths: ["sub/"] },
+      { paths: ["t", "sub/file"] },
+      { paths: ["sub/below"] },
+      { paths: ["sub/below/file.ts"], force: true },
+      { paths: ["*.ts"] },
+      { paths: ["sub*"] },
+    ])(`stops add %o of its directory, tracker sealed ${sealed}`, async (add) => {
+      const engine = await start(kind, sealed);
+      writeRepository(engine, "sub");
+      engine.write("t", Buffer.from("changed\n"), false);
+      await expect(engine.git.add(add)).rejects.toMatchObject({
+        code: "ENESTEDREPO",
+        message: expect.stringContaining("'sub'"),
+      });
+      // Nothing is half staged.
+      expect(await engine.git.lsFiles()).toEqual(["d/t", "t"]);
+      expect(await engine.git.status()).toMatchObject([
+        { path: "t", index: " ", worktree: "M" },
+        { path: "sub/", index: " ", worktree: "?" },
+      ]);
+      engine.dispose();
+    });
+
+    it(`does not stop an add beside it, tracker sealed ${sealed}`, async () => {
+      for (const add of [
+        { paths: [], all: true, trackedOnly: true },
+        { paths: ["t"] },
+        { paths: ["t", "sub/.git", "sub/.git/HEAD"] },
+        { paths: ["t", "*.md"] },
+      ]) {
+        const engine = await start(kind, sealed);
+        writeRepository(engine, "sub");
+        write(engine, "a.md");
+        await engine.git.add({ paths: ["a.md"] });
+        engine.write("t", Buffer.from("changed\n"), false);
+        await engine.git.add(add);
+        expect(await engine.git.lsFiles()).toEqual(["a.md", "d/t", "t"]);
+        expect((await engine.git.status()).map((row) => `${row.index}${row.worktree}`)).toEqual([
+          "A ",
+          "M ",
+          " ?",
+        ]);
+        engine.dispose();
+      }
+    });
+
+    it(`does not stop an add that ignores its directory, tracker sealed ${sealed}`, async () => {
+      const engine = await start(kind, sealed);
+      engine.write(".gitignore", Buffer.from("sub/\n"), false);
+      writeRepository(engine, "sub");
+      await engine.git.add({ paths: [], all: true });
+      expect(await engine.git.lsFiles()).toEqual([".gitignore", "d/t", "t"]);
+      await expect(engine.git.add({ paths: ["sub"], force: true })).rejects.toMatchObject({
+        code: "ENESTEDREPO",
+      });
+      engine.dispose();
+    });
+  }
+
+  it("counts when it is a file", async () => {
+    const engine = await start(kind, true);
+    engine.write("sub/.git", Buffer.from("gitdir: elsewhere\n"), false);
+    write(engine, "sub/file");
+    await expect(engine.git.add({ paths: [], all: true })).rejects.toMatchObject({
+      code: "ENESTEDREPO",
+    });
+    engine.dispose();
+  });
+
+  it("stops the add of a repository that holds nothing else", async () => {
+    const engine = await start(kind, true);
+    write(engine, "sub/.git/HEAD");
+    expect((await engine.git.status()).map(({ path }) => path)).toEqual(["sub/"]);
+    await expect(engine.git.add({ paths: [], all: true })).rejects.toMatchObject({
+      code: "ENESTEDREPO",
+    });
+    engine.dispose();
+  });
+
+  it("stays tracked where an earlier version staged it", async () => {
+    const engine = await start(kind, false);
+    writeRepository(engine, "sub");
+    write(engine, "sub/.git/config");
+    const rows: [from: string, to: string][] = [
+      ["d/t", "sub/.git/HEAD"],
+      ["t", "sub/file"],
+    ];
+    for (const [from, to] of rows)
+      engine.database.run("UPDATE git_index SET path = ? WHERE path = ?", to, from);
+    engine.reopen();
+    engine.write("sub/.git/HEAD", Buffer.from("changed\n"), false);
+    await engine.git.add({ paths: [], all: true });
+    expect(await engine.git.lsFiles()).toEqual([
+      "d/t",
+      "sub/!first",
+      "sub/.git/HEAD",
+      "sub/below/file.ts",
+      "sub/file",
+      "t",
+    ]);
+    const changed = await engine.git.hashObject({ content: Buffer.from("changed\n") });
+    expect(engine.database.scalar("SELECT oid FROM git_index WHERE path = 'sub/.git/HEAD'")).toBe(
+      changed,
+    );
+    engine.dispose();
+  });
+
+  it("stops an add into a scratch index", async () => {
+    const engine = await start(kind, true);
+    writeRepository(engine, "sub");
+    const capture = engine.git.withScratchIndex({ name: "scratch" }, (index) => {
+      index.readTree({ tree: "HEAD" });
+      index.add({ paths: ["."], all: true });
+      return index.writeTree();
+    });
+    await expect(capture).rejects.toMatchObject({ code: "ENESTEDREPO" });
+    engine.dispose();
+  });
+});
+
+describe("as in Git", () => {
+  const op = (path: string): Op => ({ op: "write", path, content: { text: "x\n" } });
+  for (const engine of ENGINES) {
+    it.each([
+      { op: "addAll" },
+      { op: "add", paths: ["sub"] },
+      { op: "add", paths: ["sub/file"] },
+    ] satisfies Op[])(`a .git without a HEAD makes no repository, ${engine}, %o`, async (add) => {
+      await expectAgreement({
+        start: "init",
+        engine,
+        ops: [op("t"), op("sub/.git/config"), op("sub/file"), add],
+      });
+    });
+
+    it.each([
+      { op: "addAll" },
+      { op: "add", paths: ["sub"] },
+      { op: "add", paths: ["sub/file"] },
+    ] satisfies Op[])(`tracked files make it no repository, ${engine}, %o`, async (add) => {
+      await expectAgreement({
+        start: "init",
+        engine,
+        ops: [
+          op("sub/tracked"),
+          { op: "addAll" },
+          op("sub/.git/HEAD"),
+          op("sub/.git/refs/x"),
+          op("sub/.git/objects/x"),
+          op("sub/file"),
+          add,
+        ],
+      });
+    });
+  }
+});

@@ -6,6 +6,7 @@ import { applyIndexOwned } from "../../store/checkout/checkout.js";
 import { type IndexSink, type IndexStore, indexScanOwned } from "../../store/index.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
+import { gitEntryParent, isGitEntry } from "../worktree/git-entries.js";
 import { type GitlinksAbove, indexGitlinksAbove } from "../worktree/gitlinks.js";
 import { uniquePathspecs } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
@@ -19,7 +20,8 @@ import {
   type WorktreePath,
   walkWorktreeEntriesStream,
 } from "../worktree/worktree-io.js";
-import { isTrackedPrefix, trackedDirectories } from "./staging-add-index.js";
+import { isTrackedDirectory, isTrackedPrefix, trackedDirectories } from "./staging-add-index.js";
+import { NestedRepositories } from "./staging-add-nested.js";
 import {
   type AddIndexSnapshot,
   type AddOperationLimits,
@@ -139,7 +141,10 @@ function runAdd(
   const skipsDirectory = (path: string): boolean => {
     isTracked ??= trackedDirectories(index);
     if (isTracked(path)) return false;
-    if (trackedOnly) return true;
+    if (trackedOnly || isGitEntry(path)) return true;
+    return !force && isIgnoredDirectory(path);
+  };
+  const isIgnoredDirectory = (path: string): boolean => {
     if (ignoresFail) return false;
     try {
       return ignores().ignores(path, true);
@@ -150,20 +155,34 @@ function runAdd(
       return false;
     }
   };
-  const pruneDirectory = force && !trackedOnly ? undefined : skipsDirectory;
   let pathspec: CompiledPathspecMatcher | undefined;
   pathspec = all ? undefined : compilePathspecs(specs);
+  const names = specs.map(pathspecPath);
   const gitlinksAbove = indexGitlinksAbove(index);
-  if (!all) assertOutsideGitlinks(gitlinksAbove, specs.map(pathspecPath));
+  if (!all) assertOutsideGitlinks(gitlinksAbove, names);
+  const excluded = relativeExcludeRoots(repo.root, options.excludeRoots);
+  const nested = new NestedRepositories(
+    worktree,
+    repo.root,
+    gitlinksAbove,
+    (path) =>
+      trackedOnly ||
+      isExcluded(path, excluded) ||
+      (isTracked?.(path) ?? isTrackedDirectory(index, path)) ||
+      (!force && isIgnoredDirectory(path)),
+  );
   if (!all && pathspec !== undefined) {
     const selected =
       index === repo.checkout && !specs.some(hasGlobSyntax)
-        ? selectAddPaths(repo, specs.map(pathspecPath), context)
+        ? selectAddPaths(repo, names, context)
         : null;
     // A selection is unavailable when a spec has a symlink ancestor, so that
     // case always reaches the check below.
     if (selected !== null) {
-      assertSelectedPathspecsMatch(specs.map(pathspecPath), selected);
+      assertSelectedPathspecsMatch(names, selected);
+      const staged = new Set(selected.index.map(({ path }) => path));
+      nested.findAbove(names.filter((name) => !staged.has(name)));
+      nested.findIn(selected.worktree.map(({ path }) => path));
       applyAdd(
         repo,
         worktree,
@@ -178,11 +197,12 @@ function runAdd(
         limits,
         ignores,
         gitlinksAbove,
+        nested,
       );
       return;
     }
-    assertNoSymlinkLeadingPath(repo, worktree, specs.map(pathspecPath));
-    assertPathspecsMatch(repo, worktree, specs, index, options.excludeRoots, pruneDirectory);
+    assertNoSymlinkLeadingPath(repo, worktree, names);
+    assertPathspecsMatch(repo, worktree, specs, index, options.excludeRoots, skipsDirectory);
   }
 
   // A forced add needs ignored files the tracker may never have recorded.
@@ -190,6 +210,7 @@ function runAdd(
   if (wholeTree && !force && index === repo.checkout && (options.excludeRoots?.length ?? 0) === 0) {
     const tracked = trackedAddSources(repo, context?.sparseWorkspace);
     if (tracked !== null) {
+      nested.findIn(tracked.worktree.map(({ path }) => path));
       applyAdd(
         repo,
         worktree,
@@ -204,6 +225,7 @@ function runAdd(
         limits,
         ignores,
         gitlinksAbove,
+        nested,
       );
       return;
     }
@@ -213,7 +235,8 @@ function runAdd(
     pathspec,
     excludeRoots: options.excludeRoots,
     includeIgnored: true,
-    pruneDirectory,
+    pruneDirectory: skipsDirectory,
+    onGitEntry: (path) => nested.inspect(gitEntryParent(path)),
     maxScanRows: ADD_MAX_ROWS_PER_STREAM,
   });
   applyAdd(
@@ -230,6 +253,7 @@ function runAdd(
     limits,
     ignores,
     gitlinksAbove,
+    nested,
   );
 }
 
@@ -245,6 +269,7 @@ export function applyAdd(
   limits: AddOperationLimits,
   ignores: () => IgnoreMatcher,
   gitlinksAbove: GitlinksAbove,
+  nested: NestedRepositories,
 ): void {
   const isIgnored = (path: string): boolean => !force && ignores().ignores(path, false);
   const excluded = relativeExcludeRoots(repo.root, options.excludeRoots);
@@ -264,8 +289,11 @@ export function applyAdd(
       const existing = row.right?.entry;
 
       if (row.left !== undefined) {
-        if (row.right === undefined && isExcluded(row.path, excluded)) continue;
-        if (row.right === undefined && isIgnored(row.path)) continue;
+        if (row.right === undefined) {
+          if (isGitEntry(row.path) || isExcluded(row.path, excluded)) continue;
+          if (isIgnored(row.path)) continue;
+          nested.staged(row.path);
+        }
         const conflicted = row.right?.conflicted ?? false;
         if (!conflicted && existing !== undefined && indexMatchesStat(existing, row.left.stat)) {
           continue;
@@ -289,6 +317,7 @@ export function applyAdd(
       sink.remove(row.path);
     }
     flush();
+    nested.assertNoneSelected(pathspec);
   });
 }
 
@@ -417,7 +446,7 @@ function assertPathspecsMatch(
         pruneDirectory,
         maxScanRows: ADD_MAX_ROWS_PER_STREAM,
       })) {
-        check(entry.path);
+        if (!isGitEntry(entry.path)) check(entry.path);
         if (matched.every(Boolean)) break;
       }
     }

@@ -20,6 +20,7 @@ import { joinSorted } from "../../common/streams.js";
 import { loadIgnoreMatcher } from "../../ignore/index.js";
 import { type IndexEntry, indexScanOwned } from "../../store/index.js";
 import type { Repository } from "../repository/repository.js";
+import { isGitEntry } from "../worktree/git-entries.js";
 import { OpenGitlinks } from "../worktree/gitlinks.js";
 import {
   compileReadPathspec,
@@ -173,7 +174,7 @@ function* selectedLsFilesPaths(
     if (row.left !== undefined) {
       if (row.left.mode === 0o160000) gitlinks.add(row.path);
       if (cached) yield row.path;
-    } else if (!gitlinks.covers(row.path)) {
+    } else if (!isGitEntry(row.path) && !gitlinks.covers(row.path)) {
       yield row.path;
     }
   }

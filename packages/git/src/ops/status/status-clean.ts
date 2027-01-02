@@ -10,6 +10,7 @@ import { comparePaths } from "../../common/streams.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { requireSharedMutationScope } from "../core/mutation-scope.js";
 import type { Repository } from "../repository/repository.js";
+import { isGitEntry } from "../worktree/git-entries.js";
 import type { Worktree } from "../worktree/worktree.js";
 import { compilePathspecs, walkWorktreeEntriesStream } from "../worktree/worktree-io.js";
 import { statusStream } from "./status-core.js";
@@ -235,11 +236,6 @@ function snapshotCleanWorktree(
     protectedDirectories,
     gitEntries,
   };
-}
-
-/** Whether the path is named `.git`, or lies below such an entry. */
-function isGitEntry(path: string): boolean {
-  return `/${path}/`.includes("/.git/");
 }
 
 function isWithinGitEntry(path: string): boolean {

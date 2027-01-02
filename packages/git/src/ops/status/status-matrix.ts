@@ -5,6 +5,7 @@ import type { IndexEntry } from "../../store/index.js";
 import { treeEntries } from "../checkout/checkout.js";
 import type { StatusRow } from "../core/kinds.js";
 import type { Repository } from "../repository/repository.js";
+import { isGitEntry } from "../worktree/git-entries.js";
 import type { Worktree } from "../worktree/worktree.js";
 import { compilePathspecs, hashWorktreePath, indexMatchesStat } from "../worktree/worktree-io.js";
 import { worktreeFiles } from "./status-full.js";
@@ -45,6 +46,7 @@ export function statusMatrix(
   const rows: StatusRow[] = [];
   for (const path of [...paths].sort(comparePaths)) {
     if (!matchesStatusPath(path, options)) continue;
+    if (isGitEntry(path) && !head.has(path) && !index.has(path)) continue;
     const headOid = head.get(path)?.oid ?? null;
     const stageOid = index.get(path)?.oid ?? null;
     const workdirOid = worktreeOid(repo, worktree, path, index.get(path), present.has(path));

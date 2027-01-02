@@ -256,6 +256,9 @@ checkout; another attachment fails with `EBRANCHINUSE` and has no force bypass.
 | rename detection (`R`) | `GitStatusOptions.renames` | ~ exact OID moves only; defaults on |
 | unmerged codes (`U`, `AA`, `DD`) | `StatusDetail.unmerged` | ★ ✔ all seven legal index-stage shapes and porcelain v2 `u` rows |
 
+An untracked entry named `.git` is never listed. `all` lists the other files of a
+directory that holds one, where Git names only the directory.
+
 `status()` and `Git.status()` remain array-returning APIs. `statusReport()` and
 `Git.statusReport()` add an object result only when callers need branch
 metadata. `StatusEntry` uses `" " A M T D ? ! U R`. `T` marks a change between
@@ -372,6 +375,14 @@ So does a path inside a submodule (`is in submodule`); a directory or whole-tree
 add skips what lies below a gitlink and keeps the gitlink, also when its
 directory is gone or was moved away, where Git stages the removal. To take a
 submodule out of the index, use `rm()`.
+
+An entry named `.git` is never staged, as in Git. A directory that holds one, as
+a file or with a `HEAD` in it, is another repository unless tracked files lie
+below it. An add that selects such a directory, or a new file in it, fails with
+`ENESTEDREPO` and changes nothing, `all` and scratch indexes included. Git stages
+a submodule link there, and passes over a file named inside it without a word. Ignore the
+directory to add the rest; `trackedOnly` and ignored directories do not fail. An
+entry below `.git` that an earlier version staged stays tracked until `rm()`.
 
 ### `git rm` — `rm()`
 
@@ -633,6 +644,8 @@ state—not an aggregate metadata preflight or every compressed chunk. Chunk
 sequence, encoded size, inflater progress, and final size are checked while
 decoding.
 
+`others` leaves out entries named `.git`. It lists the files of a directory that
+holds one, where Git names only the directory.
 Omitted selection remains cached-only. `excludeStandard` requires `others`.
 Any presence of `cached`, `others`, or `excludeStandard`, including `false`, is
 rejected with `{ ref }`. Native client calls prune registered nested checkout
