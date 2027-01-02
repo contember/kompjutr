@@ -117,7 +117,7 @@ export function restoreStructuralConflicts(
       releaseLeaf(activeLeaves.pop()!);
     }
     const current = row.c;
-    if (current !== undefined && current.type !== "dir" && row.a === undefined) {
+    if (current !== undefined && current.type !== "dir") {
       requireStructuralCapacity();
       activeLeaves.push({ path: current.path, upper: `${current.path}0`, replaced: false });
       unreplacedLeaves++;

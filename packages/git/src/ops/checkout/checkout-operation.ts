@@ -1,4 +1,5 @@
 import { GitError } from "../../common/errors.js";
+import { joinPath } from "../../common/paths.js";
 import { joinSorted, joinSorted3 } from "../../common/streams.js";
 import { applyIndexOwned } from "../../store/checkout/checkout.js";
 import type { IndexStore } from "../../store/index.js";
@@ -6,7 +7,11 @@ import { requireSharedMutationScope } from "../core/mutation-scope.js";
 import type { Repository } from "../repository/repository.js";
 import { type TargetEntry, treeStream } from "../tree/tree-stream.js";
 import type { Worktree } from "../worktree/worktree.js";
-import { compilePathspecs, walkWorktreeEntriesStream } from "../worktree/worktree-io.js";
+import {
+  type CompiledPathspecMatcher,
+  compilePathspecs,
+  walkWorktreeEntriesStream,
+} from "../worktree/worktree-io.js";
 import { carriedTarget } from "./checkout-carry.js";
 import {
   type CheckoutPrunePlan,
@@ -32,37 +37,47 @@ import {
 } from "./checkout-support.js";
 import type { CheckoutInternalOptions } from "./checkout-types.js";
 import { flushCheckoutWrites } from "./checkout-writes.js";
+import { isDirectory } from "./nested-scope.js";
 
 const GITLINK = 0o160000;
 
-function requireExcludedIndexIdentity(
+/** Refuse what the checkout would have to change inside a nested repository or in its place. */
+function requireExcludedUntouched(
+  repo: Repository,
+  worktree: Worktree,
   target: () => Iterable<TargetEntry>,
+  options: CheckoutInternalOptions,
+  pathspec: CompiledPathspecMatcher,
   index: IndexStore,
-  excludeRoots: readonly string[],
-  maxSourceRows: number | undefined,
 ): void {
-  if (excludeRoots.length === 0) return;
+  const roots = options.relativeExcludeRoots;
+  if (roots.length === 0) return;
   for (const row of joinSorted(
-    boundedCheckoutSourceRows(target(), maxSourceRows, "tree"),
-    boundedCheckoutSourceRows(index.indexScan(), maxSourceRows, "index"),
+    boundedCheckoutSourceRows(target(), options.maxSourceRowsPerPass, "tree"),
+    boundedCheckoutSourceRows(index.indexScan(), options.maxSourceRowsPerPass, "index"),
     {
       left: (entry) => entry.path,
       right: (entry) => entry.path,
     },
   )) {
-    if (!intersectsExcluded(row.path, excludeRoots)) continue;
-    if (
-      row.left === undefined ||
-      row.right === undefined ||
-      row.right.stage !== 0 ||
-      row.right.oid !== row.left.oid ||
-      row.right.mode !== Number.parseInt(row.left.mode, 8)
-    ) {
-      throw new GitError(
-        "ECHECKOUTFAIL",
-        `checkout target changes foreign checkout path ${row.path}`,
+    const { path, left, right } = row;
+    if (!intersectsExcluded(path, roots) || !pathspec.matches(path)) continue;
+    if (left === undefined && options.prune === false) continue;
+    const sameIndex =
+      left !== undefined &&
+      right?.stage === 0 &&
+      right.oid === left.oid &&
+      right.mode === Number.parseInt(left.mode, 8);
+    if (sameIndex) {
+      if (options.preserveMatchingIndex === true || right.mode === GITLINK) continue;
+      const replaced = roots.some(
+        (root) =>
+          (root === path || root.startsWith(`${path}/`)) &&
+          isDirectory(worktree, joinPath(repo.root, root)),
       );
+      if (!replaced) continue;
     }
+    throw new GitError("ECHECKOUTFAIL", `checkout target changes foreign checkout path ${path}`);
   }
 }
 
@@ -89,12 +104,7 @@ export function checkoutTreeInternal(
   const preserveMatchingIndex = options.preserveMatchingIndex === true || carry !== undefined;
   options = { ...options, pathspec, preserveMatchingIndex };
   requireSharedMutationScope(repo.store.db, worktree);
-  requireExcludedIndexIdentity(
-    target,
-    index,
-    options.relativeExcludeRoots,
-    options.maxSourceRowsPerPass,
-  );
+  requireExcludedUntouched(repo, worktree, target, options, pathspec, index);
   const writeBudget = checkoutWriteBudget(options.maxWriteBytes);
   if (options.discardUnmerged === true) {
     discardUnmergedPaths(

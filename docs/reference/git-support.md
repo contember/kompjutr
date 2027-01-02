@@ -454,10 +454,10 @@ does, below.
 In a directory that holds a registered nested repository, these forms and a hard
 reset restore the files that the index or the target tracks, as Git does, and
 leave everything else there alone. The directory stays when its last tracked
-file goes. They refuse a target with a file in that directory's place, or above
-it (`ECHECKOUTFAIL`), where Git deletes the nested repository. One whose
-directory is gone stands in the way of nothing. Merge and rebase still refuse to
-change such files.
+file goes. A tracked file that belongs in that directory's place, or above it,
+is not restored or changed: the command is refused (`ECHECKOUTFAIL`) where Git
+deletes the nested repository. One whose directory is gone stands in the way of
+nothing. Merge and rebase still refuse to change files in such a directory.
 
 A gitlink gets its index row and no directory; a switch that drops it leaves an
 existing directory in place. A switch without `force` refuses over a file in a

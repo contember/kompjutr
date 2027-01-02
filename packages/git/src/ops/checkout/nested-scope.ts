@@ -1,6 +1,7 @@
 // Which nested repositories a checkout has to stay out of. As in Git, a file the outer
 // repository tracks is its own even when another repository was made around it later.
 
+import { hasErrorCode } from "../../common/errors.js";
 import { isTreeMode } from "../../common/objects.js";
 import { relativeTo } from "../../common/paths.js";
 import type { Repository } from "../repository/repository.js";
@@ -23,12 +24,22 @@ export function nestedScope(
   const scope: NestedScope = { foreign: [], shared: [] };
   for (const root of roots) {
     // A registered repository whose directory is gone has nothing left to protect.
-    if (worktree.stat(root)?.type !== "dir") continue;
+    if (!isDirectory(worktree, root)) continue;
     const path = relativeTo(repo.root, root);
     const shared = path !== null && path !== "" && isShared(repo, target, path);
     scope[shared ? "shared" : "foreign"].push(root);
   }
   return scope;
+}
+
+/** A root below a symlink loop cannot be reached, so nothing stands there. */
+export function isDirectory(worktree: Worktree, path: string): boolean {
+  try {
+    return worktree.stat(path)?.type === "dir";
+  } catch (error) {
+    if (hasErrorCode(error, "ELOOP") || hasErrorCode(error, "ENOENT")) return false;
+    throw error;
+  }
 }
 
 function isShared(repo: Repository, target: string | null | "index", path: string): boolean {
