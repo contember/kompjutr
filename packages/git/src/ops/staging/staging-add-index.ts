@@ -1,4 +1,4 @@
-import { gitParentPath } from "../../common/paths.js";
+import { gitParentPath, relativeTo } from "../../common/paths.js";
 import { type IndexScanOptions, type IndexStore, indexScanOwned } from "../../store/index.js";
 
 const MAX_TRACKED_DIRECTORIES = 50_000;
@@ -21,6 +21,21 @@ export function trackedDirectories(index: IndexStore): (path: string) => boolean
 /** Whether the index holds a path below this one; the scan starts past siblings such as `a-b`. */
 export function isTrackedDirectory(index: IndexStore, path: string): boolean {
   return hasIndexRow(index, { prefix: path, after: { path: `${path}/`, stage: 3 }, pageSize: 1 });
+}
+
+/**
+ * The nested roots no index row lies below. A walk enters the others, because their tracked
+ * files stay this repository's; what is untracked there is the nested repository's.
+ */
+export function untrackedRoots(
+  index: IndexStore,
+  root: string,
+  nestedRoots: readonly string[] | undefined,
+): string[] {
+  return (nestedRoots ?? []).filter((nested) => {
+    const path = relativeTo(root, nested);
+    return path === null || path === "" || !isTrackedDirectory(index, path);
+  });
 }
 
 /** Whether the index holds the path, or one below it. */
