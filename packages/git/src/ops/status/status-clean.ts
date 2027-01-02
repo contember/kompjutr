@@ -58,8 +58,8 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
     new Set([...index.values()].flatMap((entry) => (entry.mode === 0o160000 ? [entry.path] : []))),
   );
   // As in Git, a directory in the place of a tracked file stays with all it holds, unless
-  // something ignored below it makes its content count one by one.
-  const opened = new Set(snapshot.ignored.flatMap(ancestorsOf));
+  // something ignored and selected below it makes its content count one by one.
+  const opened = new Set(snapshot.opening.flatMap(ancestorsOf));
   const replaced = new Set(
     snapshot.directories.filter((path) => index.has(path) && !opened.has(path)),
   );
@@ -103,6 +103,8 @@ function expandAroundKept(entry: string, untracked: string[], kept: string[]): s
 interface CleanWorktreeSnapshot {
   visible: string[];
   ignored: string[];
+  /** The ignored directories, and the ignored files the pathspec selects. */
+  opening: string[];
   /** For each directory below a selected one, a file the pathspec leaves out. */
   unselected: string[];
   directories: string[];
@@ -119,6 +121,7 @@ function snapshotCleanWorktree(
   const pathspec = compilePathspecs(options.paths);
   const visible: string[] = [];
   const ignored: string[] = [];
+  const opening: string[] = [];
   const unselected = new Map<string, string>();
   const directories: string[] = [];
   const selected = new Set<string>();
@@ -159,6 +162,7 @@ function snapshotCleanWorktree(
           );
           retain(path);
           ignored.push(path);
+          opening.push(path);
           protectedDirectories.push(path);
           ignoredRoot = path;
           continue;
@@ -180,8 +184,10 @@ function snapshotCleanWorktree(
         const parent = gitParentPath(path);
         if (unselected.has(parent)) continue;
         unselected.set(parent, path);
-      } else if (isIgnored) ignored.push(path);
-      else visible.push(path);
+      } else if (isIgnored) {
+        ignored.push(path);
+        if (matches) opening.push(path);
+      } else visible.push(path);
       retain(path);
     }
     const tail = page[page.length - 1];
@@ -191,6 +197,7 @@ function snapshotCleanWorktree(
   return {
     visible,
     ignored,
+    opening,
     unselected: [...unselected.values()],
     directories,
     protectedDirectories,

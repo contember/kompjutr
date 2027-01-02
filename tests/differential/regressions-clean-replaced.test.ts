@@ -57,6 +57,18 @@ describe("clean below a directory in a tracked file's place", () => {
     },
   );
 
+  it.each([
+    ["t*/", "t/c/x"],
+    ["*/", "t/c/x"],
+    ["t*/", "*x"],
+  ])("keeps it from %s with %s", async (...paths) => {
+    const ops = [...BASE, write("t/c/x", "x\n"), write("t/z.log", "l\n")];
+    await expectAgreement({
+      start: "init",
+      ops: [...ops, { op: "clean", directories: true, paths }],
+    });
+  });
+
   it.each(["u?", "*1", "*/u1", "a/u?", "u1", "u1/*", "a/*"])(
     "keeps ignored files of a directory the pathspec %s may name",
     async (path) => {
