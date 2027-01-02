@@ -20,12 +20,7 @@ import {
   type WorktreePath,
   walkWorktreeEntriesStream,
 } from "../worktree/worktree-io.js";
-import {
-  isTrackedDirectory,
-  isTrackedPrefix,
-  trackedDirectories,
-  untrackedRoots,
-} from "./staging-add-index.js";
+import { isTrackedDirectory, isTrackedPrefix, trackedDirectories } from "./staging-add-index.js";
 import { ignoredDirectoryTest, NestedRepositories } from "./staging-add-nested.js";
 import {
   type AddIndexSnapshot,
@@ -240,7 +235,7 @@ function runAdd(
 
   const walked = walkWorktreeEntriesStream(worktree, repo.root, {
     pathspec,
-    excludeRoots: untrackedRoots(index, repo.root, options.excludeRoots),
+    // Not the nested roots: what is tracked in them, or in their place, is this repository's.
     includeIgnored: true,
     pruneDirectory: skipsDirectory,
     onGitEntry: (path) => nested.inspect(gitEntryParent(path)),

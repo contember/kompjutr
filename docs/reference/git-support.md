@@ -378,7 +378,8 @@ submodule out of the index, use `rm()`.
 
 In a directory where a nested repository was registered later, an add stages the
 changes of the files this index already holds, as Git does, and leaves the other
-files to the nested repository, where Git stages them.
+files to the nested repository, where Git stages them. A scratch index goes by
+its own rows: a file staged there but missing from the tree it read stays out.
 
 An entry named `.git` is never staged, as in Git. A directory that holds one, as
 a file or with a `HEAD` in it, is another repository unless tracked files lie

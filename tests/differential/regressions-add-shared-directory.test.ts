@@ -2,6 +2,8 @@
 // was made later. The tracked files stay the outer repository's, as `status` shows them and as
 // in Git; the inner repository's own files are left to it, where Git would stage them.
 
+import { symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createEngine, type Engine, type EngineKind } from "../helpers/differential/engine.js";
 import { GitFixture } from "../helpers/git.js";
@@ -12,6 +14,7 @@ const TRACKED = ["src/x/b.txt", "src/x/d/e.txt", "src/x/gone.txt", "top.txt"];
 interface Side {
   write(path: string, text: string): void;
   remove(path: string): void;
+  symlink(path: string, target: string): void;
   run(argv: readonly string[]): Promise<string>;
 }
 
@@ -19,6 +22,7 @@ function kompjutrSide(engine: Engine): Side {
   return {
     write: (path, text) => engine.write(path, Buffer.from(text), false),
     remove: (path) => engine.remove(path),
+    symlink: (path, target) => engine.symlink(path, target),
     async run(argv) {
       const result = await engine.git.runCli({ argv, cwd: "/" });
       expect(result.stderr).toBe("");
@@ -31,6 +35,7 @@ function gitSide(fixture: GitFixture): Side {
   return {
     write: (path, text) => void fixture.write(path, text),
     remove: (path) => void fixture.remove(path),
+    symlink: (path, target) => symlinkSync(target, join(fixture.dir, path)),
     run: async (argv) => fixture.git(...argv),
   };
 }
@@ -98,6 +103,47 @@ describe.each(ENGINES)("add beside an inner repository, %s", (kind) => {
     await onBoth(async (side) => {
       await prepare(side);
       side.remove("src/x");
+      await side.run(["add", "-A"]);
+    });
+  });
+
+  // The registration outlives the directory, and a tracked file stands there again.
+  it.each(["file", "changed file", "symlink"])("keeps a %s in the root's place", async (now) => {
+    for (const argv of [
+      ["add", "-A"],
+      ["add", "."],
+      ["add", "-u"],
+      ["add", "x"],
+      ["add", "*"],
+      ["commit", "-a", "-m", "all"],
+    ]) {
+      await onBoth(async (side) => {
+        const put = (text: string): void =>
+          now === "symlink" ? side.symlink("x", "t") : side.write("x", text);
+        put("one");
+        side.write("t", "one\n");
+        await side.run(["add", "-A"]);
+        await side.run(["commit", "-m", "base"]);
+        side.remove("x");
+        await side.run(["init", "x"]);
+        side.remove("x");
+        put(now === "changed file" ? "two" : "one");
+        side.write("t", "two\n");
+        await side.run(["status"]);
+        await side.run(argv);
+      });
+    }
+  });
+
+  it("keeps to each of several nested repositories, and to their siblings", async () => {
+    await onBoth(async (side) => {
+      for (const path of ["x/a", "x/d/a", "x/d/b", "x-y/a", "x.t", "lib/x/a"])
+        side.write(path, "one\n");
+      await side.run(["add", "-A"]);
+      await side.run(["commit", "-m", "base"]);
+      for (const root of ["x", "x/d", "x-y", "lib/x"]) await side.run(["init", root]);
+      for (const path of ["x/a", "x-y/a", "x.t", "lib/x/a"]) side.write(path, "two\n");
+      side.remove("x/d/a");
       await side.run(["add", "-A"]);
     });
   });
