@@ -19,7 +19,7 @@ export type Op =
   | { op: "mv"; from: string; to: string }
   | { op: "commit"; message: string; amend?: boolean; allowEmpty?: boolean; all?: boolean }
   | { op: "reset"; ref?: string; hard?: boolean; paths?: string[] }
-  | { op: "clean"; directories?: boolean }
+  | { op: "clean"; directories?: boolean; paths?: string[] }
   /** Reseals kompjutr's index tracker; the comparison's own status is undone. */
   | { op: "status" }
   /** The whole worktree over `ref`'s tree as a commit at `refs/snapshots/<name>`, through a scratch index. */

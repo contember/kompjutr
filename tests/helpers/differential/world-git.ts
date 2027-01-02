@@ -115,11 +115,11 @@ export function applyGit(fixture: GitFixture, op: Op): Outcome {
       return run(fixture, op, args);
     }
     case "clean":
-      return run(
-        fixture,
-        op,
-        op.directories === true ? ["clean", "-q", "-f", "-d"] : ["clean", "-q", "-f"],
-      );
+      return run(fixture, op, [
+        ...["clean", "-q", "-f"],
+        ...(op.directories === true ? ["-d"] : []),
+        ...(op.paths === undefined ? [] : ["--", ...op.paths]),
+      ]);
     case "branch": {
       const args = ["branch"];
       if (op.force === true) args.push("--force");

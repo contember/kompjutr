@@ -50,9 +50,8 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
 
   const snapshot = snapshotCleanWorktree(repo, worktree, options, ignores);
   const visible = new Set<string>(snapshot.visible);
-  const ignored = snapshot.ignored;
   const untracked = [...visible].filter((path) => !index.has(path));
-  const kept = [...ignored, ...snapshot.protectedDirectories];
+  const kept = [...snapshot.kept, ...snapshot.protectedDirectories];
   const directories = cleanableDirectories(
     snapshot.directories,
     [...index.keys(), ...kept],
@@ -98,7 +97,8 @@ function expandAroundKept(entry: string, untracked: string[], kept: string[]): s
 
 interface CleanWorktreeSnapshot {
   visible: string[];
-  ignored: string[];
+  /** Ignored files and directories, and files in a selected directory the pathspec leaves out. */
+  kept: string[];
   directories: string[];
   protectedDirectories: string[];
 }
@@ -112,8 +112,9 @@ function snapshotCleanWorktree(
 ): CleanWorktreeSnapshot {
   const pathspec = compilePathspecs(options.paths);
   const visible: string[] = [];
-  const ignored: string[] = [];
+  const kept: string[] = [];
   const directories: string[] = [];
+  const selected = new Set<string>();
   const excludedPaths = relativeExcludeRoots(repo.root, options.excludeRoots);
   const protectedDirectories = [...excludedPaths];
   let retainedPaths = 0;
@@ -150,27 +151,32 @@ function snapshotCleanWorktree(
             "clean protected directories",
           );
           retain(path);
-          ignored.push(path);
+          kept.push(path);
           protectedDirectories.push(path);
           ignoredRoot = path;
           continue;
         }
-        if (!pathspec.matches(path)) continue;
+        // Git matches a pathspec against a directory's name with its slash.
+        if (!pathspec.matches(`${path}/`)) continue;
         requireStatusCapacity(directories.length, STATUS_MAX_DIRECTORIES, "clean directories");
         retain(path);
         directories.push(path);
+        selected.add(path);
         continue;
       }
-      if (ignoredRoot !== null || !pathspec.matches(path)) continue;
+      if (ignoredRoot !== null) continue;
+      const matches = pathspec.matches(path);
+      if (!matches && !isWithin(path, selected)) continue;
       retain(path);
-      if (ignores.ignores(path, false)) ignored.push(path);
-      else visible.push(path);
+      // A file its own name does not select keeps a selected directory from going whole.
+      if (matches && !ignores.ignores(path, false)) visible.push(path);
+      else kept.push(path);
     }
     const tail = page[page.length - 1];
     if (tail === undefined || page.length < STATUS_WINDOW_ROWS) break;
     after = tail.path;
   }
-  return { visible, ignored, directories, protectedDirectories };
+  return { visible, kept, directories, protectedDirectories };
 }
 
 /** Include empty directories that status cannot report because Git tracks no directories. */

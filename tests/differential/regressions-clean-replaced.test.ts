@@ -45,6 +45,30 @@ describe("clean below a directory in a tracked file's place", () => {
       });
     });
 
+  it.each(["t", "t/", "t/*", "t/c", "t/c/*", "d/t/", "d/*", "*"])(
+    "keeps what git keeps for the pathspec %s",
+    async (path) => {
+      const ops = [...BASE, write("t/c/x", "x\n"), write("t/y", "y\n"), write("d/t/c/x", "x\n")];
+      const clean: Op = { op: "clean", directories: true, paths: [path] };
+      await expectAgreement({ start: "init", ops: [...ops, clean] });
+      if (path.startsWith("t/c")) return;
+      // Git takes directories for a pathspec even without -d; here it has none to take.
+      await expectAgreement({ start: "init", ops: [...ops, { ...clean, directories: false }] });
+    },
+  );
+
+  it.each(["u?", "*1", "*/u1", "a/u?", "u1", "u1/*", "a/*"])(
+    "keeps ignored files of a directory the pathspec %s may name",
+    async (path) => {
+      for (const ignored of [true, false]) {
+        const ops = [...BASE, write("u1/a", "a\n"), write("a/u1/a", "a\n"), write("u1/s/b", "b\n")];
+        if (ignored) ops.push(write("u1/x.log", "l\n"), write("a/u1/x.log", "l\n"));
+        ops.push({ op: "clean", directories: true, paths: [path] });
+        await expectAgreement({ start: "init", ops });
+      }
+    },
+  );
+
   it.each(["local", "durable-object"] as const)("names what it removes, %s", async (kind) => {
     const engine = createEngine(kind);
     try {
