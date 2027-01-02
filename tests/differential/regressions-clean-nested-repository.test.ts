@@ -108,6 +108,9 @@ describe("clean keeps another repository", () => {
     engine.write(".gitignore", Buffer.from("logs/*\n"), false);
     const paths = ["sub/a.tmp", "build/a.tmp", "logs"];
     expect(await engine.git.clean({ paths })).toEqual(["build/a.tmp"]);
+    const before = engine.rowsReturned();
+    expect(await engine.git.clean({ paths: ["sub/a.tmp"] })).toEqual([]);
+    expect(engine.rowsReturned() - before).toBeLessThan(10_000);
     engine.dispose();
   }, 60_000);
 
