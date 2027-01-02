@@ -1326,7 +1326,7 @@ consumer adapter is outside this package.
 | `ls-files --error-unmatch <path>` | membership test against `lsFiles()` |
 | `ls-tree -r <ref>` | recurse with `lsTree()`, or read the tree through `lsFiles({ ref })` |
 | `rev-parse --verify --quiet <rev>` / `cat-file -e <rev>:<path>` | `tryRevParse()` returns the oid or `undefined` for semantic absence |
-| `GIT_INDEX_FILE=<throwaway> read-tree` / `add -A` / `write-tree` / `commit-tree` | one synchronous `withScratchIndex()` callback; it returns the detached snapshot OID without changing the checkout index, worktree, HEAD, refs, reflogs, tracker, or operation journal; what the snapshot names gets a new maintenance grace period |
+| `GIT_INDEX_FILE=<throwaway> read-tree` / `add -A` / `write-tree` / `commit-tree` | one synchronous `withScratchIndex()` callback; it returns the detached snapshot OID without changing the checkout index, worktree, HEAD, refs, reflogs, tracker, or operation journal; the trees and files that `writeTree()` names get a new maintenance grace period |
 | `diff --binary --full-index <snap>^ <snap>` then `apply --3way --cached` | `scratch.replaySnapshot({ snapshot, onto })` while the snapshot and new tip share one object store; no textual patch crosses the process boundary |
 | `update-ref <ref> <new> <old>` / guarded `-d` | `updateRef({ ref, value, expected })` / `updateRef({ ref, delete: true, expected })`; a stale direct target throws `ESTALEHEAD` |
 | `reset --hard FETCH_HEAD` | `reset({ ref: fetch().fetchHead, hard: true })` |
