@@ -1,6 +1,14 @@
 // Stable facade for worktree walking, hashing, and dirty-path detection.
 
 export {
+  hasGlobSyntax,
+  type Pathspec,
+  pathspecPath,
+  resolveDirectoryPathspec,
+  resolvePathspec,
+  withoutClosingSlash,
+} from "./pathspec-prefix.js";
+export {
   type DirtyPathLimits,
   dirtyPathStream,
   dirtyPaths,
@@ -18,7 +26,6 @@ export {
 export {
   type CompiledPathspecMatcher,
   compilePathspecs,
-  hasGlobSyntax,
   MAX_COMPILED_PATHS,
   requirePathspecsMatched,
 } from "./worktree-io-pathspec.js";

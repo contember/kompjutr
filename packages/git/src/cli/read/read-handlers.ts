@@ -1,5 +1,5 @@
 import { GitError, hasErrorCode } from "../../common/errors.js";
-import { joinPath, normalizePath, relativePath, relativeTo } from "../../common/paths.js";
+import { joinPath, relativePath } from "../../common/paths.js";
 import { type GitContext, nestedRoots, openRepository } from "../../ops/core/context.js";
 import { diff, diffNames } from "../../ops/diff/diff.js";
 import { divergence } from "../../ops/merge/merge-base.js";
@@ -15,6 +15,7 @@ import {
   statusFormatOptions,
 } from "../../ops/status/status-format.js";
 import type { StatusDetail } from "../../ops/status/status-rows.js";
+import { type Pathspec, resolvePathspec } from "../../ops/worktree/worktree-io.js";
 import { promisorFetchFailure } from "../network/network-output.js";
 import {
   type GitCliOutputContext,
@@ -125,7 +126,7 @@ export function createGitCliReadHandlers(context: GitContext): ReadHandlers {
         const command = invocation.command;
         let paths = resolveLiteralPaths(repo.root, invocation.cwd, command.paths, "ls-files");
         if (paths === undefined) {
-          const cwdPath = relativeTo(repo.root, invocation.cwd);
+          const cwdPath = resolvePathspec(repo.root, invocation.cwd, ".");
           if (cwdPath === null) throw new GitError("EINVAL", "ls-files cwd is outside repository");
           if (cwdPath !== "") paths = [cwdPath];
         }
@@ -366,11 +367,10 @@ function resolveDiffPaths(
   root: string,
   cwd: string,
   inputs: readonly string[] | undefined,
-): string[] | undefined {
+): Pathspec[] | undefined {
   if (inputs === undefined) return undefined;
   return inputs.map((input) => {
-    const absolute = input.startsWith("/") ? normalizePath(input) : joinPath(cwd, input);
-    const path = relativeTo(root, absolute);
+    const path = resolvePathspec(root, cwd, input);
     if (path === null) {
       throw new GitError("EINVAL", `diff path '${input}' is outside repository at '${root}'`);
     }
@@ -383,11 +383,10 @@ function resolveLiteralPaths(
   cwd: string,
   inputs: readonly string[] | undefined,
   command: string,
-): string[] | undefined {
+): Pathspec[] | undefined {
   if (inputs === undefined) return undefined;
   return inputs.map((input) => {
-    const absolute = input.startsWith("/") ? normalizePath(input) : joinPath(cwd, input);
-    const path = relativeTo(root, absolute);
+    const path = resolvePathspec(root, cwd, input);
     if (path === null) {
       throw new GitError("EINVAL", `${command} path '${input}' is outside repository at '${root}'`);
     }

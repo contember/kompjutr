@@ -1,12 +1,9 @@
 import { GitError, PathspecNotFoundError } from "../../common/errors.js";
 import { comparePaths, lowerBoundPath } from "../../common/paths.js";
 import { type CompiledReadPathspec, compileReadPathspec } from "./pathspec.js";
+import { hasGlobSyntax, type Pathspec, pathspecPath } from "./pathspec-prefix.js";
 
 export const MAX_COMPILED_PATHS = 32_768;
-
-export function hasGlobSyntax(path: string): boolean {
-  return /[*?[\\]/.test(path);
-}
 
 /** One immutable exact/prefix pathspec projection in Git byte order. */
 export interface CompiledPathspecMatcher {
@@ -26,11 +23,12 @@ class ByteOrderedPathspecMatcher implements CompiledPathspecMatcher {
   readonly #walkPrefixes: string[];
   readonly #glob: CompiledReadPathspec | undefined;
 
-  constructor(paths: readonly string[] | undefined) {
+  constructor(specs: readonly Pathspec[] | undefined) {
     this.#glob =
-      paths?.some(hasGlobSyntax) && !paths.includes("")
-        ? compileReadPathspec({ paths })
+      specs?.some(hasGlobSyntax) && !specs.includes("")
+        ? compileReadPathspec({ paths: specs })
         : undefined;
+    const paths = specs?.map(pathspecPath);
     this.#checkoutAll =
       paths === undefined || paths.length === 0 || paths.includes("") || paths.includes(".");
     this.#walkAll =
@@ -83,14 +81,14 @@ class ByteOrderedPathspecMatcher implements CompiledPathspecMatcher {
 }
 
 /** Compile once when one pathspec list is reused across joins or walks. */
-export function compilePathspecs(paths: readonly string[] | undefined): CompiledPathspecMatcher {
+export function compilePathspecs(paths: readonly Pathspec[] | undefined): CompiledPathspecMatcher {
   validateCompiledPathspecs(paths);
   return new ByteOrderedPathspecMatcher(paths);
 }
 
 /** Fail on the first pathspec that matches no path in any of the sources. */
 export function requirePathspecsMatched(
-  specs: readonly string[],
+  specs: readonly Pathspec[],
   sources: readonly Iterable<{ readonly path: string }>[],
 ): void {
   const matchers = specs.map((spec) => compilePathspecs([spec]));
@@ -108,10 +106,10 @@ export function requirePathspecsMatched(
     }
   }
   const first = specs.find((_, index) => matched[index] !== true);
-  if (first !== undefined) throw new PathspecNotFoundError(first);
+  if (first !== undefined) throw new PathspecNotFoundError(pathspecPath(first));
 }
 
-function validateCompiledPathspecs(paths: readonly string[] | undefined): void {
+function validateCompiledPathspecs(paths: readonly Pathspec[] | undefined): void {
   if (paths === undefined) return;
   if (paths.length > MAX_COMPILED_PATHS) {
     throw new GitError("E2BIG", `compiled pathspec exceeds ${MAX_COMPILED_PATHS} paths`);

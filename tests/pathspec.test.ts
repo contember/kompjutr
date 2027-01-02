@@ -13,9 +13,11 @@ import { comparePaths } from "../packages/git/src/common/streams.js";
 import { checkoutTree } from "../packages/git/src/ops/checkout/checkout.js";
 import { lsFilesAtRef } from "../packages/git/src/ops/repository/reads.js";
 import {
+  add,
   lsFiles,
   lsFilesWithWorktree,
   MAX_LS_FILES_EXCLUDE_ROOTS,
+  rm,
 } from "../packages/git/src/ops/staging/staging.js";
 import {
   type CompiledReadPathspec,
@@ -357,15 +359,38 @@ describe("ls-files pathspec", () => {
     workspace.repo.checkout.indexPut(indexEntry("a", oid));
     workspace.repo.checkout.indexPut(indexEntry("b", oid));
 
-    expect(lsFiles(workspace.repo, { paths: ["?"], limits: { maxMatcherWork: 2 } })).toEqual([
+    expect(lsFiles(workspace.repo, { paths: ["?"], limits: { maxMatcherWork: 6 } })).toEqual([
       "a",
       "b",
     ]);
     expect(() =>
-      lsFiles(workspace.repo, { paths: ["?"], limits: { maxMatcherWork: 1 } }),
+      lsFiles(workspace.repo, { paths: ["?"], limits: { maxMatcherWork: 5 } }),
     ).toThrowError(expect.objectContaining({ code: "E2BIG" }));
   });
 });
+
+it("rm takes a submodule by its own name with a closing slash", () => {
+  const workspace = makeRepo("/");
+  const oid = "1".repeat(40);
+  for (const path of ["s*", "sub"])
+    workspace.repo.checkout.indexPut({ ...indexEntry(path, oid), mode: 0o160000 });
+  rm(workspace.repo, workspace.worktree, { paths: ["s*/"], cached: true, force: true });
+  expect(lsFiles(workspace.repo)).toEqual(["sub"]);
+});
+
+it.each(["/z*", "//z*", "/x*/..", "/d/*", "/*", ":!a/../d*", ":/../*", ":(literal)a/../d*"])(
+  "rm refuses the absolute or magic pattern %s",
+  (path) => {
+    const workspace = makeRepo("/");
+    for (const file of ["zx", "d/a"]) writeWorkFile(workspace, `/${file}`, "x\n");
+    add(workspace.repo, workspace.worktree, { paths: [], all: true });
+    expect(() =>
+      rm(workspace.repo, workspace.worktree, { paths: [path], recursive: true, force: true }),
+    ).toThrowError(expect.objectContaining({ code: "EINVAL" }));
+    expect(lsFiles(workspace.repo)).toEqual(["d/a", "zx"]);
+    expect(workspace.worktree.stat("/zx")).not.toBeNull();
+  },
+);
 
 describe("ls-files selection", () => {
   it("matches Git for cached, others, standard ignores, symlinks, and builder globs", async () => {

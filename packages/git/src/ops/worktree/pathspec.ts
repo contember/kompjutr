@@ -2,6 +2,7 @@ import { utf8, utf8Decoder } from "../../common/bytes.js";
 import { GitError } from "../../common/errors.js";
 import { comparePaths } from "../../common/streams.js";
 import { type ByteGlobPattern, compileByteGlob } from "../../ignore/pattern.js";
+import { hasGlobSyntax, isPathspec, namesDirectory, type Pathspec } from "./pathspec-prefix.js";
 
 export const MAX_LS_FILES_WILDCARD_TOKENS = 4_096;
 export const MAX_LS_FILES_MATCHER_WORK = 32 * 1024 * 1024;
@@ -13,7 +14,7 @@ export interface LsFilesLimits {
 }
 
 export interface LsFilesOptions {
-  paths?: readonly string[];
+  paths?: readonly Pathspec[];
   limits?: LsFilesLimits;
 }
 
@@ -125,13 +126,17 @@ export function compileReadPathspec(options?: LsFilesOptions): CompiledReadPaths
 
   for (let index = 0; index < paths.length; index++) {
     const raw = Reflect.get(paths, index);
-    if (typeof raw !== "string") throw new GitError("EINVAL", "ls-files paths must be strings");
+    if (!isPathspec(raw)) {
+      throw new GitError("EINVAL", "ls-files paths must be strings");
+    }
     if (raw === "") throw new GitError("EINVAL", "empty ls-files pathspec");
-    if (raw.startsWith("/") || raw.startsWith(":")) throw unsupportedPathspec();
+    const { path, literalLength } = typeof raw === "string" ? { path: raw, literalLength: 0 } : raw;
+    if (literalLength === 0 && /^[/:]/.test(path)) throw unsupportedPathspec();
 
-    validatedUtf8Length(raw);
+    validatedUtf8Length(path);
 
-    const normalized = canonicalPathspec(raw);
+    const normalized = canonicalPathspec(path);
+    if (literalLength > 0 && normalized !== path) throw unsupportedPathspec();
     if (normalized === "." || normalized === "") {
       all = true;
       continue;
@@ -143,14 +148,13 @@ export function compileReadPathspec(options?: LsFilesOptions): CompiledReadPaths
     }
     wildcardTokens += additionalStructure;
 
-    const glob = compileByteGlob(utf8.encode(normalized), {
-      slashSensitive: false,
-      unmatchedClassLiteral: true,
-    });
-    const escaped = normalized.includes("\\");
-    if (escaped) {
-      addLiteral(patterns, normalized);
-    }
+    // Git compares the letters first; a pattern it cannot parse then matches nothing.
+    if (addLiteral(patterns, normalized)) all = true;
+    if (literalLength > 0 && !hasGlobSyntax(raw)) continue;
+    const pattern =
+      normalized.slice(0, literalLength).replace(/[*?[\\]/g, "\\$&") +
+      normalized.slice(literalLength);
+    const glob = compileByteGlob(utf8.encode(pattern), { slashSensitive: false });
     if (glob === null) continue;
 
     if (glob.literal === null) {
@@ -158,9 +162,7 @@ export function compileReadPathspec(options?: LsFilesOptions): CompiledReadPaths
       continue;
     }
 
-    const decoded = utf8Decoder.decode(glob.literal);
-    if (escaped) addExact(patterns, decoded);
-    else if (addLiteral(patterns, decoded)) all = true;
+    if (normalized.includes("\\")) addExact(patterns, utf8Decoder.decode(glob.literal));
   }
 
   const hasGlob = patterns.some((pattern) => pattern.kind === "glob");
@@ -281,7 +283,7 @@ function coalescedPaths(patterns: readonly ReadPathspec[]): string[] {
   return out;
 }
 
-function unsupportedPathspec(): GitError {
+export function unsupportedPathspec(): GitError {
   return new GitError("EINVAL", "unsupported leading ls-files pathspec syntax");
 }
 
@@ -307,8 +309,8 @@ function addExact(patterns: ReadPathspec[], path: string): void {
   });
 }
 
-function canonicalPathspec(raw: string): string {
-  const directoryOnly = raw.endsWith("/");
+export function canonicalPathspec(raw: string): string {
+  const directoryOnly = namesDirectory(raw);
   const segments: string[] = [];
   for (const segment of raw.split("/")) {
     if (segment === "" || segment === ".") continue;

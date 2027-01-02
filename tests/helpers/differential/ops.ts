@@ -24,6 +24,8 @@ export type Op =
   | { op: "status" }
   /** The whole worktree over `ref`'s tree as a commit at `refs/snapshots/<name>`, through a scratch index. */
   | { op: "snapshot"; name: string; ref: string; update?: boolean }
+  /** A command line run in a folder of the repository. */
+  | { op: "cli"; cwd: string; argv: string[] }
   // -- refs
   | { op: "branch"; name: string; startPoint?: string; force?: boolean }
   | { op: "branchDelete"; name: string; force?: boolean }
@@ -70,6 +72,8 @@ export type OpKind = Op["op"];
 export type WorldStart = "init" | "init-unsealed" | "clone" | "clone-gitlinks";
 
 export interface Scenario {
+  /** Played before `ops` without comparing the sides; each op must succeed on both. */
+  setup?: readonly Op[];
   start: WorldStart;
   /** The kompjutr composition; the local one when absent. */
   engine?: EngineKind;
@@ -82,6 +86,8 @@ export function contentBytes(content: Content): Buffer {
 
 /** One line per op, for failure reports. */
 export function describeScenario(scenario: Scenario): string {
-  const lines = scenario.ops.map((op, index) => `  ${index + 1}. ${JSON.stringify(op)}`);
+  const lines = [...(scenario.setup ?? []), ...scenario.ops].map(
+    (op, index) => `  ${index + 1}. ${JSON.stringify(op)}`,
+  );
   return [`start: ${scenario.start}, engine: ${scenario.engine ?? "local"}`, ...lines].join("\n");
 }

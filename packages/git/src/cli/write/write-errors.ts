@@ -8,6 +8,7 @@ import {
   formatCommitRefusalStatus,
   statusFormatOptions,
 } from "../../ops/status/status-format.js";
+import { pathspecPath } from "../../ops/worktree/worktree-io.js";
 import { type GitCliOutputContext, gitCliDiagnosticResult, gitCliResult } from "../result.js";
 import type {
   GitCliCommitCommand,
@@ -50,22 +51,17 @@ export function mapAddFailure(
     if (output.options.discardStderr) {
       return gitCliDiagnosticResult("", "", "", 128, output);
     }
-    for (const path of paths) {
+    for (const { input, path: spec } of paths) {
+      const path = pathspecPath(spec);
       const prefix = "pathspec '";
       for (const suffix of ["' did not match any files", "' is beyond a symbolic link"]) {
         if (
-          message.length === prefix.length + path.path.length + suffix.length &&
+          message.length === prefix.length + path.length + suffix.length &&
           message.startsWith(prefix) &&
-          message.startsWith(path.path, prefix.length) &&
+          message.startsWith(path, prefix.length) &&
           message.endsWith(suffix)
         ) {
-          return gitCliDiagnosticResult(
-            "fatal: pathspec '",
-            path.input,
-            `${suffix}\n`,
-            128,
-            output,
-          );
+          return gitCliDiagnosticResult("fatal: pathspec '", input, `${suffix}\n`, 128, output);
         }
       }
     }
@@ -195,7 +191,7 @@ export function mapPathMutationFailure(
   const message = errorMessage(error);
   if (hasErrorCode(error, "EPATHSPEC") && message !== undefined) {
     for (const path of paths) {
-      if (message.includes(`'${path.path}'`)) {
+      if (message.includes(`'${pathspecPath(path.path)}'`)) {
         return gitCliDiagnosticResult(
           "error: pathspec '",
           path.input,

@@ -9,6 +9,7 @@ import {
 import {
   array,
   bool,
+  Decoder,
   number as numeric,
   OptionsSchema,
   object,
@@ -25,6 +26,7 @@ import {
   LS_FILES_INDEX_PAGE,
   type LsFilesOptions,
 } from "../worktree/pathspec.js";
+import { isPathspec, type Pathspec } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
 import { type WorktreePath, walkWorktreeEntriesStream } from "../worktree/worktree-io.js";
 
@@ -47,11 +49,15 @@ interface LsFilesSelection {
   excludeStandard: boolean;
 }
 
+const PATHSPEC = new Decoder<Pathspec>((value) =>
+  isPathspec(value)
+    ? { ok: true, value }
+    : { ok: false, message: "ls-files paths must be strings" },
+);
+
 const LS_FILES_WORKTREE_OPTIONS = new OptionsSchema(
   {
-    paths: optional(
-      array(text("ls-files paths must be strings"), "ls-files paths must be an array"),
-    ),
+    paths: optional(array(PATHSPEC, "ls-files paths must be an array")),
     limits: optional(
       object(
         {

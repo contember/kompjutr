@@ -102,6 +102,11 @@ function unmadeDirectories(world: DifferentialWorld): readonly string[] {
 export async function play(scenario: Scenario): Promise<Divergence | null> {
   const world = await createWorld(scenario.start, scenario.engine);
   try {
+    for (const op of scenario.setup ?? []) {
+      const outcomes = [await world.applyKompjutr(op), world.applyGit(op)];
+      if (outcomes.some(({ kind }) => kind !== "clean"))
+        throw new Error(`setup failed: ${JSON.stringify({ op, outcomes })}`);
+    }
     const history = [gitSnapshot(world)];
     for (let index = 0; index < scenario.ops.length; index++) {
       const result = await step(world, scenario.ops, history);
@@ -298,7 +303,8 @@ export async function expectAgreement(scenario: Scenario): Promise<void> {
   for (const engine of ENGINES) {
     const divergence = await play({ ...scenario, engine });
     if (divergence === null) continue;
-    const { prior: _prior, history: _history, after: _after, ...shown } = divergence;
+    const { prior: _prior, history: _history, after: _after, ...rest } = divergence;
+    const shown = { setup: scenario.setup, ...rest };
     throw new Error(`kompjutr (${engine}) diverged from git:\n${JSON.stringify(shown, null, 1)}`);
   }
 }

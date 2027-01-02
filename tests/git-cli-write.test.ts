@@ -368,6 +368,21 @@ describe("mutating git CLI handlers", () => {
     ).toBe(gitResult(source, ["reset", "--", "*.ts"], cwd).status);
     expect(indexLines(workspace.repo)).toEqual(source.git("ls-files", "--stage").split("\n"));
   });
+  it("keeps to the current folder when its name is a pattern", async () => {
+    const source = fixture();
+    for (const path of ["[x]/a", "x"]) source.write(path, "old\n");
+    source.commit("base");
+    const workspace = nativeRepository();
+    await importFixture(source, workspace.repo.checkout);
+    checkoutTree(workspace.repo, workspace.worktree, workspace.repo.headTree());
+    for (const path of ["[x]/a", "x"]) writeWorkFile(workspace, `/repo/${path}`, "new\n");
+    const argv = ["checkout", "HEAD", "--", "."];
+    const result = await runner(workspace.context).runCli({ argv, cwd: "/repo/[x]" });
+    expect(result.exitCode).toBe(0);
+    const read = (path: string) =>
+      new TextDecoder().decode(workspace.worktree.readFile(`/repo/${path}`));
+    expect([read("[x]/a"), read("x")]).toEqual(["old\n", "new\n"]);
+  });
   it("restores only glob-selected worktree paths", async () => {
     const source = fixture();
     for (const path of ["src/a.ts", "src/nested/b.ts", "src/c.txt"]) {

@@ -86,6 +86,11 @@ export {
   type PushLeaseExpectation,
   type PushOptions,
 } from "./client.js";
+export type {
+  CallerLogOptions as LogOptions,
+  CallerStatusOptions as StatusOptions,
+  CallerStatusReportOptions as StatusReportOptions,
+} from "./client-types.js";
 export {
   AlreadyInitializedError,
   CorruptError,
@@ -185,7 +190,6 @@ export {
 } from "./ops/repository/plumbing.js";
 export type {
   CommitView,
-  LogOptions,
   LsTreeOptions,
   ShowOptions,
   ShowResult,
@@ -198,9 +202,7 @@ export {
   formatShort,
   type StatusBranch,
   type StatusDetail,
-  type StatusOptions,
   type StatusReport,
-  type StatusReportOptions,
   status,
   statusReport,
   statusStream,

@@ -3,6 +3,7 @@ import { CorruptError, GitError } from "../../common/errors.js";
 import { joinPath, relativeTo } from "../../common/paths.js";
 import { comparePaths } from "../../common/streams.js";
 import type { IgnoreMatcher } from "../../ignore/index.js";
+import type { Pathspec } from "./pathspec-prefix.js";
 import type { Worktree, WorktreeStat } from "./worktree.js";
 import { type CompiledPathspecMatcher, compilePathspecs } from "./worktree-io-pathspec.js";
 
@@ -13,7 +14,7 @@ export interface WalkOptions {
    */
   excludeRoots?: string[];
   /** Restrict the walk to these repo-relative path prefixes. */
-  paths?: string[];
+  paths?: Pathspec[];
   /** A caller-owned compiled form of `paths`. */
   pathspec?: CompiledPathspecMatcher;
   /** Skip ignored paths, and do not descend into ignored directories. */

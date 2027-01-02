@@ -11,6 +11,7 @@ import {
 } from "../../store/index.js";
 import type { Repository } from "../repository/repository.js";
 import { type TargetEntry, treeStream } from "../tree/tree-stream.js";
+import { type Pathspec, pathspecPath } from "../worktree/pathspec-prefix.js";
 import { fileModeFor, gitModeFor, replaceFiles, type Worktree } from "../worktree/worktree.js";
 import { indexMatchesStat, type WorktreePath } from "../worktree/worktree-io.js";
 import type { CheckoutInternalOptions, CheckoutOptions } from "./checkout-types.js";
@@ -28,15 +29,17 @@ export function treeEntries(repo: Repository, treeOid: string | null): Map<strin
 }
 
 /** Does `path` fall under one of the pathspecs? An empty list matches all. */
-export function matchesPaths(path: string, paths: string[] | undefined): boolean {
+export function matchesPaths(path: string, paths: readonly Pathspec[] | undefined): boolean {
   if (paths === undefined || paths.length === 0) return true;
-  return paths.some(
-    (spec) =>
-      spec === "" ||
-      spec === "." ||
-      path === spec ||
-      path.startsWith(`${spec.replace(/\/+$/, "")}/`),
-  );
+  return paths.some((spec) => {
+    const name = pathspecPath(spec);
+    return (
+      name === "" ||
+      name === "." ||
+      path === name ||
+      path.startsWith(`${name.replace(/\/+$/, "")}/`)
+    );
+  });
 }
 
 export const CHECKOUT_WINDOW_ROWS = 1_000;

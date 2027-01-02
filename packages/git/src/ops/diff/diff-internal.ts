@@ -1,5 +1,6 @@
 import type { IndexEntry } from "../../store/index.js";
 import type { TargetEntry } from "../tree/tree-stream.js";
+import type { Pathspec } from "../worktree/pathspec-prefix.js";
 import type { CompiledPathspecMatcher, WorktreePath } from "../worktree/worktree-io.js";
 
 export interface DiffOptions {
@@ -10,7 +11,7 @@ export interface DiffOptions {
   /** Compare the selected ref to the stage-0 index. */
   staged?: boolean;
   /** Default Git pathspecs without magic. */
-  paths?: string[];
+  paths?: Pathspec[];
   /** Context lines around each hunk. */
   context?: number;
   /** Length of the abbreviated oids on `index` lines. */

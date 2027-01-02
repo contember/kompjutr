@@ -392,7 +392,8 @@ matches the index. Other staged or working-tree changes throw
 from content safety and may be removed as conflict resolution.
 
 A directory pathspec without `recursive` throws `EISDIR`. An indexed file that
-is a working-tree directory also throws `EISDIR`, even with `force`. A gitlink
+is a working-tree directory also throws `EISDIR`, even with `force`, but not with
+`cached`. One such file refuses the whole call; Git may remove a part. A gitlink
 counts as present while its directory is missing, so an update of it staged over
 HEAD needs `force`, and so does content in its directory. Its directory stays in
 either case; Git deletes the content under `force`. A gitlink at the root of a
@@ -447,7 +448,8 @@ a gitlink at or above the root of a registered nested repository
 a gitlink that checkout skipped, which reads as a staged removal; `reset` brings
 it back.
 
-The argv runner resolves pathspecs from `cwd`; path checkout updates index and
+The argv runner resolves pathspecs from `cwd`, whose own name is never a
+pattern; path checkout updates index and
 worktree, while restore is worktree-only. An explicit restore source removes a
 selected tracked worktree path that is absent from that source.
 
@@ -1298,7 +1300,9 @@ MiB. There is no global operation byte ledger.
 
 - Pathspecs for add, rm, reset, checkout/restore, clean, status, diff, and
   `lsFiles({ paths })` accept bounded default `*`, `?`, bracket-class, and `**`
-  globs. Wildcards cross `/`. No operation accepts `:(exclude)`, `:(icase)`,
+  globs. Wildcards cross `/`. As in Git, a pathspec selects the path of exactly
+  that name and everything below it before it is read as a pattern, and a pattern
+  with an unclosed `[` selects nothing else. No operation accepts `:(exclude)`, `:(icase)`,
   or leading `:/` magic.
 - Paths order by UTF-8 bytes, matching Git and SQLite `BINARY` — never by
   JavaScript string comparison.

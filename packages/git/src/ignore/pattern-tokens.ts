@@ -160,7 +160,7 @@ export function escaped(bytes: Uint8Array, index: number): boolean {
 
 export function tokensOf(
   bytes: Uint8Array,
-  options: { slashSensitive?: boolean; unmatchedClassLiteral?: boolean } = {},
+  options: { slashSensitive?: boolean } = {},
 ): { tokens: Token[]; valid: boolean; hasStar: boolean } {
   const tokens: Token[] = [];
   let hasStar = false;
@@ -182,14 +182,9 @@ export function tokensOf(
       index++;
     } else if (byte === OPEN_CLASS) {
       const parsed = parseClass(bytes, index, options.slashSensitive ?? true);
-      if (parsed === null) {
-        if (options.unmatchedClassLiteral !== true) return { tokens, valid: false, hasStar };
-        tokens.push({ kind: "literal", byte, bits: null });
-        index++;
-      } else {
-        tokens.push({ kind: "class", byte: 0, bits: parsed.bits });
-        index = parsed.end;
-      }
+      if (parsed === null) return { tokens, valid: false, hasStar };
+      tokens.push({ kind: "class", byte: 0, bits: parsed.bits });
+      index = parsed.end;
     } else {
       tokens.push({ kind: "literal", byte, bits: null });
       index++;

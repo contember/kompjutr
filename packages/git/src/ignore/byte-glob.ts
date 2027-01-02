@@ -14,12 +14,11 @@ export interface ByteGlobPattern {
 /** Compile one whole-path glob while sharing the ignore engine's byte evaluator. */
 export function compileByteGlob(
   bytes: Uint8Array,
-  options: { slashSensitive?: boolean; unmatchedClassLiteral?: boolean } = {},
+  options: { slashSensitive?: boolean } = {},
 ): ByteGlobPattern | null {
   const slashSensitive = options.slashSensitive ?? true;
   const parsed = tokensOf(bytes, {
     slashSensitive,
-    unmatchedClassLiteral: options.unmatchedClassLiteral,
   });
   if (!parsed.valid) return null;
   const literal = literalOf(parsed.tokens);

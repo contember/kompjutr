@@ -1,32 +1,25 @@
 import { GitError, hasErrorCode, PathspecNotFoundError } from "../../common/errors.js";
-import {
-  comparePaths,
-  gitParentPath,
-  isExcluded,
-  joinPath,
-  relativeExcludeRoots,
-} from "../../common/paths.js";
+import { comparePaths, isExcluded, joinPath, relativeExcludeRoots } from "../../common/paths.js";
 import { joinSorted } from "../../common/streams.js";
 import { type IgnoreMatcher, loadIgnoreMatcher } from "../../ignore/index.js";
 import { applyIndexOwned } from "../../store/checkout/checkout.js";
-import {
-  type IndexScanOptions,
-  type IndexSink,
-  type IndexStore,
-  indexScanOwned,
-} from "../../store/index.js";
+import { type IndexSink, type IndexStore, indexScanOwned } from "../../store/index.js";
 import type { GitContext } from "../core/context.js";
 import type { Repository } from "../repository/repository.js";
 import { type GitlinksAbove, indexGitlinksAbove } from "../worktree/gitlinks.js";
+import { uniquePathspecs } from "../worktree/pathspec-prefix.js";
 import type { Worktree } from "../worktree/worktree.js";
 import {
   type CompiledPathspecMatcher,
   compilePathspecs,
   hasGlobSyntax,
   indexMatchesStat,
+  type Pathspec,
+  pathspecPath,
   type WorktreePath,
   walkWorktreeEntriesStream,
 } from "../worktree/worktree-io.js";
+import { isTrackedPrefix, trackedDirectories } from "./staging-add-index.js";
 import {
   type AddIndexSnapshot,
   type AddOperationLimits,
@@ -48,7 +41,7 @@ const ADD_MAX_ROWS_PER_STREAM = 50_000;
 
 export interface AddOptions {
   /** Repo-relative pathspecs. Empty is a no-op, like `git add` with no arguments. */
-  paths: string[];
+  paths: Pathspec[];
   /** Stage every change under the repository, ignoring `paths`. */
   all?: boolean;
   /** Restrict `all` to paths already in the index — `add -u` and `commit -a`. */
@@ -102,11 +95,11 @@ export function addLiteralPaths(
       throw new GitError("EINVAL", "literal add requires explicit paths");
     }
     compilePathspecs(options.paths);
-    const specs = uniqueSpecs(options.paths);
+    const specs = uniquePathspecs(options.paths);
     const preflight =
       options.force === true
         ? { ignored: [] }
-        : preflightLiteralAdd(repo, worktree, specs, options.excludeRoots);
+        : preflightLiteralAdd(repo, worktree, specs.map(pathspecPath), options.excludeRoots);
     runAdd(repo, worktree, options, specs, context, repo.checkout, preflight.ignores);
     return preflight.ignored.length === 0
       ? { outcome: "staged" }
@@ -118,7 +111,7 @@ function runAdd(
   repo: Repository,
   worktree: Worktree,
   options: AddOptions,
-  specs: string[],
+  specs: Pathspec[],
   context: Pick<GitContext, "selectedPaths" | "sparseWorkspace"> | undefined,
   index: IndexStore,
   preloadedIgnores?: IgnoreMatcher,
@@ -161,16 +154,16 @@ function runAdd(
   let pathspec: CompiledPathspecMatcher | undefined;
   pathspec = all ? undefined : compilePathspecs(specs);
   const gitlinksAbove = indexGitlinksAbove(index);
-  if (!all) assertOutsideGitlinks(gitlinksAbove, specs);
+  if (!all) assertOutsideGitlinks(gitlinksAbove, specs.map(pathspecPath));
   if (!all && pathspec !== undefined) {
     const selected =
       index === repo.checkout && !specs.some(hasGlobSyntax)
-        ? selectAddPaths(repo, specs, context)
+        ? selectAddPaths(repo, specs.map(pathspecPath), context)
         : null;
     // A selection is unavailable when a spec has a symlink ancestor, so that
     // case always reaches the check below.
     if (selected !== null) {
-      assertSelectedPathspecsMatch(specs, selected);
+      assertSelectedPathspecsMatch(specs.map(pathspecPath), selected);
       applyAdd(
         repo,
         worktree,
@@ -188,7 +181,7 @@ function runAdd(
       );
       return;
     }
-    assertNoSymlinkLeadingPath(repo, worktree, specs);
+    assertNoSymlinkLeadingPath(repo, worktree, specs.map(pathspecPath));
     assertPathspecsMatch(repo, worktree, specs, index, options.excludeRoots, pruneDirectory);
   }
 
@@ -300,27 +293,16 @@ export function applyAdd(
 }
 
 /** Repo-relative pathspecs, without the "./" and trailing-slash noise. */
-function normalizeAddSpecs(paths: string[]): string[] {
-  const out: string[] = [];
-  for (const raw of paths) {
-    let spec: string;
-    spec = raw.trim();
-    while (spec.startsWith("./")) spec = spec.slice(2);
-    spec = spec.replace(/\/+$/, "");
-    if (spec === ".") spec = "";
-    if (!out.includes(spec)) out.push(spec);
-    else continue;
-  }
-  return out;
-}
-
-function uniqueSpecs(paths: readonly string[]): string[] {
-  const out: string[] = [];
-  for (const path of paths) {
-    if (out.includes(path)) continue;
-    out.push(path);
-  }
-  return out;
+function normalizeAddSpecs(paths: readonly Pathspec[]): Pathspec[] {
+  return uniquePathspecs(
+    paths.map((raw) => {
+      if (typeof raw !== "string") return raw;
+      let spec = raw.trim();
+      while (spec.startsWith("./")) spec = spec.slice(2);
+      if (!hasGlobSyntax(spec)) spec = spec.replace(/\/+$/, "");
+      return spec === "." ? "" : spec;
+    }),
+  );
 }
 
 /** As Git does, a glob is refused too when its text names a gitlink's directory. */
@@ -403,13 +385,13 @@ function assertNoSymlinkLeadingPath(
 function assertPathspecsMatch(
   repo: Repository,
   worktree: Worktree,
-  specs: string[],
+  specs: Pathspec[],
   index: IndexStore,
   excludeRoots: readonly string[] | undefined,
   pruneDirectory: ((path: string) => boolean) | undefined,
 ): void {
   const globSpecs = specs.filter(hasGlobSyntax);
-  const globMatches = new Map<string, boolean>();
+  const globMatches = new Map<Pathspec, boolean>();
   if (globSpecs.length > 0) {
     const matchers = globSpecs.map((spec) => compilePathspecs([spec]));
     const matched = matchers.map(() => false);
@@ -446,48 +428,15 @@ function assertPathspecsMatch(
   }
   for (const spec of specs) {
     if (hasGlobSyntax(spec)) {
-      if (!globMatches.get(spec)) throw new PathspecNotFoundError(spec);
+      if (!globMatches.get(spec)) throw new PathspecNotFoundError(pathspecPath(spec));
       continue;
     }
     if (spec === "") continue;
-    const absolute = joinPath(repo.root, spec);
+    const path = pathspecPath(spec);
+    const absolute = joinPath(repo.root, path);
     const stat = worktree.stat(absolute);
     if (stat !== null) continue;
-    if (isTrackedPrefix(index, spec)) continue;
-    throw new PathspecNotFoundError(spec);
-  }
-}
-
-/** A test for directories that hold a tracked path; it asks the index past the bounded set. */
-function trackedDirectories(index: IndexStore): (path: string) => boolean {
-  const directories = new Set<string>();
-  for (const { path } of indexScanOwned(index)) {
-    let parent = gitParentPath(path);
-    while (parent !== "" && !directories.has(parent)) {
-      if (directories.size >= ADD_MAX_ROWS_PER_STREAM)
-        return (path) => isTrackedDirectory(index, path);
-      directories.add(parent);
-      parent = gitParentPath(parent);
-    }
-  }
-  return (path) => directories.has(path);
-}
-
-/** Whether the index holds a path below this one; the scan starts past siblings such as `a-b`. */
-function isTrackedDirectory(index: IndexStore, path: string): boolean {
-  return hasIndexRow(index, { prefix: path, after: { path: `${path}/`, stage: 3 }, pageSize: 1 });
-}
-
-/** Whether the index holds the path, or one below it. */
-function isTrackedPrefix(index: IndexStore, path: string): boolean {
-  return hasIndexRow(index, { prefix: path, pageSize: 1 });
-}
-
-function hasIndexRow(index: IndexStore, options: IndexScanOptions): boolean {
-  const entries = indexScanOwned(index, options);
-  try {
-    return entries.next().done !== true;
-  } finally {
-    entries.return?.();
+    if (isTrackedPrefix(index, path)) continue;
+    throw new PathspecNotFoundError(path);
   }
 }
