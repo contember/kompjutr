@@ -155,10 +155,8 @@ function initializeCheckout(
       throw new CorruptError("worktree HEAD publication made no change");
     }
   }
-  if (!tryCreateOnlyCheckout(context, target, plan.treeOid)) {
-    checkoutTree(target, context.worktree, plan.treeOid);
-  }
-  // No index row stands for a gitlink, so a mark for it would stage its removal.
+  if (tryCreateOnlyCheckout(context, target, plan.treeOid)) return undefined;
+  checkoutTree(target, context.worktree, plan.treeOid);
   if (context.indexTracker?.reseal(checkout.checkoutId, plan.treeOid, []) === false) {
     throw new CorruptError("worktree index tracker could not reseal the created checkout");
   }

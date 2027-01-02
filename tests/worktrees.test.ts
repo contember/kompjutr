@@ -293,8 +293,9 @@ describe("worktree add", () => {
       serializeCommit({ tree, parent: [], author: PERSON, committer: PERSON, message: "sub\n" }),
     );
     await git.worktreeAdd({ root: "/linked", target: { kind: "detached", startPoint } });
+    expect(await git.status({ dir: "/linked" })).toEqual([]);
     filesystem.writeFile("/linked/a.txt", utf8.encode("edited\n"));
-    await git.add({ dir: "/linked", paths: ["a.txt"] });
+    await git.add({ dir: "/linked", paths: [], all: true });
     await git.commit({ dir: "/linked", message: "two" });
     const committed = await git.revParse({ dir: "/linked", ref: "HEAD^{tree}" });
     expect(committed).not.toBe(tree);
