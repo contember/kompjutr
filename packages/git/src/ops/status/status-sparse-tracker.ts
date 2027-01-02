@@ -36,7 +36,6 @@ export class FullStatusTrackerSeed {
   ): void {
     let flags = 0;
     if (
-      entry?.mode === 0o160000 ||
       (head === undefined) !== (entry === undefined) ||
       (head !== undefined &&
         entry !== undefined &&
@@ -47,7 +46,9 @@ export class FullStatusTrackerSeed {
 
     if (entry === undefined) {
       if (worktree !== undefined) flags |= SPARSE_WORKTREE_DIRTY;
-    } else if (entry.mode !== 0o160000) {
+    } else if (entry.mode === 0o160000) {
+      if (worktree !== undefined) flags |= SPARSE_WORKTREE_DIRTY;
+    } else {
       if (worktree === undefined) flags |= SPARSE_WORKTREE_DIRTY;
       else if (buffered?.kind === "ready" && buffered.detail.worktree !== " ") {
         flags |= SPARSE_WORKTREE_DIRTY;

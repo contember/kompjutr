@@ -1,12 +1,10 @@
 // Bounded create-only materialisation shared by clone and an eligible first
 // standalone checkout. Publication stays with the caller.
 
-import { fromHex, utf8 } from "../../common/bytes.js";
+import { fromHex } from "../../common/bytes.js";
 import { CorruptError } from "../../common/errors.js";
 import { checkoutStoreMutations } from "../../store/core/checkout-mutations-registry.js";
 import { type InitialStateSession, PACK_BLOB_BATCH_TARGET_BYTES } from "../../store/index.js";
-import { MAX_INDEX_PATH_BYTES } from "../../store/schema/schema.js";
-import type { SparseTrackerSeedEntry } from "../../store/sparse/capability.js";
 import type {
   GitContext,
   InitialWorktreeEntryStat,
@@ -16,13 +14,11 @@ import { requireSharedMutationScope } from "../core/mutation-scope.js";
 import type { Repository } from "../repository/repository.js";
 import { type TargetEntry, treeStream } from "../tree/tree-stream.js";
 import { fileModeFor } from "../worktree/worktree.js";
+import { bareIndexEntry } from "./checkout-support.js";
 
 const INITIAL_WINDOW_ROWS = 1_000;
 const INITIAL_BLOB_BYTES = PACK_BLOB_BATCH_TARGET_BYTES;
 const INITIAL_SMALL_FILE_BYTES = 1024 * 1024;
-// Overflow only drops the reseal; the checkout itself never refuses.
-const INITIAL_TRACKER_SEED_PATHS = 50_000;
-const INITIAL_INDEX_DIRTY = 1;
 const INITIAL_CHECKOUT_FALLBACK = Symbol("initial checkout requires ordinary materialisation");
 const initialTextDecoder = new TextDecoder();
 
@@ -47,7 +43,7 @@ function directErrorCode(error: unknown): string | undefined {
 
 function readInitialBlobs(repo: Repository, entries: readonly TargetEntry[]) {
   return repo.readBlobs(
-    entries.map((entry) => entry.oid),
+    entries.flatMap((entry) => (entry.mode === "160000" ? [] : [entry.oid])),
     { budgetBytes: INITIAL_BLOB_BYTES },
   );
 }
@@ -96,6 +92,11 @@ function flushInitialWindow(
     while (processed < pending.length) {
       const entry = pending[processed];
       if (entry === undefined) throw new CorruptError("initial checkout lost a pending entry");
+      if (entry.mode === "160000") {
+        index.put(bareIndexEntry(entry));
+        processed++;
+        continue;
+      }
       const data = blobs.get(entry.oid);
       if (data === undefined) break;
       writeInitialEntry(worktree, index, entry, data);
@@ -111,31 +112,15 @@ function writeInitialCheckout(
   treeOid: string,
   worktree: InitialWorktreeSession,
   index: InitialStateSession,
-): SparseTrackerSeedEntry[] | null {
+): void {
   const window: TargetEntry[] = [];
-  let trackerSeed: SparseTrackerSeedEntry[] | null = [];
   for (const entry of treeStream(repo, treeOid)) {
-    if (entry.mode === "160000") {
-      if (trackerSeed !== null) {
-        if (
-          trackerSeed.length >= INITIAL_TRACKER_SEED_PATHS ||
-          entry.path.length > MAX_INDEX_PATH_BYTES ||
-          utf8.encode(entry.path).length > MAX_INDEX_PATH_BYTES
-        ) {
-          trackerSeed = null;
-        } else {
-          trackerSeed.push({ path: entry.path, flags: INITIAL_INDEX_DIRTY });
-        }
-      }
-      continue;
-    }
     window.push(entry);
     if (window.length === INITIAL_WINDOW_ROWS) {
       flushInitialWindow(repo, worktree, index, window);
     }
   }
   flushInitialWindow(repo, worktree, index, window);
-  return trackerSeed;
 }
 
 /**
@@ -170,9 +155,7 @@ export function tryInitialCheckout(
         if (!state.available) return;
         publishing = true;
         options.afterMaterialize?.();
-        if (state.value !== null && context.indexTracker !== undefined) {
-          context.indexTracker.reseal(repo.checkout.checkoutId, treeOid, state.value);
-        }
+        context.indexTracker?.reseal(repo.checkout.checkoutId, treeOid, []);
       },
     );
     return worktree.kind === "committed" && worktree.value.available;

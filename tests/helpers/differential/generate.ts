@@ -113,7 +113,7 @@ export class Generator {
 
   constructor(seed: number, start: WorldStart) {
     this.#random = new Random(seed);
-    this.#network = start === "clone";
+    this.#network = start.startsWith("clone");
   }
 
   next(view: View): Op {

@@ -154,7 +154,8 @@ export function* rmWorktreeRemovals(
       }
       if (!current.done && current.value.path === path) {
         observe(current.value, true);
-        yield joinPath(repo.root, path);
+        // Only a gitlink leaves a directory here; its content is not the index's to remove.
+        if (current.value.stat.type !== "dir") yield joinPath(repo.root, path);
         current = entries.next();
       }
     }

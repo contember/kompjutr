@@ -132,7 +132,12 @@ function localBranches(refs: string[]): string[] {
     .map((name) => name.slice("refs/heads/".length));
 }
 
-export function snapshotGit(fixture: GitFixture, origin: GitFixture | null): Snapshot {
+/** `unmade` names directories git makes and kompjutr does not; one that is empty is left out. */
+export function snapshotGit(
+  fixture: GitFixture,
+  origin: GitFixture | null,
+  unmade: readonly string[] = [],
+): Snapshot {
   const head = fixture.gitResult("rev-parse", "--verify", "--quiet", "HEAD");
   const branch = fixture.gitResult("symbolic-ref", "--quiet", "HEAD");
   const refs = gitRefs(fixture);
@@ -143,11 +148,26 @@ export function snapshotGit(fixture: GitFixture, origin: GitFixture | null): Sna
     index: nulRecords(fixture.gitBinary("ls-files", "-s", "-z")),
     // kompjutr detects exact renames only; ask git for the same.
     status: fixture.git("status", "--porcelain=v2", "--find-renames=100%"),
-    worktree: readDisk(fixture.dir, ".git"),
+    worktree: withoutEmpty(readDisk(fixture.dir, ".git"), unmade),
     operation: gitOperation(fixture),
     upstreams: gitUpstreams(fixture, refs),
     originRefs: origin === null ? [] : gitRefs(origin),
   };
+}
+
+function withoutEmpty(entries: DiskEntry[], directories: readonly string[]): DiskEntry[] {
+  let kept = entries;
+  for (const directory of directories) {
+    for (
+      let path = directory;
+      path !== "";
+      path = path.slice(0, Math.max(0, path.lastIndexOf("/")))
+    ) {
+      if (kept.some((entry) => entry.path.startsWith(`${path}/`))) break;
+      kept = kept.filter((entry) => entry.path !== path || entry.type !== "dir");
+    }
+  }
+  return kept;
 }
 
 function gitRefs(fixture: GitFixture): string[] {

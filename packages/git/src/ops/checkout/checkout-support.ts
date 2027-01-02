@@ -83,6 +83,7 @@ export function readOnlyIndex(repo: Repository): IndexStore {
       throw new Error("worktree-only checkout cannot replace the index");
     },
     hasConflicts: () => repo.checkout.hasConflicts(),
+    indexGitlinks: (paths) => repo.checkout.indexGitlinks(paths),
   };
 }
 
@@ -194,6 +195,19 @@ export function flushCheckoutCandidates(
   }
 }
 
+/** The index row of a tree entry that nothing on disk describes yet. */
+export function bareIndexEntry(entry: TargetEntry): IndexEntry {
+  return {
+    path: entry.path,
+    stage: 0,
+    mode: Number.parseInt(entry.mode, 8),
+    oid: entry.oid,
+    size: null,
+    mtime: null,
+    ino: null,
+  };
+}
+
 /** Conflict stages are not what a checkout replaces, and never were. */
 export function* stageZero(entries: Iterable<IndexEntry>): Generator<IndexEntry> {
   for (const entry of entries) {
@@ -237,17 +251,7 @@ export function writeEntry(repo: Repository, worktree: Worktree, entry: TargetEn
 
 /** Index rows describing a tree exactly, without touching the working tree. */
 export function* indexFromTree(repo: Repository, treeOid: string | null): Generator<IndexEntry> {
-  for (const entry of treeStream(repo, treeOid)) {
-    yield {
-      path: entry.path,
-      stage: 0,
-      mode: Number.parseInt(entry.mode, 8),
-      oid: entry.oid,
-      size: null,
-      mtime: null,
-      ino: null,
-    };
-  }
+  for (const entry of treeStream(repo, treeOid)) yield bareIndexEntry(entry);
 }
 
 export function isTree(entry: TreeEntry): boolean {

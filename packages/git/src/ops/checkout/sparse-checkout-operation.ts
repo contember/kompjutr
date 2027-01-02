@@ -48,7 +48,7 @@ export function trySparseCheckout(
     const baselineTreeOid = repo.headTree();
     const marks = settleSparseTracker(context, repo, worktree);
     if (marks === null || (!carry && marks.length > 0)) return null;
-    if (repo.checkout.hasCheckoutBlockingIndexEntries()) return null;
+    if (repo.checkout.hasConflicts()) return null;
 
     const candidates = sparseCheckoutCandidates(repo, baselineTreeOid, targetTreeOid);
     if (candidates === null) return null;

@@ -62,9 +62,10 @@ export type OpKind = Op["op"];
 
 /**
  * How a world starts: an empty `init` with a sealed index tracker or, before the first
- * status, without one; or a clone of a seeded origin.
+ * status, without one; or a clone of a seeded origin, whose branches hold gitlinks in
+ * `clone-gitlinks`.
  */
-export type WorldStart = "init" | "init-unsealed" | "clone";
+export type WorldStart = "init" | "init-unsealed" | "clone" | "clone-gitlinks";
 
 export interface Scenario {
   start: WorldStart;

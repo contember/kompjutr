@@ -46,11 +46,11 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
   const visible = new Set<string>(snapshot.visible);
   const ignored = snapshot.ignored;
   const untracked = [...visible].filter((path) => !index.has(path));
-  const directories = cleanableDirectories(snapshot.directories, [
-    ...index.keys(),
-    ...ignored,
-    ...snapshot.protectedDirectories,
-  ]);
+  const directories = cleanableDirectories(
+    snapshot.directories,
+    [...index.keys(), ...ignored, ...snapshot.protectedDirectories],
+    [...index.values()].flatMap((entry) => (entry.mode === 0o160000 ? [entry.path] : [])),
+  );
   const entries = minimalCleanEntries([
     ...collapsed.flatMap((entry) => expandAroundIgnored(entry, untracked, ignored)),
     ...directories.map((path) => `${path}/`),
@@ -166,7 +166,11 @@ function snapshotCleanWorktree(
 }
 
 /** Include empty directories that status cannot report because Git tracks no directories. */
-function cleanableDirectories(directories: string[], protectedPaths: string[]): string[] {
+function cleanableDirectories(
+  directories: string[],
+  protectedPaths: string[],
+  gitlinks: string[],
+): string[] {
   const protectedDirectories = new Set<string>();
   const protect = (path: string): void => {
     for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
@@ -189,7 +193,9 @@ function cleanableDirectories(directories: string[], protectedPaths: string[]): 
     }
   };
   for (const path of protectedPaths) protect(path);
-  return directories.filter((path) => !protectedDirectories.has(path));
+  return directories.filter(
+    (path) => !protectedDirectories.has(path) && !isExcluded(path, gitlinks),
+  );
 }
 
 function minimalCleanEntries(entries: string[]): string[] {

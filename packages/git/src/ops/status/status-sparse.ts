@@ -205,7 +205,7 @@ function prepareSparseStatus(
       }
     }
     let flags = retained.get(path) ?? 0;
-    if (sparseIndexDirty(row, group) || stage?.mode === 0o160000) flags |= SPARSE_INDEX_DIRTY;
+    if (sparseIndexDirty(row, group)) flags |= SPARSE_INDEX_DIRTY;
     if (worktreeComparison.dirty.has(path)) flags |= SPARSE_WORKTREE_DIRTY;
     if (flags !== 0) retained.set(path, flags);
   }
@@ -259,7 +259,10 @@ function compareSparseWorktree(
       if (candidate !== undefined) dirty.add(row.path);
       continue;
     }
-    if (entry.mode === 0o160000) continue;
+    if (entry.mode === 0o160000) {
+      if (candidate !== undefined) dirty.add(row.path);
+      continue;
+    }
     if (candidate === undefined) {
       dirty.add(row.path);
       continue;

@@ -1,5 +1,11 @@
 import { GitError } from "../../common/errors.js";
-import { contentIdKey, type IndexEntry, type IndexSink } from "../../store/index.js";
+import { gitParentPath } from "../../common/paths.js";
+import {
+  contentIdKey,
+  type IndexEntry,
+  type IndexSink,
+  type IndexStore,
+} from "../../store/index.js";
 import { sharedRepoStoreMutations } from "../../store/repository/shared.js";
 import type { Repository } from "../repository/repository.js";
 import { gitModeFor, type Worktree } from "../worktree/worktree.js";
@@ -36,6 +42,31 @@ export interface StageCandidate {
 
 export interface StageCandidateBatch {
   rows: StageCandidate[];
+}
+
+/** Which of `paths` lie below a gitlink of the index, each with that gitlink. */
+export type GitlinksAbove = (paths: readonly string[]) => ReadonlyMap<string, string>;
+
+export function indexGitlinksAbove(index: IndexStore): GitlinksAbove {
+  return (paths) => {
+    const ancestors = new Set<string>();
+    for (const path of paths) {
+      for (let parent = gitParentPath(path); parent !== ""; parent = gitParentPath(parent)) {
+        if (ancestors.has(parent)) break;
+        ancestors.add(parent);
+      }
+    }
+    const below = new Map<string, string>();
+    if (ancestors.size === 0) return below;
+    const gitlinks = index.indexGitlinks(ancestors);
+    if (gitlinks.size === 0) return below;
+    for (const path of paths) {
+      for (let parent = gitParentPath(path); parent !== ""; parent = gitParentPath(parent)) {
+        if (gitlinks.has(parent)) below.set(path, parent);
+      }
+    }
+    return below;
+  };
 }
 
 export function addIndexSource(
@@ -84,10 +115,14 @@ export function stageCandidates(
   worktree: Worktree,
   candidates: StageCandidateBatch,
   sink: IndexSink,
+  gitlinksAbove: GitlinksAbove,
 ): void {
   if (candidates.rows.length === 0) return;
   try {
-    const rows = candidates.rows;
+    const above = gitlinksAbove(
+      candidates.rows.flatMap((row) => (row.existing === undefined ? [row.path] : [])),
+    );
+    const rows = candidates.rows.filter((row) => !above.has(row.path));
     const identities = repo.store.lookupBlobIds(
       rows.flatMap((row) => {
         if (row.existing !== undefined && indexMatchesStat(row.existing, row.worktree.stat))

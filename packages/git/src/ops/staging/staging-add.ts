@@ -26,6 +26,7 @@ import {
   type AddOperationLimits,
   addIndexSource,
   boundedAddWorktreeRows,
+  indexGitlinksAbove,
   retainStageCandidate,
   type StageCandidateBatch,
   stageCandidates,
@@ -153,6 +154,7 @@ function runAdd(
   const pruneDirectory = force && !trackedOnly ? undefined : skipsDirectory;
   let pathspec: CompiledPathspecMatcher | undefined;
   pathspec = all ? undefined : compilePathspecs(specs);
+  if (!all) assertOutsideGitlinks(index, specs);
   if (!all && pathspec !== undefined) {
     const selected =
       index === repo.checkout && !specs.some(hasGlobSyntax)
@@ -245,8 +247,9 @@ function applyAdd(
   const pending: StageCandidateBatch = {
     rows: [],
   };
+  const gitlinksAbove = indexGitlinksAbove(index);
   applyIndexOwned(index, (sink) => {
-    const flush = (): void => stageCandidates(repo, worktree, pending, sink);
+    const flush = (): void => stageCandidates(repo, worktree, pending, sink, gitlinksAbove);
     for (const row of joinSorted(
       boundedAddWorktreeRows(sources.worktree, limits),
       sources.index.paths,
@@ -276,6 +279,8 @@ function applyAdd(
       // A conflict-only path has no stage-zero row but still needs removal.
       if (row.right === undefined) continue;
       if (pathspec !== undefined && !pathspec.matches(row.path)) continue;
+      // Checkout makes no directory for a submodule, so its absence is no removal.
+      if (existing?.mode === 0o160000) continue;
       flush();
       sink.remove(row.path);
     }
@@ -305,6 +310,13 @@ function uniqueSpecs(paths: readonly string[]): string[] {
     out.push(path);
   }
   return out;
+}
+
+function assertOutsideGitlinks(index: IndexStore, specs: readonly string[]): void {
+  const literal = specs.filter((spec) => !hasGlobSyntax(spec));
+  for (const [spec, gitlink] of indexGitlinksAbove(index)(literal)) {
+    throw new GitError("EPATHSPEC", `pathspec '${spec}' is in submodule '${gitlink}'`);
+  }
 }
 
 interface LiteralAddPreflight {

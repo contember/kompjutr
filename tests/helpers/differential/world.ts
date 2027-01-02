@@ -30,6 +30,24 @@ function seedOrigin(seed: GitFixture): void {
   seed.write("README.md", "seed\nmain\n").commit("main work");
 }
 
+/** Git makes an empty directory for a gitlink; kompjutr makes none. */
+export const GITLINK_PATHS = ["sub", "libs/dep", "vendor/only"];
+
+/** Gitlinks at the root and below: changed, dropped and added between the branches. */
+function seedGitlinks(seed: GitFixture): void {
+  const link = (path: string, digit: string): void => {
+    seed.git("update-index", "--add", "--cacheinfo", `160000,${digit.repeat(40)},${path}`);
+  };
+  link("sub", "1");
+  link("libs/dep", "2");
+  seed.git("commit", "-q", "-m", "submodules");
+  seed.git("checkout", "-q", "feature");
+  link("sub", "3");
+  link("vendor/only", "4");
+  seed.git("commit", "-q", "-m", "other submodules");
+  seed.git("checkout", "-q", "main");
+}
+
 export async function createWorld(
   start: WorldStart,
   kind: EngineKind = "local",
@@ -55,9 +73,10 @@ export async function createWorld(
   let mirror: GitFixture;
   try {
     mirror = track(new GitFixture());
-    if (start === "clone") {
+    if (start === "clone" || start === "clone-gitlinks") {
       const seed = track(new GitFixture().init());
       seedOrigin(seed);
+      if (start === "clone-gitlinks") seedGitlinks(seed);
       origins = { kompjutr: track(bareClone(seed)), git: track(bareClone(seed)) };
       peers = { kompjutr: track(new GitFixture()), git: track(new GitFixture()) };
       peers.kompjutr.git("clone", "-q", origins.kompjutr.dir, ".");

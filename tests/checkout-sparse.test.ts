@@ -685,7 +685,7 @@ describe("sparse checkout", () => {
     expect(calls.hydrates).toBe(2);
   });
 
-  it("falls back before mutation for dirty, unavailable, oversized, conflict, and gitlink state", () => {
+  it("falls back before mutation for dirty, unavailable, oversized, and conflict state", () => {
     const dirty = makeChangedFiles(2, 1);
     writeWorkFile(dirty.workspace, `/${dirty.paths[0]}`, "local\n");
     const dirtyWorktree = new NoScanWorktree(dirty.workspace.worktree);
@@ -752,7 +752,9 @@ describe("sparse checkout", () => {
       ),
     ).toThrow(/must not scan/);
     expect(conflictWorktree.writes).toEqual([]);
+  });
 
+  it("keeps the sparse path, and the row, of an index with a gitlink", () => {
     const gitlinked = makeChangedFiles(2, 1);
     gitlinked.workspace.repo.checkout.indexPut({
       path: "module",
@@ -764,16 +766,15 @@ describe("sparse checkout", () => {
       ino: null,
     });
     sealIndexTracker(gitlinked.workspace);
-    const gitlinkWorktree = new NoScanWorktree(gitlinked.workspace.worktree);
-    expect(() =>
-      checkout(
-        sparseTrackerContext(gitlinked.workspace),
-        gitlinked.workspace.repo,
-        gitlinkWorktree,
-        { ref: gitlinked.target },
-      ),
-    ).toThrow(/must not scan/);
-    expect(gitlinkWorktree.writes).toEqual([]);
+    const worktree = new NoScanWorktree(gitlinked.workspace.worktree);
+    checkout(sparseTrackerContext(gitlinked.workspace), gitlinked.workspace.repo, worktree, {
+      ref: gitlinked.target,
+    });
+    expect(worktree.writes).toHaveLength(1);
+    expect(gitlinked.workspace.repo.checkout.indexGet("module")).toMatchObject({
+      mode: 0o160000,
+      oid: gitlinked.base,
+    });
   });
 
   it("propagates corrupt hydration and hash failures before mutation", () => {

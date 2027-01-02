@@ -274,6 +274,8 @@ export interface IndexStore {
   indexApply<T>(body: (sink: IndexSink) => T, options?: IndexApplyOptions): T;
   indexReplace(entries: Iterable<IndexEntry>, options?: IndexApplyOptions): void;
   hasConflicts(): boolean;
+  /** Those of `paths` that the index holds as a gitlink. */
+  indexGitlinks(paths: Iterable<string>): Set<string>;
 }
 
 export type SparseWorkspaceState =

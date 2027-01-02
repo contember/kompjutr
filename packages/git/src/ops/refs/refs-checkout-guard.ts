@@ -201,7 +201,8 @@ export function checkoutBlockers(
       } else if (row.worktree !== undefined) {
         retainUntracked(row.path);
       } else {
-        retainRange(pendingTargets, row.path);
+        // A directory in a gitlink's place stays as it is.
+        if (target.mode !== "160000") retainRange(pendingTargets, row.path);
       }
       continue;
     }
@@ -219,7 +220,7 @@ export function checkoutBlockers(
       continue;
     }
     if (discardTrackedChanges) {
-      if (target !== undefined && row.worktree === undefined) {
+      if (target !== undefined && target.mode !== "160000" && row.worktree === undefined) {
         retainRange(pendingTrackedPaths, row.path);
       }
       continue;
@@ -230,7 +231,8 @@ export function checkoutBlockers(
     }
     if (!changesIndex) continue;
     if (row.worktree === undefined) {
-      retainRange(pendingTrackedPaths, row.path);
+      const replaces = target !== undefined && target.mode !== "160000";
+      if (existing.mode !== 0o160000 || replaces) retainRange(pendingTrackedPaths, row.path);
       continue;
     }
     if (indexMatchesStat(existing, row.worktree.stat)) continue;

@@ -161,7 +161,11 @@ function scanRmSelection(
   for (const row of rmRows(repo, worktree, specs, excluded, excludeRoots)) {
     const selected = row.b;
     if (selected === undefined) continue;
-    noteRmMatches(specs, selected.path, row.c?.stat.type === "dir");
+    noteRmMatches(
+      specs,
+      selected.path,
+      row.c?.stat.type === "dir" && selected.entry?.mode !== 0o160000,
+    );
     if (!mode.cached) noteRmPruneAncestors(prune, selected.path);
     if (retained !== undefined) {
       if (retained.length === RM_WINDOW_ROWS) retained = undefined;

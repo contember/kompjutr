@@ -295,6 +295,11 @@ rows before untracked rows and ignored rows in eager `status()` and
 ordering inside each group. The staged deletion thus precedes the same path's
 untracked row; `statusStream()` remains path/window ordered.
 
+A gitlink (`160000`) has an index row with its commit and nothing on disk:
+checkout makes no directory for it. Status therefore reports a missing directory
+as clean, where Git prints ` D`, never looks inside an existing one, and reports
+a file in its place as ` T`. Porcelain v2 prints `S...` for it.
+
 Full status retains at most 30,000 tracked paths and 30,000 tracked directory
 prefixes. Visible untracked worktree paths and reported HEAD paths above the
 8 KiB index-path limit fail with `E2BIG`; hidden untracked paths do not prevent
@@ -355,6 +360,9 @@ A pathspec that matches nothing throws `PathspecNotFoundError`. An ignored path
 exists and therefore counts as a match even when it is skipped; `force: true`
 stages it. A pathspec with a symlink as a leading directory fails with
 `EPATHSPEC` (`is beyond a symbolic link`) before the index changes, as Git does.
+So does a path inside a submodule (`is in submodule`); a directory or whole-tree
+add skips what lies below a gitlink and keeps the gitlink. To take a submodule
+out of the index, use `rm()`.
 
 ### `git rm` — `rm()`
 
@@ -375,7 +383,8 @@ matches the index. Other staged or working-tree changes throw
 from content safety and may be removed as conflict resolution.
 
 A directory pathspec without `recursive` throws `EISDIR`. An indexed file that
-is a working-tree directory also throws `EISDIR`, even with `force`. Removal and
+is a working-tree directory also throws `EISDIR`, even with `force`. A gitlink
+leaves the index and its directory stays. Removal and
 index updates are atomic. Empty parent directories are pruned, but untracked
 contents are retained. Symlinks are removed without following their targets.
 The native client never removes index entries or working-tree paths beneath a
@@ -415,8 +424,13 @@ hard-reset worktree changes.
 | `git restore [--source=<ref>] <paths>...` | strict argv alias | ✔ restores only worktree bytes from stage-0 index by default or the selected tree; the index stays unchanged |
 | `--orphan`, `--track`, `--merge`, `--patch` | — | ✘ |
 
-All worktree-changing forms preserve registered nested repository roots. The
-argv runner resolves pathspecs from `cwd`; path checkout updates index and
+All worktree-changing forms preserve registered nested repository roots. A
+gitlink gets its index row and no directory; a switch that drops it leaves an
+existing directory in place. An index written by 0.1.15 or older has no row for
+a gitlink that checkout skipped, which reads as a staged removal; `reset` brings
+it back.
+
+The argv runner resolves pathspecs from `cwd`; path checkout updates index and
 worktree, while restore is worktree-only. An explicit restore source removes a
 selected tracked worktree path that is absent from that source.
 

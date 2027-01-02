@@ -439,8 +439,8 @@ export class CheckoutStore implements Api.IndexStore {
     return this.#state.index.hasConflicts();
   }
 
-  hasCheckoutBlockingIndexEntries(): boolean {
-    return this.#state.index.hasCheckoutBlockingIndexEntries();
+  indexGitlinks(paths: Iterable<string>): Set<string> {
+    return this.#state.index.indexGitlinks(paths);
   }
 
   cachedCommit(oid: string): Api.CommitCacheEntry | null {

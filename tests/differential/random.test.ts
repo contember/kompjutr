@@ -11,7 +11,7 @@ import { appendFileSync } from "node:fs";
 
 import { afterAll, describe, expect, it } from "vitest";
 import { knownDivergence } from "../helpers/differential/known.js";
-import { explore, report, shrink } from "../helpers/differential/run.js";
+import { explore, type PlayResult, report, shrink } from "../helpers/differential/run.js";
 
 const FIRST = Number(process.env.KOMPJUTR_DIFF_FIRST_SEED ?? 1);
 const SEEDS = Number(process.env.KOMPJUTR_DIFF_SEEDS ?? 40);
@@ -25,6 +25,8 @@ const SHRINK_MS = 40_000;
  * this share of its ops; otherwise known entries silently hollow it out.
  */
 const COVERAGE_FLOOR = 0.9;
+/** Seeds of the submodule world; a longer exploration scales them with the rest. */
+const GITLINK_SEEDS = Math.ceil(SEEDS / 5);
 const CI_SET = FIRST === 1 && SEEDS === 40 && STEPS === 30;
 
 describe.each(["local", "durable-object"] as const)(
@@ -41,6 +43,12 @@ describe.each(["local", "durable-object"] as const)(
       const result = await explore(seed, STEPS, engine);
       played += result.scenario.ops.length;
       finished++;
+      await expectKnown(seed, result);
+    });
+    it.each(seeds.slice(0, GITLINK_SEEDS))("submodules, seed %i", async (seed) => {
+      await expectKnown(seed, await explore(seed, STEPS, engine, "clone-gitlinks"));
+    });
+    async function expectKnown(seed: number, result: PlayResult): Promise<void> {
       if (result.divergence === null) return;
       const known = knownDivergence(result.divergence);
       if (known !== undefined) {
@@ -56,6 +64,6 @@ describe.each(["local", "durable-object"] as const)(
       if (REPORT !== undefined)
         appendFileSync(REPORT, `${JSON.stringify({ engine, seed, text })}\n`);
       expect.fail(text);
-    });
+    }
   },
 );

@@ -5,8 +5,8 @@ gitlink conflicts instead of rejecting them. Effort L.
 
 ## Problem
 
-The current checkout deliberately skips submodules and merge application rejects
-any gitlink stage. Real Git materialises regular-file/gitlink conflicts with an
+Checkout records a gitlink in the index without making its directory, and merge
+application rejects any gitlink stage. Real Git materialises regular-file/gitlink conflicts with an
 empty directory for the gitlink and relocates the file. Symlink/gitlink conflicts
 relocate both sides and leave no primary path. The existing one-primary,
 one-relocation projection cannot express those shapes.

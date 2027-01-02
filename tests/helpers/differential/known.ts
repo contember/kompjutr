@@ -328,6 +328,22 @@ export const KNOWN: KnownDivergence[] = [
     matches: (d) =>
       opIs(d, "checkoutPaths") && d.outcomes.git.kind === "clean" && refusedOnlyForUntracked(d),
   },
+  {
+    id: "gitlink-integration",
+    reason:
+      "intentional: an integration that has to change a gitlink, and every rebase over a tree " +
+      "with one, is refused (git-support.md, git merge and git rebase)",
+    fields: ["outcome"],
+    matches: (d) => refused(d, /^EUNSUPPORTED: (merge|rebase) cannot materiali[sz]e gitlink /),
+  },
+  {
+    id: "gitlink-move",
+    reason: "harness: git moves the empty directory it made for the gitlink; kompjutr made none",
+    fields: ["outcome"],
+    matches: ({ op, prior }) =>
+      op.op === "mv" &&
+      prior.index.some((row) => row.startsWith("160000 ") && row.endsWith(`\t${op.from}`)),
+  },
 ];
 
 export function knownDivergence(divergence: Divergence): KnownDivergence | undefined {

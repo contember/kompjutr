@@ -15,10 +15,12 @@ import {
 } from "./checkout-removals.js";
 import {
   discardUnmergedPaths,
+  planWorktreeRemovalBatches,
   ReplacedIndexPaths,
   restoreStructuralConflicts,
 } from "./checkout-structure.js";
 import {
+  bareIndexEntry,
   boundedCheckoutSourceRows,
   boundedCheckoutWorktreeEntries,
   CHECKOUT_WINDOW_ROWS,
@@ -30,6 +32,8 @@ import {
 } from "./checkout-support.js";
 import type { CheckoutInternalOptions } from "./checkout-types.js";
 import { flushCheckoutWrites } from "./checkout-writes.js";
+
+const GITLINK = 0o160000;
 
 function requireExcludedIndexIdentity(
   target: () => Iterable<TargetEntry>,
@@ -132,7 +136,7 @@ export function checkoutTreeInternal(
       if (intersectsExcluded(row.path, options.relativeExcludeRoots)) continue;
       if (entry !== undefined || existing === undefined || options.prune === false) continue;
       if (!pathspec.matches(existing.path)) continue;
-      removals.remove(existing.path);
+      removals.remove(existing.path, existing.mode === GITLINK);
     }
     prunePlan = removals.finish();
   });
@@ -140,6 +144,7 @@ export function checkoutTreeInternal(
 
   const written: TargetEntry[] = [];
   const candidates: CheckoutCandidate[] = [];
+  const gitlinkFiles: string[] = [];
   applyIndexOwned(index, (sink) => {
     for (const row of joinSorted3(
       boundedCheckoutSourceRows(target(), options.maxSourceRowsPerPass, "tree"),
@@ -159,13 +164,15 @@ export function checkoutTreeInternal(
       const entry = row.a;
       if (entry === undefined || !pathspec.matches(entry.path)) continue;
       if (intersectsExcluded(entry.path, options.relativeExcludeRoots)) continue;
-      if (entry.mode === "160000") continue; // submodules are out of scope
-      if (
-        options.preserveMatchingIndex === true &&
+      const sameIndex =
         row.b !== undefined &&
         row.b.oid === entry.oid &&
-        row.b.mode === Number.parseInt(entry.mode, 8)
-      ) {
+        row.b.mode === Number.parseInt(entry.mode, 8);
+      if (options.preserveMatchingIndex === true && sameIndex) continue;
+      if (entry.mode === "160000") {
+        // The index names the submodule's commit; its content is never checked out.
+        if (row.c !== undefined) gitlinkFiles.push(entry.path);
+        if (!sameIndex) sink.putReplacing(bareIndexEntry(entry));
         continue;
       }
       candidates.push({ entry, index: row.b, worktree: row.c });
@@ -176,4 +183,5 @@ export function checkoutTreeInternal(
     flushCheckoutCandidates(repo, worktree, candidates, written, sink, writeBudget);
     flushCheckoutWrites(repo, worktree, written, sink, writeBudget);
   });
+  for (const batch of planWorktreeRemovalBatches(repo, gitlinkFiles)) worktree.removeFiles(batch);
 }
