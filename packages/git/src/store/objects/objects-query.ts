@@ -42,6 +42,20 @@ export function hasObject(context: ObjectQueryContext, oid: string): boolean {
   return context.packs.typeAndSize(oid) !== null;
 }
 
+/**
+ * Whether writing the object again may reuse a stored copy. A commit or tag needs a loose one:
+ * a pack it shares with a reachable object has no age, so only a loose copy makes it recent and
+ * keeps what it names.
+ */
+export function hasReusableObject(
+  context: ObjectQueryContext,
+  type: ObjectType,
+  oid: string,
+): boolean {
+  if (type !== "commit" && type !== "tag") return hasObject(context, oid);
+  return context.cacheKeys.hasLoose && looseRow(context, oid) !== null;
+}
+
 export function hasAllObjects(context: ObjectDatabaseContext, oids: Iterable<string>): Set<string> {
   const found = new Set<string>();
   let page: string[] = [];

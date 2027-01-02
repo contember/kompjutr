@@ -1,11 +1,13 @@
 import type { SqlDatabase } from "@kompjutr/sqlite";
-import { CorruptError, GitError } from "../../../common/errors.js";
+import { CorruptError, GitError, hasErrorCode } from "../../../common/errors.js";
 import { expectSafeInteger } from "../../../common/rows.js";
 import { booleanInteger, oidField } from "../../graph/semantic-codecs.js";
+import type { ReachabilityObjectInfo } from "../../graph/semantic-contracts.js";
 import { headerExpansion, treeExpansion } from "../../graph/semantic-expand.js";
 import { requireObjectInfo } from "../../graph/semantic-headers.js";
 import { TreeObjectReads } from "../../graph/semantic-tree-object.js";
 import type { SharedRepoStore } from "../../index.js";
+import { ROOT_RECENT } from "../roots/root-contracts.js";
 import { expectPhase, expectRootsSettled, readMaintenanceRunView } from "../state/state-view.js";
 import {
   MARK_EXPANSIONS_PER_CALL,
@@ -15,6 +17,7 @@ import {
   type RunState,
 } from "./reachability-contracts.js";
 import { publishExpansion } from "./reachability-publish.js";
+import { seedRecentRoots } from "./reachability-recent.js";
 
 function readRun(db: SqlDatabase, repoId: number): RunState {
   const run = readMaintenanceRunView(db, repoId);
@@ -25,6 +28,8 @@ function readRun(db: SqlDatabase, repoId: number): RunState {
 
 function initializeCounters(db: SqlDatabase, repoId: number, run: RunState): RunState {
   if (run.reachableObjects !== 0 || run.queuedObjects === 0) return run;
+  // A repository without a reachable object queues recent ones only.
+  if (run.cursorText !== null) return run;
   // Every queued root is reachable.
   const logical = run.queuedObjects;
   const updated = db.one<Record<string, unknown>>(
@@ -112,7 +117,8 @@ function readNextObject(db: SqlDatabase, repoId: number, runId: number): QueueOb
 
 function finishMark(db: SqlDatabase, repoId: number, run: RunState): void {
   const row = db.one<Record<string, unknown>>(
-    `UPDATE git_maintenance_runs SET phase = 'loose'
+    `UPDATE git_maintenance_runs
+        SET phase = 'loose', cursor_text = NULL, cursor_ordinal = NULL
       WHERE repo_id = ? AND run_id = ? AND phase = 'mark' AND observed_root_epoch = ?
         AND NOT EXISTS (
           SELECT 1 FROM git_maintenance_objects object
@@ -158,6 +164,23 @@ interface MarkExpansion {
   continuation: QueueObject | null;
 }
 
+/** An unreachable object that cannot be parsed names nothing; only a reachable one is a fault. */
+function expandObject(
+  store: SharedRepoStore,
+  object: QueueObject,
+  info: ReachabilityObjectInfo,
+  trees: TreeObjectReads,
+): ObjectExpansion {
+  try {
+    return info.type === "tree"
+      ? treeExpansion(store.db, store, object, info, trees)
+      : headerExpansion(store, object, info);
+  } catch (error) {
+    if ((object.sourceMask & ROOT_RECENT) === 0 || !hasErrorCode(error, "ECORRUPT")) throw error;
+    return { edges: [], nextCursor: object.edgeCursor, nextOffset: null, complete: true };
+  }
+}
+
 function expandNextMarkObject(
   store: SharedRepoStore,
   run: RunState,
@@ -173,10 +196,7 @@ function expandNextMarkObject(
   if (object.shallowBoundary && info.type !== "commit") {
     throw new CorruptError("maintenance shallow boundary is not a commit");
   }
-  const expansion: ObjectExpansion =
-    info.type === "tree"
-      ? treeExpansion(store.db, store, object, info, trees)
-      : headerExpansion(store, object, info);
+  const expansion = expandObject(store, object, info, trees);
   const published = publishExpansion(store.db, store, run, object, expansion);
   return {
     run: {
@@ -220,6 +240,11 @@ function advanceMark(
     for (let expansions = 0; expansions < expansionBudget; expansions++) {
       const expansion = expandNextMarkObject(store, run, trees, continuation);
       if (expansion === null) {
+        const seeded = seedRecentRoots(store.db, run);
+        if (seeded !== null) {
+          run = seeded;
+          continue;
+        }
         // A call that expanded leaves the settled transition to the next one, as one step does.
         if (expansions > 0) break;
         finishMark(store.db, store.repoId, run);

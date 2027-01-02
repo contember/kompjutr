@@ -7,6 +7,7 @@ import { Workspace } from "../../packages/do/src/runtime/workspace.js";
 import { createGit } from "../../packages/git/src/client.js";
 import { utf8 } from "../../packages/git/src/common/bytes.js";
 import { SqliteGitDatabase } from "../../packages/git/src/store/index.js";
+import { GC_GRACE_MS } from "../../packages/git/src/store/maintenance/sweep.js";
 
 const MAX_CALLS = 200;
 
@@ -20,9 +21,14 @@ export interface MaintenanceOutcome {
   readonly reachableObjects: number;
   readonly merge: PendingRoots;
   readonly rebase: PendingRoots;
+  /** Subjects reachable from a new commit whose parent was old and unreachable. */
+  readonly keptHistory: string[];
 }
 
-/** Leaves a conflicted merge and a conflicted rebase, then collects to the end. */
+/**
+ * Leaves a conflicted merge and a conflicted rebase, collects to the end, then collects again
+ * between naming an old unreachable history in a new commit and pointing a ref at it.
+ */
 export async function runMaintenanceScenario(
   storage: DurableObjectStorageLike,
 ): Promise<MaintenanceOutcome> {
@@ -83,10 +89,31 @@ export async function runMaintenanceScenario(
   const merge = pendingRoots("/work");
   const rebase = pendingRoots("/linked");
 
-  for (let calls = 0; calls < MAX_CALLS; calls++) {
-    const result = await workspace.git.maintenance({ dir: "/work" });
-    if (result.status === "progress") continue;
-    return { status: result.status, reachableObjects: result.reachableObjects, merge, rebase };
-  }
-  throw new Error("maintenance did not finish");
+  // The other two checkouts have an operation pending, which refuses these commands.
+  const dir = "/idle";
+  await workspace.git.worktreeAdd({
+    dir: "/work",
+    root: dir,
+    target: { kind: "new-branch", name: "idle", startPoint: "main" },
+  });
+  const collect = async () => {
+    for (let calls = 0; calls < MAX_CALLS; calls++) {
+      const result = await workspace.git.maintenance({ dir });
+      if (result.status === "complete") return result;
+    }
+    throw new Error("maintenance did not finish");
+  };
+  const tree = "main^{tree}";
+  const root = await workspace.git.commitTree({ dir, tree, message: "forgotten root" });
+  const tip = await workspace.git.commitTree({ dir, tree, message: "forgotten", parent: [root] });
+  const { status, reachableObjects } = await collect();
+  now += GC_GRACE_MS + 1;
+  const named = await workspace.git.commitTree({ dir, tree, message: "new", parent: [tip] });
+  await collect();
+  await workspace.git.updateRef({ dir, ref: "refs/checkpoints/one", value: named });
+  await collect();
+  const keptHistory = (await workspace.git.log({ dir, ref: named })).map(({ message }) =>
+    message.trim(),
+  );
+  return { status, reachableObjects, merge, rebase, keptHistory };
 }

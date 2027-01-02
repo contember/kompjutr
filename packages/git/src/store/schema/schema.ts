@@ -285,6 +285,24 @@ function migrateVersionOne(db: SqlDatabase): void {
   writeCurrentVersion(db);
 }
 
+const RECENT_WALK_KEY = "maintenance_recent_walk";
+
+/**
+ * Up to 0.1.17 the mark phase did not walk from recent unreachable objects. A sweep such a
+ * version left unfinished would delete what they name, so it starts over, once per store.
+ */
+function restartSweepsWithoutRecentWalk(db: SqlDatabase): void {
+  if (db.one("SELECT key FROM git_meta WHERE key = ?", RECENT_WALK_KEY) !== undefined) return;
+  db.run(
+    `UPDATE git_maintenance_control SET root_epoch = root_epoch + 1
+      WHERE root_epoch < ? AND repo_id IN (
+        SELECT repo_id FROM git_maintenance_runs WHERE phase IN ('loose', 'packs')
+      )`,
+    Number.MAX_SAFE_INTEGER,
+  );
+  db.run("INSERT INTO git_meta (key, value) VALUES (?, '1')", RECENT_WALK_KEY);
+}
+
 function currentStatement(name: string): string {
   const statement = STATEMENTS.find((candidate) => expectedSchemaObject(candidate)[0] === name);
   if (statement === undefined) throw new Error(`git schema has no definition for ${name}`);
@@ -297,36 +315,38 @@ function currentStatement(name: string): string {
  */
 export function initializeGitSchema(db: SqlDatabase): void {
   db.transactionSync(() => {
-    const before = readSchemaObjects(db);
-    if (before.size !== 0) {
-      if (!before.has("git_meta")) {
-        throw new CorruptError("git schema metadata is missing from an existing database");
-      }
-      requireCurrentSchemaObject(before, "git_meta");
-      const version = readVersion(db);
-      if (version === 1 && !before.has("git_transfers")) {
-        requireVersionOneSchema(before);
-        migrateVersionOne(db);
-        requireCurrentSchema(readSchemaObjects(db));
-        requireCurrentVersion(db);
-        return;
-      }
-      if (version === 1) {
-        requireCurrentSchema(before);
-        writeCurrentVersion(db);
-        return;
-      }
-      if (version !== SCHEMA_VERSION) throw unsupportedVersion(version);
-      requireCurrentSchema(before);
+    initializeCurrentSchema(db);
+    restartSweepsWithoutRecentWalk(db);
+  });
+}
+
+function initializeCurrentSchema(db: SqlDatabase): void {
+  const before = readSchemaObjects(db);
+  if (before.size !== 0) {
+    if (!before.has("git_meta")) {
+      throw new CorruptError("git schema metadata is missing from an existing database");
+    }
+    requireCurrentSchemaObject(before, "git_meta");
+    const version = readVersion(db);
+    if (version === 1 && !before.has("git_transfers")) {
+      requireVersionOneSchema(before);
+      migrateVersionOne(db);
+      requireCurrentSchema(readSchemaObjects(db));
+      requireCurrentVersion(db);
       return;
     }
+    if (version === 1) {
+      requireCurrentSchema(before);
+      writeCurrentVersion(db);
+      return;
+    }
+    if (version !== SCHEMA_VERSION) throw unsupportedVersion(version);
+    requireCurrentSchema(before);
+    return;
+  }
 
-    for (const statement of STATEMENTS) db.run(statement);
-    db.run(
-      "INSERT INTO git_meta (key, value) VALUES ('schema_version', ?)",
-      String(SCHEMA_VERSION),
-    );
-    requireCurrentSchema(readSchemaObjects(db));
-    requireCurrentVersion(db);
-  });
+  for (const statement of STATEMENTS) db.run(statement);
+  db.run("INSERT INTO git_meta (key, value) VALUES ('schema_version', ?)", String(SCHEMA_VERSION));
+  requireCurrentSchema(readSchemaObjects(db));
+  requireCurrentVersion(db);
 }

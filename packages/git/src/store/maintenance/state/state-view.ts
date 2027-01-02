@@ -292,7 +292,7 @@ export function expectPhase<const Phases extends readonly MaintenancePhase[]>(
 
 /** Require root discovery to be settled before a downstream maintenance phase. */
 export function expectRootsSettled(view: MaintenanceRunView): void {
-  if (view.phase === "loose" || view.phase === "packs") {
+  if (view.phase === "mark" || view.phase === "loose" || view.phase === "packs") {
     validateMaintenanceRootCursor(view);
     return;
   }

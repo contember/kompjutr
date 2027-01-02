@@ -106,10 +106,15 @@ identity restarts discovery before destructive work. A step that changes sources
 adopts its own bump as the last statement of its transaction (ADR-0025).
 Phases are `roots`, `mark`, `loose`, `packs`, `finish`; the loose and pack
 phases classify and sweep in the same page. Sweep eligibility is 14 days after
-stable classification. Writing an object that is already stored starts them again,
-and code that names a stored object without writing it calls `ObjectTable.freshen`
-(`objects/objects-freshen.ts`). `commitTree` restarts them for its whole tree, not
-for its parents.
+stable classification, counted to the start of the run. Writing an object that is
+already stored starts them again and bumps the root epoch; a commit or tag that only
+a pack holds gets a loose copy, since a mixed pack has no age. Code that names a
+stored object in no new object calls `ObjectTable.freshen`
+(`objects/objects-freshen.ts`). What a new object names needs no call: when a run has
+something to delete, its mark phase ends with a walk from every unreachable object
+still inside its 14 days (`reachability/reachability-recent.ts`). Those marks carry
+`ROOT_RECENT`: kept, not reachable, still counted down. That walk skips missing and
+malformed content; the reachable walk fails on it.
 
 Pack code derives from dgit (MIT). Keep the attribution headers when splitting
 or moving it. `../diff/` is a separate LGPL boundary.

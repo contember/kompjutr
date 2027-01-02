@@ -17,6 +17,8 @@ export const ROOT_INDEX_BASELINE = 16;
 export const ROOT_SHALLOW = 32;
 export const ROOT_OPERATIONS = 64;
 export const ROOT_TRANSFERS = 128;
+/** Named by a recent unreachable object only: kept by the sweep, but not reachable. */
+export const ROOT_RECENT = 256;
 
 export type MaintenanceRootSource =
   | "refs"
@@ -87,6 +89,30 @@ export function isObjectType(value: unknown): value is ObjectType {
   return value === "blob" || value === "tree" || value === "commit" || value === "tag";
 }
 
+export type RecentCursor =
+  | { kind: "loose"; oid: string }
+  | { kind: "pack"; packId: number; offset: number };
+
+/** The mark phase's place among recent unreachable objects; null before it gets to them. */
+export function parseRecentCursor(
+  run: Pick<MaintenanceRootCursorState, "cursorText" | "cursorOrdinal">,
+): RecentCursor | null {
+  const { cursorText, cursorOrdinal } = run;
+  if (cursorText === null) {
+    if (cursorOrdinal !== null) throw new CorruptError("recent root cursor lost its offset");
+    return null;
+  }
+  if (cursorOrdinal === null) {
+    if (!isOid(cursorText)) throw new CorruptError("recent loose root cursor is invalid");
+    return { kind: "loose", oid: cursorText };
+  }
+  const offset = Number(cursorText);
+  if (!/^[0-9]+$/.test(cursorText) || !Number.isSafeInteger(offset)) {
+    throw new CorruptError("recent pack root cursor is invalid");
+  }
+  return { kind: "pack", packId: cursorOrdinal, offset };
+}
+
 /** Validate the phase-specific durable root cursor shape. */
 export function validateMaintenanceRootCursor(run: MaintenanceRootCursorState): void {
   if (run.phase === "packs") {
@@ -110,6 +136,13 @@ export function validateMaintenanceRootCursor(run: MaintenanceRootCursorState): 
     ) {
       throw new CorruptError("maintenance loose sweep cursor is invalid");
     }
+    return;
+  }
+  if (run.phase === "mark") {
+    if (run.rootSource !== "done" || run.cursorCheckoutId !== null) {
+      throw new CorruptError("maintenance mark cursor is invalid");
+    }
+    parseRecentCursor(run);
     return;
   }
   const none =

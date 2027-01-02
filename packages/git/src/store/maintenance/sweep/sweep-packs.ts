@@ -5,6 +5,7 @@ import type { SharedRepoStore } from "../../index.js";
 import { canonicalPackEntrySql } from "../../pack/canonical.js";
 import type { PackAudit, RunState, SliceResult } from "./sweep-contracts.js";
 import {
+  canonicalMarkSql,
   eligibilityTime,
   progress,
   requireStableEpoch,
@@ -14,18 +15,8 @@ import {
   updateReclamationCounters,
 } from "./sweep-shared.js";
 
-const MARKED_CANONICAL_PACK_SQL = `EXISTS (
-    SELECT 1 FROM git_pack_entries object
-    CROSS JOIN git_maintenance_objects mark
-      ON mark.repo_id = object.repo_id AND mark.run_id = ? AND mark.oid = object.oid
-    WHERE object.repo_id = pack.repo_id AND object.pack_id = pack.pack_id
-      AND (object.pack_id, object.offset) = (
-        ${canonicalPackEntrySql("mark.repo_id", "mark.oid")}
-      )
-  )`;
-
 const PACK_COLUMNS = `pack.repo_id, pack.pack_id, pack.size, pack.count, pack.state,
-  gc_candidate.unreachable_since_ms, ${MARKED_CANONICAL_PACK_SQL} AS marked`;
+  gc_candidate.unreachable_since_ms, ${canonicalMarkSql("pack", "reachable")} AS marked`;
 
 function readPackRow(row: Record<string, unknown>, repoId: number): PackAudit {
   const decoded = decodeRow(
@@ -76,7 +67,6 @@ function readPackPage(
   db: SqlDatabase,
   repoId: number,
   run: RunState,
-  nowMs: number,
   pageRows: number,
 ): PackAudit[] {
   const page: PackAudit[] = [];
@@ -91,12 +81,15 @@ function readPackPage(
       SELECT /* pack-sweep-page */ * FROM audits
         WHERE CASE WHEN state != 'complete' OR marked != 0
                    THEN unreachable_since_ms IS NOT NULL
-                   ELSE unreachable_since_ms IS NULL OR unreachable_since_ms <= ? END
+                   ELSE unreachable_since_ms IS NULL OR (
+                     unreachable_since_ms <= ? AND NOT ${canonicalMarkSql("audits", "any")}
+                   ) END
         ORDER BY pack_id LIMIT ?`,
     run.runId,
     repoId,
     run.cursorOrdinal ?? -1,
-    sweepCutoff(nowMs),
+    sweepCutoff(run.startedMs),
+    run.runId,
     pageRows,
   )) {
     page.push(readPackRow(row, repoId));
@@ -137,13 +130,15 @@ function nextPackEligibility(db: SqlDatabase, repoId: number, run: RunState): nu
                 ON pack.repo_id = gc_candidate.repo_id AND pack.pack_id = gc_candidate.pack_id
               WHERE gc_candidate.repo_id = ? AND (
                 pack.state != 'complete' OR
-                ${MARKED_CANONICAL_PACK_SQL}
+                ${canonicalMarkSql("pack", "reachable")}
               )
             ) AS actionable
-       FROM git_pack_gc_candidates gc_candidate WHERE gc_candidate.repo_id = ?`,
+       FROM git_pack_gc_candidates gc_candidate
+      WHERE gc_candidate.repo_id = ? AND gc_candidate.unreachable_since_ms > ?`,
     repoId,
     run.runId,
     repoId,
+    sweepCutoff(run.startedMs),
   );
   if (row === undefined || row.actionable !== 0) {
     throw new CorruptError("pack sweep completion retained an actionable candidate");
@@ -173,7 +168,7 @@ export function advancePacks(
 ): SliceResult {
   let examined = 0;
   let last = run.cursorOrdinal;
-  for (const pack of readPackPage(store.db, store.repoId, run, nowMs, pageRows)) {
+  for (const pack of readPackPage(store.db, store.repoId, run, pageRows)) {
     examined++;
     last = pack.packId;
     if (pack.state !== "complete" || pack.marked) {
@@ -185,7 +180,7 @@ export function advancePacks(
       insertPackCandidate(store.db, store.repoId, pack.packId, nowMs);
       continue;
     }
-    if (nowMs < eligibilityTime(since)) {
+    if (since > sweepCutoff(run.startedMs)) {
       throw new CorruptError("pack sweep selected an ineligible candidate");
     }
     deletePackStorage(store, run, pack);

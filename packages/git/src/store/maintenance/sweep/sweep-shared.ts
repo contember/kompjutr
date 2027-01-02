@@ -1,6 +1,8 @@
 import type { SqlDatabase } from "@kompjutr/sqlite";
 import { CorruptError, GitError } from "../../../common/errors.js";
 import { expectSafeInteger } from "../../../common/rows.js";
+import { canonicalPackEntrySql } from "../../pack/canonical.js";
+import { ROOT_RECENT } from "../roots/root-contracts.js";
 import { expectPhase, expectRootsSettled, readMaintenanceRunView } from "../state/state-view.js";
 import {
   GC_GRACE_MS,
@@ -9,6 +11,26 @@ import {
   type RunState,
   type SweepPhase,
 } from "./sweep-contracts.js";
+
+/** A mark that a ref, an index or another root reaches, unlike one a recent object names. */
+export const REACHABLE_MARK_SQL = `(mark.source_mask & ${ROOT_RECENT}) = 0`;
+
+/**
+ * Whether the pack row `pack` holds the canonical copy of a marked object: a reachable one, or
+ * any. Binds the run id.
+ */
+export function canonicalMarkSql(pack: string, marks: "reachable" | "any"): string {
+  return `EXISTS (
+    SELECT 1 FROM git_pack_entries object
+    CROSS JOIN git_maintenance_objects mark
+      ON mark.repo_id = object.repo_id AND mark.run_id = ? AND mark.oid = object.oid
+    WHERE object.repo_id = ${pack}.repo_id AND object.pack_id = ${pack}.pack_id
+      ${marks === "reachable" ? `AND ${REACHABLE_MARK_SQL}` : ""}
+      AND (object.pack_id, object.offset) = (
+        ${canonicalPackEntrySql("mark.repo_id", "mark.oid")}
+      )
+  )`;
+}
 
 export function readRun(db: SqlDatabase, repoId: number): RunState {
   const run = readMaintenanceRunView(db, repoId);
@@ -110,8 +132,12 @@ export function eligibilityTime(since: number): number {
   return since + GC_GRACE_MS;
 }
 
-export function sweepCutoff(nowMs: number): number {
-  return nowMs < GC_GRACE_MS ? -1 : nowMs - GC_GRACE_MS;
+/**
+ * The latest candidate time a run may delete. It counts from the start of the run: the mark
+ * phase chose the recent objects by it, and one that turns old later in the run was kept.
+ */
+export function sweepCutoff(startedMs: number): number {
+  return startedMs < GC_GRACE_MS ? -1 : startedMs - GC_GRACE_MS;
 }
 
 export function updateReclamationCounters(

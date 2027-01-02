@@ -52,18 +52,20 @@ function seedRun(
   marks: readonly MarkInput[] = [],
 ): void {
   db.run(
-    `INSERT OR IGNORE INTO git_maintenance_control (repo_id, root_epoch, next_run_id)
-     VALUES (?, 0, 2)`,
+    `INSERT INTO git_maintenance_control (repo_id, root_epoch, next_run_id)
+     VALUES (?, 0, 2) ON CONFLICT(repo_id) DO UPDATE SET next_run_id = 2`,
     repoId,
   );
   db.run(
     `INSERT INTO git_maintenance_runs
        (repo_id, run_id, observed_root_epoch, phase, started_ms, root_source,
         reachable_objects, queued_objects)
-     VALUES (?, 1, 0, ?, 1, 'done', ?, 0)`,
-    repoId,
+     SELECT repo_id, 1, root_epoch, ?, ?, 'done', ?, 0
+       FROM git_maintenance_control WHERE repo_id = ?`,
     phase,
+    GC_GRACE_MS,
     marks.length,
+    repoId,
   );
   for (const mark of marks) {
     db.run(
@@ -102,6 +104,8 @@ function advance(
   nowMs: number,
   pageRows = 8,
 ): MaintenanceSweepProgress {
+  // A run decides what is old by the time it started; these start with their sweep.
+  db.run("UPDATE git_maintenance_runs SET started_ms = ?", nowMs);
   db.storage.resetCounters();
   const result = advanceMaintenanceSweep(shared, { nowMs, pageRows });
   expect(db.storage.statementCount).toBeLessThan(1_000);
@@ -285,7 +289,6 @@ describe("maintenance sweep", () => {
       else store.write("blob", data);
       const other = store.write("blob", utf8.encode("forgotten for good\n"));
       const nowMs = GC_GRACE_MS + 10;
-      seedRun(db, checkout.repoId, "loose");
       db.run(
         `INSERT INTO git_loose_gc_candidates (repo_id, oid, unreachable_since_ms)
          SELECT repo_id, oid, 1 FROM git_objects`,
@@ -298,6 +301,7 @@ describe("maintenance sweep", () => {
       if (variant.endsWith("object")) store.write("blob", data);
       else if (variant === "stream") store.writeStream("blob", data.length, () => [data]);
       else store.writeObjects((batch) => batch.write("blob", data));
+      seedRun(db, checkout.repoId, "loose");
       advanceToPhase(db, store.shared, nowMs, "finish");
 
       expect(store.read(oid)?.data).toEqual(data);
@@ -636,26 +640,33 @@ describe("maintenance sweep", () => {
     await store.packs.ingest(slices(bytes, 17));
     await store.packs.ingest(slices(bytes, 17));
     store.setRef("refs/heads/main", head);
-    store.write("blob", utf8.encode("unreachable loose\n"));
+    const loose = store.write("blob", utf8.encode("unreachable loose\n"));
+    // Something to delete, so that the run also looks for recent objects.
+    db.run(
+      `INSERT INTO git_loose_gc_candidates (repo_id, oid, unreachable_since_ms)
+       VALUES (?, ?, 1)`,
+      checkout.repoId,
+      loose,
+    );
+    const nowMs = 100 + GC_GRACE_MS;
     const all = vi.spyOn(db, "all");
     const iterate = vi.spyOn(db, "iterate");
     const run = vi.spyOn(db, "run");
     try {
       for (let step = 0; ; step++) {
         if (step > 100) throw new Error("root snapshot did not finish");
-        if (database.advanceMaintenanceRootSnapshot(checkout.repoId, { nowMs: 100 }).complete)
-          break;
+        if (database.advanceMaintenanceRootSnapshot(checkout.repoId, { nowMs }).complete) break;
       }
       for (let step = 0; ; step++) {
         if (step > 100) throw new Error("marking did not finish");
         if (advanceMaintenanceMark(store.shared).status === "complete") break;
       }
-      advanceToPhase(db, store.shared, 100, "finish");
+      advanceToPhase(db, store.shared, nowMs, "finish");
       db.run(
         "UPDATE git_maintenance_runs SET phase = 'loose', next_eligible_ms = NULL WHERE repo_id = ?",
         checkout.repoId,
       );
-      advanceToPhase(db, store.shared, 100 + GC_GRACE_MS, "finish");
+      advanceToPhase(db, store.shared, nowMs + GC_GRACE_MS, "finish");
       const queries = new Map(
         [...all.mock.calls, ...iterate.mock.calls, ...run.mock.calls]
           .filter(
@@ -665,6 +676,8 @@ describe("maintenance sweep", () => {
                 sql.includes("maintenance-object-info") ||
                 sql.includes("loose_type") ||
                 sql.includes("pack-sweep-page") ||
+                sql.includes("maintenance-sweep-victim") ||
+                sql.includes("maintenance-recent-pack */") ||
                 sql.includes("AS actionable") ||
                 sql.startsWith("DELETE FROM git_blob_ids") ||
                 (sql.startsWith("DELETE FROM git_commits") &&
@@ -672,7 +685,7 @@ describe("maintenance sweep", () => {
           )
           .map(([sql, ...bindings]) => [sql, bindings]),
       );
-      expect(queries.size).toBe(9);
+      expect(queries.size).toBe(11);
       for (const [sql, bindings] of queries) {
         const plan = db
           .all<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ...bindings)

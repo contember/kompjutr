@@ -1,5 +1,20 @@
+import { bumpMaintenanceRootEpoch } from "../maintenance/control.js";
 import { canonicalPackEntrySql } from "../pack/canonical.js";
 import { type ObjectDatabaseContext, OID_PROBE_PAGE } from "./objects-shared.js";
+
+/**
+ * Delete candidate rows. An object that is recent again is a root of the run in progress, which
+ * has to start over: it may be about to delete what the object names.
+ */
+function restartGrace(context: ObjectDatabaseContext, sql: string, bindings: unknown[]): void {
+  context.db.transactionSync(() => {
+    let restarted = false;
+    for (const _row of context.db.iterate(`${sql} RETURNING 1 AS restarted`, ...bindings)) {
+      restarted = true;
+    }
+    if (restarted) bumpMaintenanceRootEpoch(context.db, context.repoId);
+  });
+}
 
 /**
  * Restart the grace period of objects a caller writes again, as Git freshens the
@@ -10,21 +25,20 @@ import { type ObjectDatabaseContext, OID_PROBE_PAGE } from "./objects-shared.js"
 export function freshenObjects(context: ObjectDatabaseContext, oids: readonly string[]): void {
   if (oids.length === 0) return;
   const payload = JSON.stringify(oids);
-  context.db.run(
+  restartGrace(
+    context,
     `DELETE FROM git_loose_gc_candidates
       WHERE repo_id = ? AND oid IN (SELECT value FROM json_each(?))`,
-    context.repoId,
-    payload,
+    [context.repoId, payload],
   );
-  context.db.run(
+  restartGrace(
+    context,
     `DELETE FROM git_pack_gc_candidates
       WHERE repo_id = ? AND pack_id IN (
         SELECT (SELECT pack_id FROM (${canonicalPackEntrySql("?", "written.value")}))
           FROM json_each(?) written
       )`,
-    context.repoId,
-    context.repoId,
-    payload,
+    [context.repoId, context.repoId, payload],
   );
 }
 
@@ -60,24 +74,21 @@ export function freshenTree(context: ObjectDatabaseContext, tree: string): boole
          AND entry.source_key = source.source_key AND entry.mode <> '160000'
     )`;
   if (counting.loose === 1) {
-    db.run(
+    restartGrace(
+      context,
       `${named} DELETE FROM git_loose_gc_candidates
         WHERE repo_id = ? AND oid IN (SELECT oid FROM named)`,
-      tree,
-      repoId,
-      repoId,
+      [tree, repoId, repoId],
     );
   }
   if (counting.packed === 1) {
-    db.run(
+    restartGrace(
+      context,
       `${named} DELETE FROM git_pack_gc_candidates
         WHERE repo_id = ? AND pack_id IN (
           SELECT (SELECT pack_id FROM (${canonicalPackEntrySql("?", "named.oid")})) FROM named
         )`,
-      tree,
-      repoId,
-      repoId,
-      repoId,
+      [tree, repoId, repoId, repoId],
     );
   }
   return true;

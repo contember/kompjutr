@@ -199,8 +199,9 @@ function seedLoosePhase(
     `INSERT INTO git_maintenance_runs
        (repo_id, run_id, observed_root_epoch, phase, started_ms, root_source,
         reachable_objects, queued_objects)
-     VALUES (?, 1, 0, 'loose', 0, 'done', 1, 0)`,
+     VALUES (?, 1, 0, 'loose', ?, 'done', 1, 0)`,
     repoId,
+    GC_GRACE_MS,
   );
   db.run(
     `INSERT INTO git_maintenance_objects

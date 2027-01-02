@@ -4,6 +4,7 @@ import { CorruptError, GitError } from "../../../common/errors.js";
 import { objectType, oidField } from "../../graph/semantic-codecs.js";
 import type { SharedRepoStore } from "../../index.js";
 import { canonicalPackEntrySql } from "../../pack/canonical.js";
+import { ROOT_RECENT } from "../roots/root-contracts.js";
 import {
   EDGE_PAGE,
   type NormalizedEdge,
@@ -17,6 +18,7 @@ import {
 function normalizeAndValidateEdges(
   store: SharedRepoStore,
   edges: readonly ReachabilityEdge[],
+  recent: boolean,
 ): NormalizedEdge[] {
   if (edges.length > EDGE_PAGE)
     throw new CorruptError("reachability slice exceeded its edge bound");
@@ -24,7 +26,7 @@ function normalizeAndValidateEdges(
   for (const edge of edges) {
     if (!isOid(edge.oid)) throw new CorruptError("reachable edge has an invalid OID");
     const previous = unique.get(edge.oid);
-    if (previous !== undefined && previous.type !== edge.type) {
+    if (!recent && previous !== undefined && previous.type !== edge.type) {
       throw new CorruptError(`reachable object ${edge.oid} has conflicting required types`);
     }
     unique.set(edge.oid, {
@@ -36,6 +38,10 @@ function normalizeAndValidateEdges(
     });
   }
   const normalized = [...unique.values()];
+  if (recent) {
+    validateEdgeTargets(store, normalized, true);
+    return normalized;
+  }
   const optional = normalized.filter((edge) => edge.optionalMissing).map((edge) => edge.oid);
   if (optional.length > 0) {
     const present = store.hasAll(optional);
@@ -50,11 +56,17 @@ function normalizeAndValidateEdges(
   }
   const wanted = normalized.filter((edge) => edge.present);
   if (wanted.length === 0) return normalized;
-  validateEdgeTargets(store, wanted);
+  validateEdgeTargets(store, wanted, false);
   return normalized;
 }
 
-function validateEdgeTargets(store: SharedRepoStore, wanted: readonly NormalizedEdge[]): void {
+/** What a recent unreachable object names may be gone or of another type, as in Git. */
+function validateEdgeTargets(
+  store: SharedRepoStore,
+  wanted: readonly NormalizedEdge[],
+  recent: boolean,
+): void {
+  if (wanted.length === 0) return;
   const expected = new Map(wanted.map((edge) => [edge.oid, edge]));
   const seen = new Set<string>();
   for (const row of store.db.iterate(
@@ -83,7 +95,7 @@ function validateEdgeTargets(store: SharedRepoStore, wanted: readonly Normalized
       throw new CorruptError("reachable edge validation returned inconsistent rows");
     }
     if (row.source !== "loose" && row.source !== "pack") {
-      if (edge.allowPromisedMissing && row.promised_oid === edge.oid) {
+      if (recent || (edge.allowPromisedMissing && row.promised_oid === edge.oid)) {
         edge.present = false;
         seen.add(oid);
         continue;
@@ -91,7 +103,7 @@ function validateEdgeTargets(store: SharedRepoStore, wanted: readonly Normalized
       throw new CorruptError(`reachable edge references a missing object ${edge.oid}`);
     }
     const type = objectType(row.type, "reachable edge type");
-    if (type !== edge.type) {
+    if (!recent && type !== edge.type) {
       throw new CorruptError(`reachable object ${edge.oid} is ${type}, expected ${edge.type}`);
     }
     seen.add(oid);
@@ -117,7 +129,8 @@ function publishExpansionOwned(
   object: QueueObject,
   expansion: ObjectExpansion,
 ): PublicationResult {
-  const edges = normalizeAndValidateEdges(store, expansion.edges);
+  const recent = object.sourceMask & ROOT_RECENT;
+  const edges = normalizeAndValidateEdges(store, expansion.edges, recent !== 0);
   const oids = edges.filter((edge) => edge.present).map((edge) => edge.oid);
   if (
     run.queuedObjects > Number.MAX_SAFE_INTEGER - oids.length ||
@@ -130,13 +143,14 @@ function publishExpansionOwned(
     for (const _row of db.iterate(
       `INSERT INTO git_maintenance_objects
          (repo_id, run_id, oid, source_mask, expanded, shallow_boundary, edge_cursor)
-       SELECT ?, ?, input.value, 0, 0, 0, 0
+       SELECT ?, ?, input.value, ?, 0, 0, 0
          FROM json_each(?) input
         WHERE true
        ON CONFLICT(repo_id, run_id, oid) DO NOTHING
        RETURNING oid`,
       store.repoId,
       run.runId,
+      recent,
       JSON.stringify(oids),
     )) {
       discoveredObjects++;
@@ -171,7 +185,8 @@ function publishExpansionOwned(
     throw new CorruptError("maintenance queued count would become negative");
   }
   const nextQueued = run.queuedObjects + queueDelta;
-  const nextReachable = run.reachableObjects + discoveredObjects;
+  const reachableDelta = recent === 0 ? discoveredObjects : 0;
+  const nextReachable = run.reachableObjects + reachableDelta;
   const updatedRun = db.one<Record<string, unknown>>(
     `UPDATE git_maintenance_runs
         SET queued_objects = queued_objects + ?,
@@ -180,7 +195,7 @@ function publishExpansionOwned(
         AND queued_objects = ? AND reachable_objects = ?
       RETURNING repo_id, run_id, queued_objects, reachable_objects`,
     queueDelta,
-    discoveredObjects,
+    reachableDelta,
     store.repoId,
     run.runId,
     run.queuedObjects,

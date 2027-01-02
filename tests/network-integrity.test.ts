@@ -267,8 +267,9 @@ describe("fetched graph connectivity", () => {
               if (progress.status === "complete") break;
               if (call === 39) throw new Error("mapped sweep did not finish");
             }
-            expect(reclaimed).toBe(1);
-            // The sweep removed the aged pack; the tip stays in the pack this fetch received.
+            // The pack this fetch received is recent and names the tip, whose canonical copy is in
+            // the aged pack. The sweep keeps both, and later drops the copy that is redundant.
+            expect(reclaimed).toBe(0);
             expect(repo.store.has(tip)).toBe(true);
             seam = true;
           },
