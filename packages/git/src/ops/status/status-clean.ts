@@ -50,13 +50,7 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
     // Only `paths` leads below an untracked directory.
     const above = new Set(files.flatMap(ancestorsOf));
     dropTracked(above, index);
-    const nested =
-      above.size === 0
-        ? above
-        : nestedRepositories(
-            index,
-            snapshotCleanWorktree(repo, worktree, options, ignores).gitEntries,
-          );
+    const nested = nestedRepositories(index, gitEntriesIn(repo, worktree, above));
     return removeAll(
       repo,
       worktree,
@@ -260,6 +254,24 @@ function nestedRepositories(
   const nested = new Set(gitEntries.map(gitParentPath).filter((path) => path !== ""));
   dropTracked(nested, index);
   return nested;
+}
+
+/** The `.git` entries directly in the directories; the walk enters only what leads to them. */
+function gitEntriesIn(
+  repo: Repository,
+  worktree: Worktree,
+  directories: ReadonlySet<string>,
+): string[] {
+  if (directories.size === 0) return [];
+  const root = worktree.realpath(repo.root);
+  const leads = new Set([...directories].flatMap((path) => [path, ...ancestorsOf(path)]));
+  const entries: string[] = [];
+  const pruneDirectory = (path: string) => !leads.has(relativeTo(root, path) ?? "");
+  for (const entry of worktree.scanStream(root, { pruneDirectory })) {
+    const path = relativeTo(root, entry.path);
+    if (path?.endsWith("/.git") && directories.has(gitParentPath(path))) entries.push(path);
+  }
+  return entries;
 }
 
 function dropTracked(directories: Set<string>, index: ReadonlyMap<string, unknown>): void {

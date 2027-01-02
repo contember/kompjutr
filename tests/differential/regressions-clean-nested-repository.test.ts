@@ -98,6 +98,19 @@ describe("clean keeps another repository", () => {
       },
     );
 
+  it("finds a repository without walking the rest of the worktree", async () => {
+    const engine = createEngine("durable-object");
+    await engine.git.init();
+    const text = Buffer.from("x\n");
+    for (const path of ["sub/.git", "sub/a.tmp", "build/a.tmp"]) engine.write(path, text, false);
+    // Past the limit of the walk that `directories` needs.
+    for (let file = 0; file < 31_000; file++) engine.write(`logs/${file}`, text, false);
+    engine.write(".gitignore", Buffer.from("logs/*\n"), false);
+    const paths = ["sub/a.tmp", "build/a.tmp", "logs"];
+    expect(await engine.git.clean({ paths })).toEqual(["build/a.tmp"]);
+    engine.dispose();
+  }, 60_000);
+
   it.each(["durable-object", "local"] as const)(
     "never takes an entry named .git, %s",
     async (composition) => {
