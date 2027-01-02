@@ -58,10 +58,11 @@ export function clean(repo: Repository, worktree: Worktree, options: CleanOption
     [...index.keys(), ...kept],
     new Set([...index.values()].flatMap((entry) => (entry.mode === 0o160000 ? [entry.path] : []))),
   );
+  // As in Git, a directory in the place of a tracked file stays, with all it holds.
   const entries = minimalCleanEntries([
     ...collapsed.flatMap((entry) => expandAroundKept(entry, untracked, kept)),
     ...directories.map((path) => `${path}/`),
-  ]);
+  ]).filter((entry) => !index.has(stripSlash(entry)));
   return removeAll(repo, worktree, entries, options);
 }
 
@@ -189,14 +190,6 @@ function cleanableDirectories(
         "clean protected directories",
       );
       protectedDirectories.add(directory);
-    }
-    if (!protectedDirectories.has(path)) {
-      requireStatusCapacity(
-        protectedDirectories.size,
-        STATUS_MAX_DIRECTORIES,
-        "clean protected directories",
-      );
-      protectedDirectories.add(path);
     }
   };
   for (const path of protectedPaths) protect(path);

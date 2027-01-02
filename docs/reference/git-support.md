@@ -491,6 +491,10 @@ and its directory collections at 30,000 entries. Visible paths considered for
 removal that exceed 8 KiB fail with `E2BIG` before removal, including in dry-run
 mode.
 
+A directory in the place of a tracked file stays, as in Git. If it also holds an
+ignored file, Git removes the untracked files beside that one; kompjutr keeps
+them, because `status` does not list them.
+
 ### `git diff` — `diff()`, `diffSummary()`
 
 | Git | kompjutr | |
