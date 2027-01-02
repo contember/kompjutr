@@ -112,8 +112,8 @@ export class ScratchIndexSession {
       gitlinksAbove,
       (directory) =>
         options.trackedOnly === true ||
-        isTreeMode(this.repo.resolveTreePath(pending.tree, directory)?.mode ?? "") ||
-        isIgnored(directory),
+        isIgnored(directory) ||
+        isTreeMode(this.repo.resolveTreePath(pending.tree, directory)?.mode ?? ""),
       undefined,
     );
     nested.findIn(sources.worktree.map(({ path }) => path));

@@ -296,6 +296,31 @@ it.each<[string, string, string[], boolean, string[]]>([
   engine.dispose();
 });
 
+it.each([
+  ["snapshot", false],
+  ["snapshot", true],
+  ["add", false],
+  ["add", true],
+])("does not look into a repository it skips: %s, trackedOnly %s", async (kind, trackedOnly) => {
+  const engine = await start("durable-object", false);
+  engine.write(".gitignore", Buffer.from(trackedOnly ? "" : "vendor/\n"), false);
+  await engine.git.add({ paths: [".gitignore"] });
+  await engine.git.commit({ message: "rules" });
+  write(engine, ...Array.from({ length: 30 }, (_, at) => `vendor/r${at}/.git/HEAD`));
+  await engine.git.status();
+  const stat = vi.spyOn(engine.worktree, "stat");
+  const options = { paths: [], all: true, trackedOnly };
+  if (kind === "add") await engine.git.add(options);
+  else {
+    await engine.git.withScratchIndex({ name: "scratch" }, (index) => {
+      index.readTree({ tree: "HEAD" });
+      index.add(options);
+    });
+  }
+  expect(stat.mock.calls.filter(([path]) => path.includes("vendor/"))).toEqual([]);
+  engine.dispose();
+});
+
 it("looks for repositories above new files in one lookup", async () => {
   const engine = await start("durable-object", true);
   const paths = Array.from({ length: 300 }, (_, at) => `n${at}/a/file`);

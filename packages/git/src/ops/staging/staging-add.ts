@@ -158,8 +158,8 @@ function runAdd(
     (path) =>
       trackedOnly ||
       isExcluded(path, excluded) ||
-      (isTracked?.(path) ?? isTrackedDirectory(index, path)) ||
-      (!force && isIgnoredDirectory(path)),
+      (!force && isIgnoredDirectory(path)) ||
+      (isTracked?.(path) ?? isTrackedDirectory(index, path)),
     pathspec,
   );
   if (!all && pathspec !== undefined) {

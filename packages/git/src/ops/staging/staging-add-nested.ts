@@ -75,8 +75,8 @@ export class NestedRepositories {
     if (directory === "" || this.#nested.has(directory)) return;
     const gitEntry = `${directory}/.git`;
     const nested =
-      this.#isRepository(gitEntry) &&
       !this.skips(directory) &&
+      this.#isRepository(gitEntry) &&
       !this.gitlinksAbove([gitEntry]).has(gitEntry);
     this.#nested.set(directory, nested);
     // Git matches a pathspec against a directory's name with its slash.
