@@ -38,6 +38,16 @@ export function hasGlobSyntax(spec: Pathspec): boolean {
   return GLOB.test(typeof spec === "string" ? spec : spec.path.slice(spec.literalLength));
 }
 
+/** `dir` for `dir/`; a pattern keeps its slash, which changes what it selects. */
+export function withoutClosingSlash(spec: Pathspec): Pathspec {
+  const path = pathspecPath(spec);
+  if (!path.endsWith("/") || hasGlobSyntax(spec)) return spec;
+  const name = path.replace(/\/+$/, "");
+  return typeof spec === "string"
+    ? name
+    : new FolderPathspec(name, Math.min(spec.literalLength, name.length));
+}
+
 /** As Git normalizes it: `a/.` and `a/b/..` end in a slash like `a/`. */
 export function namesDirectory(raw: string): boolean {
   const last = raw.slice(raw.lastIndexOf("/") + 1);
@@ -53,9 +63,8 @@ export function resolvePathspec(root: string, cwd: string, input: string): Paths
   if (path === null) return null;
   const folder = keptFolder(current, input);
   const literal = path === folder || folder === "" ? folder : `${folder}/`;
-  // Without its closing slash, a pattern selects more.
-  const closing = path !== "" && namesDirectory(input) && GLOB.test(path.slice(literal.length));
-  const resolved = closing ? `${path}/` : path;
+  // Without its closing slash, it also selects a file of that name.
+  const resolved = path !== "" && namesDirectory(input) ? `${path}/` : path;
   return GLOB.test(literal) || literal.startsWith(":")
     ? new FolderPathspec(resolved, literal.length)
     : resolved;

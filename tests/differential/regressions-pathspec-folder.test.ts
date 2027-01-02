@@ -143,6 +143,55 @@ describe.each(FOLDERS)("in the folder %s beside %s", (...pair) => {
   });
 });
 
+// In Git `a/`, `a/.` and `.` name a directory, never a file.
+describe.each(["d", "[d]"])("a closing slash in the folder %s", (cwd) => {
+  const cli = (folder: string, ...argv: string[]): Op => ({ op: "cli", cwd: folder, argv });
+  const COMMANDS = [
+    ["add"],
+    ["reset"],
+    ["restore"],
+    ["checkout", "HEAD"],
+    ["restore", "--source=HEAD"],
+  ];
+
+  it.each(COMMANDS)("selects no file, %s %s", async (...command) => {
+    for (const path of ["a/", "a/.", "a/x/..", "gone/", "new/", "sub/", "sub/."]) {
+      await expectAgreement({
+        start: "init",
+        setup: [
+          write(`${cwd}/a`, "one\n"),
+          write(`${cwd}/gone`, "one\n"),
+          write(`${cwd}/sub/b`, "one\n"),
+          { op: "addAll" },
+          { op: "commit", message: "one" },
+          write(`${cwd}/a`, "two\n"),
+          write(`${cwd}/sub/b`, "two\n"),
+          write(`${cwd}/new`, "new\n"),
+          { op: "remove", path: `${cwd}/gone` },
+        ],
+        ops: [cli(cwd, ...command, "--", path), { op: "addAll" }, cli(cwd, ...command, "--", path)],
+      });
+    }
+  });
+
+  it.each(COMMANDS)("keeps a folder in a tracked file's place, %s %s", async (...command) => {
+    for (const path of [".", "./", "x/.."]) {
+      await expectAgreement({
+        start: "init",
+        setup: [
+          write(cwd, "file\n"),
+          write("t", "one\n"),
+          { op: "addAll" },
+          { op: "commit", message: "one" },
+          { op: "remove", path: cwd },
+          write(`${cwd}/new`, "new\n"),
+        ],
+        ops: [cli(cwd, ...command, "--", path)],
+      });
+    }
+  });
+});
+
 it("gives a caller's NUL no meaning", async () => {
   const world = await createWorld("init", "local");
   try {

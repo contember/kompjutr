@@ -8,7 +8,7 @@ import {
   formatCommitRefusalStatus,
   statusFormatOptions,
 } from "../../ops/status/status-format.js";
-import { pathspecPath } from "../../ops/worktree/worktree-io.js";
+import { pathspecPath, withoutClosingSlash } from "../../ops/worktree/worktree-io.js";
 import { type GitCliOutputContext, gitCliDiagnosticResult, gitCliResult } from "../result.js";
 import type {
   GitCliCommitCommand,
@@ -52,7 +52,7 @@ export function mapAddFailure(
       return gitCliDiagnosticResult("", "", "", 128, output);
     }
     for (const { input, path: spec } of paths) {
-      const path = pathspecPath(spec);
+      const path = pathspecPath(withoutClosingSlash(spec));
       const prefix = "pathspec '";
       for (const suffix of ["' did not match any files", "' is beyond a symbolic link"]) {
         if (

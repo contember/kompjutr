@@ -114,7 +114,9 @@ import {
 } from "../packages/do/src/index.js";
 import type {
   GitAbortableNetworkOptions,
+  GitAddOptions,
   GitBranchRenameOptions,
+  GitCheckoutOptions,
   GitCherryPickContinueOptions,
   GitCherryPickOptions,
   GitCloneOptions,
@@ -145,6 +147,7 @@ import type {
   UpdateRefWriteOptions as GitCoreUpdateRefWriteOptions,
   WorktreeAddOptions as GitCoreWorktreeAddOptions,
   WorktreeRemoveOptions as GitCoreWorktreeRemoveOptions,
+  GitDiffOptions,
   GitDivergenceOptions,
   DivergenceRelationship as GitDivergenceRelationship,
   DivergenceResult as GitDivergenceResult,
@@ -189,6 +192,7 @@ import type {
   RemoteTarget as GitRemoteTarget,
   ReplayEmptyReason as GitReplayEmptyReason,
   ReplayResult as GitReplayResult,
+  GitResetOptions,
   GitRevertContinueOptions,
   GitRevertOptions,
   RevisionResolution as GitRevisionResolution,
@@ -465,6 +469,18 @@ describe("public bounded read exports", () => {
       rootMethods,
       rootMergeBase,
     ]);
+  });
+  it("lets a caller read the paths of its options as strings", () => {
+    const trimmed = [
+      (o: GitAddOptions) => o.paths.map((path) => path.trim()),
+      (o: GitDiffOptions) => o.paths?.map((path) => path.trim()),
+      (o: GitLogOptions) => o.paths?.filter((path) => path.startsWith("a")),
+      (o: GitLsFilesOptions) => o.paths?.map((path) => path.trim()),
+      (o: GitResetOptions) => o.paths?.map((path) => path.trim()),
+      (o: RootStatusOptions) => o.paths?.map((path) => path.trim()),
+      (o: GitCheckoutOptions) => o.paths?.map((path) => path.trim()),
+    ].map((read) => read({ ref: "HEAD", paths: ["a "] }));
+    expect(trimmed).toEqual([["a"], ["a"], ["a "], ["a"], ["a"], ["a"], ["a"]]);
   });
   it("exposes matching history read types from both entrypoints", () => {
     const coreLog: RootCoreLogOptions = { ref: "HEAD", paths: ["src"], firstParent: true };
